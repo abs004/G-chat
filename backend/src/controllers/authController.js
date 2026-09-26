@@ -125,10 +125,19 @@ export const handleRefresh = async (req, res, next) => {
         .json({ success: false, message: banMessage });
     }
 
-    const { signToken } = await import("../utils/token.js");
-    const newAccessToken = signToken({ userId: decoded.userId });
+    const user = await User.findById(decoded.userId);
+    if (!user) {
+      return res.status(401).json({ success: false, message: "User not found" });
+    }
 
-    return sendSuccess(res, { token: newAccessToken });
+    const { signToken } = await import("../utils/token.js");
+    const newAccessToken = signToken({ userId: user._id, email: user.email });
+
+    return sendSuccess(res, { 
+      token: newAccessToken,
+      isAdmin: user.isAdmin,
+      avatarSeed: user.avatarSeed 
+    });
   } catch (err) {
     next(err);
   }

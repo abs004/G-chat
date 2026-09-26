@@ -54,10 +54,10 @@ export const connectSocket = (token) => {
     try {
       // Use the shared silentRefresh helper (reads from localStorage, POSTs
       // to /refresh with body, stores the new access token).
-      const newToken = await silentRefresh();
+      const payload = await silentRefresh();
 
       // Update the socket's auth so the next handshake uses the fresh token.
-      socket.auth.token = newToken;
+      socket.auth.token = payload.token;
 
       // Manually reconnect now that the token is updated.
       socket.connect();

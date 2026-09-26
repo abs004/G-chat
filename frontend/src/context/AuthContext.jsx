@@ -38,8 +38,9 @@ export const silentRefresh = async () => {
   if (!refreshRes.ok) throw new Error("Refresh failed");
 
   const data = await refreshRes.json();
-  const newToken = data?.data?.token ?? data?.token;
-  const newRefreshToken = data?.data?.refreshToken ?? data?.refreshToken;
+  const payload = data?.data ?? data;
+  const newToken = payload?.token;
+  const newRefreshToken = payload?.refreshToken;
 
   if (!newToken) throw new Error("No token in refresh response");
 
@@ -48,7 +49,7 @@ export const silentRefresh = async () => {
     localStorage.setItem("refreshToken", newRefreshToken);
   }
 
-  return newToken;
+  return payload;
 };
 
 export const AuthProvider = ({ children }) => {
@@ -136,9 +137,19 @@ export const AuthProvider = ({ children }) => {
       }
 
       try {
-        const newToken = await silentRefresh();
-        setTokenState(newToken);
+        const payload = await silentRefresh();
+        setTokenState(payload.token);
         setUserId(getStoredUserId());
+        
+        if (payload.isAdmin !== undefined) {
+          const adminFlag = Boolean(payload.isAdmin);
+          setIsAdmin(adminFlag);
+          localStorage.setItem("isAdmin", adminFlag ? "true" : "false");
+        }
+        if (payload.avatarSeed !== undefined) {
+          setAvatarSeed(payload.avatarSeed);
+          localStorage.setItem("avatarSeed", payload.avatarSeed);
+        }
       } catch {
         // Silent refresh failed (refresh token expired or server error).
         logoutRef.current?.();
@@ -170,11 +181,21 @@ export const AuthProvider = ({ children }) => {
 
     if (response.status === 401 && !init._isRetry && !isAuthRoute) {
       try {
-        const newToken = await silentRefresh();
+        const payload = await silentRefresh();
 
         // Update React state so SocketContext and other consumers stay in sync
-        setTokenState(newToken);
+        setTokenState(payload.token);
         setUserId(getStoredUserId());
+        
+        if (payload.isAdmin !== undefined) {
+          const adminFlag = Boolean(payload.isAdmin);
+          setIsAdmin(adminFlag);
+          localStorage.setItem("isAdmin", adminFlag ? "true" : "false");
+        }
+        if (payload.avatarSeed !== undefined) {
+          setAvatarSeed(payload.avatarSeed);
+          localStorage.setItem("avatarSeed", payload.avatarSeed);
+        }
 
         // Retry the original request with the new token
         const retryInit = {
@@ -182,7 +203,7 @@ export const AuthProvider = ({ children }) => {
           _isRetry: true,
           headers: {
             ...(init.headers || {}),
-            Authorization: `Bearer ${newToken}`,
+            Authorization: `Bearer ${payload.token}`,
           },
         };
 
