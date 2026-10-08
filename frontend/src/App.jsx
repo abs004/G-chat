@@ -44,6 +44,17 @@ const AdminRoute = ({ children }) => {
   return children;
 };
 
+/**
+ * Shows MaintenancePage instead of the chat when maintenance mode is on,
+ * unless the logged-in user is an admin. Every other route is unaffected.
+ */
+const MaintenanceRoute = ({ children }) => {
+  const isMaintenanceMode = import.meta.env.VITE_MAINTENANCE_MODE === "true";
+  const isAdmin = localStorage.getItem("isAdmin") === "true";
+  if (isMaintenanceMode && !isAdmin) return <MaintenancePage />;
+  return children;
+};
+
 const router = createBrowserRouter(
   createRoutesFromElements(
     <Route element={<RootLayout />}>
@@ -86,7 +97,9 @@ const router = createBrowserRouter(
         path="/chat"
         element={
           <ProtectedRoute>
-            <Chat />
+            <MaintenanceRoute>
+              <Chat />
+            </MaintenanceRoute>
           </ProtectedRoute>
         }
       />
@@ -114,15 +127,6 @@ const router = createBrowserRouter(
 );
 
 export default function App() {
-  // Maintenance mode gate — checked before any routing or context initialisation.
-  // Read directly from localStorage so this works even before AuthContext mounts.
-  const isMaintenanceMode = import.meta.env.VITE_MAINTENANCE_MODE === "true";
-  const isAdmin = localStorage.getItem("isAdmin") === "true";
-
-  if (isMaintenanceMode && !isAdmin) {
-    return <MaintenancePage />;
-  }
-
   return <RouterProvider router={router} />;
 }
 
