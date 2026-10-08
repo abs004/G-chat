@@ -14,6 +14,7 @@ import Settings from "./pages/Settings.jsx";
 import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import AvatarSetup from "./pages/AvatarSetup.jsx";
+import MaintenancePage from "./pages/MaintenancePage.jsx";
 
 function RootRedirect() {
   const { token, authReady } = useAuth();
@@ -113,6 +114,15 @@ const router = createBrowserRouter(
 );
 
 export default function App() {
+  // Maintenance mode gate — checked before any routing or context initialisation.
+  // Read directly from localStorage so this works even before AuthContext mounts.
+  const isMaintenanceMode = import.meta.env.VITE_MAINTENANCE_MODE === "true";
+  const isAdmin = localStorage.getItem("isAdmin") === "true";
+
+  if (isMaintenanceMode && !isAdmin) {
+    return <MaintenancePage />;
+  }
+
   return <RouterProvider router={router} />;
 }
 
