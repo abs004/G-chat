@@ -76,3 +76,41 @@ export const markConversationReported = (conversationId) => {
   reportedConversations.add(conversationId.toString());
   cancelMessageDeletion(conversationId);
 };
+
+export const scheduleReportedMessageDeletion = (conversationId) => {
+  if (!conversationId) return;
+
+  const key = conversationId.toString();
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+  if (deletionTimers.has(key)) {
+    clearTimeout(deletionTimers.get(key));
+    deletionTimers.delete(key);
+  }
+
+  const timer = setTimeout(async () => {
+    deletionTimers.delete(key);
+    await deleteConversationMessages(conversationId);
+    try {
+      await Conversation.findByIdAndDelete(conversationId);
+      console.log(`[messageCleanup] Deleted reported conversation ${key} after 1 week`);
+    } catch (err) {
+      console.error(`[messageCleanup] Failed to delete reported conversation ${key}:`, err.message);
+    }
+  }, WEEK_MS);
+
+  deletionTimers.set(key, timer);
+
+  // Set the retention date for admins to know how long it's available
+  Conversation.findByIdAndUpdate(conversationId, {
+    retainUntil: new Date(Date.now() + WEEK_MS),
+  }).catch((err) => {
+    console.error(`[messageCleanup] Failed to stamp retainUntil for ${key}:`, err.message);
+  });
+
+  // Remove from reported set so that if another report somehow comes in,
+  // it can behave normally, though this is primarily for clean state.
+  reportedConversations.delete(key);
+
+  console.log(`[messageCleanup] Deletion scheduled in 1 week for reported conversation ${key}`);
+};

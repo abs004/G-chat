@@ -415,20 +415,30 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
           </div>
         </div>
 
+        {/* View Chat Action (always available if pending or retained) */}
+        {(isPending || (report.conversationRetainUntil && new Date(report.conversationRetainUntil) > new Date())) && (
+          <div className="flex items-center gap-3 flex-wrap">
+            <button
+              onClick={() => setChatOpen(true)}
+              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer transition-all"
+            >
+              <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-3.5 h-3.5">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+              </svg>
+              View Chat
+            </button>
+            {!isPending && report.conversationRetainUntil && (
+              <span className="text-xs text-[#6B7280]">
+                Available for {Math.max(1, Math.ceil((new Date(report.conversationRetainUntil) - new Date()) / (1000 * 60 * 60 * 24)))} days
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Actions — only for pending */}
         {isPending && (
           <>
             <div className="flex items-center gap-2 flex-wrap">
-              {/* View Chat */}
-              <button
-                onClick={() => setChatOpen(true)}
-                className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer transition-all"
-              >
-                <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-3.5 h-3.5">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                </svg>
-                View Chat
-              </button>
 
               {/* Mark Reviewed */}
               <button

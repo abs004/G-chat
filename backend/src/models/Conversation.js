@@ -22,8 +22,13 @@ const conversationSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
-    // Tracks when the 15-minute deletion grace period started after a report
+    // Tracks when the 5-minute deletion grace period started after a report
     deletionScheduledAt: {
+      type: Date,
+      default: null,
+    },
+    // Stores when messages will be finally deleted after a report is reviewed/dismissed
+    retainUntil: {
       type: Date,
       default: null,
     },

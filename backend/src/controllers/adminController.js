@@ -43,9 +43,16 @@ export const handleGetReports = async (req, res, next) => {
     const reports = await Report.find(filter)
       .populate("reporter", "email")
       .populate("reported", "email")
+      .populate("conversationId", "retainUntil")
       .sort({ createdAt: -1 });
 
-    return res.json(reports);
+    const formatted = reports.map(r => ({
+      ...r.toObject(),
+      conversationRetainUntil: r.conversationId?.retainUntil || null,
+      conversationId: r.conversationId?._id || r.conversationId,
+    }));
+
+    return res.json(formatted);
   } catch (err) {
     next(err);
   }
@@ -65,8 +72,9 @@ export const handleGetReportMessages = async (req, res, next) => {
     if (!conversation) {
       return res.status(404).json({ message: "Conversation not found" });
     }
-    if (!conversation.reported) {
-      return res.status(403).json({ message: "This conversation has not been reported" });
+    if (!conversation.reported && 
+        (!conversation.retainUntil || conversation.retainUntil < new Date())) {
+      return res.status(403).json({ message: "This conversation has not been reported or its retention period has expired" });
     }
 
     const messages = await Message.find({ conversation: conversationId })
@@ -109,13 +117,12 @@ export const handleUpdateReportStatus = async (req, res, next) => {
     report.status = status;
     await report.save();
 
-    // Dismissed → resume deletion timer since admin review is done
-    // After updating the report status, clean up messages and conversation
+    // Dismissed or Reviewed → schedule deletion after 7 days
     if (status === "dismissed" || status === "reviewed") {
       const report = await Report.findById(reportId);
       if (report?.conversationId) {
-        await deleteConversationMessages(report.conversationId);
-        await Conversation.findByIdAndDelete(report.conversationId);
+        const { scheduleReportedMessageDeletion } = await import("../utils/messageCleanup.js");
+        scheduleReportedMessageDeletion(report.conversationId);
       }
     }
 
