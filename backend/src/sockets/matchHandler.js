@@ -58,7 +58,14 @@ const registerMatchHandlers = (socket, io) => {
   socket.recentPartners = [];
   // ── match-me ──────────────────────────────────────────────────────────────
   socket.on("match-me", async () => {
+    // Increment epoch to invalidate any pending matches that are awaiting DB saves
+    socket.matchEpoch = (socket.matchEpoch || 0) + 1;
+    const currentEpoch = socket.matchEpoch;
+
     const userId = socket.userId;
+
+    // Immediately remove self from queue to prevent concurrent pick-ups
+    waitingQueue = waitingQueue.filter((u) => u.socket.id !== socket.id);
 
     // If the user reconnects within the grace period, cancel the pending cleanup
     // so the conversation and messages are not wiped.
@@ -102,12 +109,7 @@ const registerMatchHandlers = (socket, io) => {
       { isActive: false }
     );
 
-    // Remove self from queue to prevent self-match on rapid clicks or reconnects
-    waitingQueue = waitingQueue.filter((u) => u.userId !== userId);
-
     // Purge stale entries whose socket has since disconnected.
-    // Without this, a ghost entry silently matches with the next user
-    // and partner.socket.join(roomId) does nothing — leaving them in a broken room.
     waitingQueue = waitingQueue.filter((u) => u.socket.connected);
 
     if (waitingQueue.length > 0) {
@@ -138,11 +140,38 @@ const registerMatchHandlers = (socket, io) => {
       }
 
       waitingQueue.splice(waitingQueue.indexOf(partner), 1);
+      
+      // Capture the partner's epoch at the moment we pull them from the queue
+      const partnerEpoch = partner.socket.matchEpoch;
 
       const conversation = new Conversation({
         participants: [userId, partner.userId],
       });
       await conversation.save();
+
+      // Ensure we leave any ghost rooms before joining the new one
+      for (const room of socket.rooms) {
+        if (room !== socket.id) socket.leave(room);
+      }
+
+      // If the partner started a new match cycle while we were saving, abort joining them.
+      // They have moved on, so we just treat them as instantly disconnected.
+      if (partner.socket.matchEpoch !== partnerEpoch) {
+        const roomId = conversation._id.toString();
+        socket.join(roomId);
+        await Conversation.findByIdAndUpdate(conversation._id, { isActive: false });
+        socket.emit("match-found", {
+          conversationId: conversation._id,
+          partnerUserId: partner.userId,
+          partnerAvatarSeed: "default",
+        });
+        socket.emit("partner-disconnected");
+        return;
+      }
+
+      for (const room of partner.socket.rooms) {
+        if (room !== partner.socket.id) partner.socket.leave(room);
+      }
 
       const roomId = conversation._id.toString();
       socket.join(roomId);
@@ -173,6 +202,8 @@ const registerMatchHandlers = (socket, io) => {
 
   // ── leave-chat ────────────────────────────────────────────────────────────
   socket.on("leave-chat", async ({ conversationId } = {}) => {
+    socket.matchEpoch = (socket.matchEpoch || 0) + 1;
+    
     if (conversationId) {
       const conv = await Conversation.findByIdAndUpdate(conversationId, { isActive: false }, { returnDocument: 'after' });
       socket.to(conversationId).emit("partner-disconnected");

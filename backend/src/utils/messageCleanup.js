@@ -81,8 +81,8 @@ export const scheduleReportedMessageDeletion = (conversationId) => {
   if (!conversationId) return;
 
   const key = conversationId.toString();
-  // Temporarily set to 15 seconds for testing
-  const WEEK_MS = 15 * 1000; // 7 * 24 * 60 * 60 * 1000;
+
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
   if (deletionTimers.has(key)) {
     clearTimeout(deletionTimers.get(key));
