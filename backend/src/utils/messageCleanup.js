@@ -14,7 +14,7 @@ export const deleteConversationMessages = async (conversationId) => {
 };
 
 const deletionTimers = new Map();
-const WEEK_MS = 15 * 1000;
+const DELETION_DELAY_MS = 5 * 60 * 1000;
 
 export const scheduleMessageDeletion = (conversationId) => {
   if (!conversationId) return;
@@ -81,7 +81,8 @@ export const scheduleReportedMessageDeletion = (conversationId) => {
   if (!conversationId) return;
 
   const key = conversationId.toString();
-  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  // Temporarily set to 15 seconds for testing
+  const WEEK_MS = 15 * 1000; // 7 * 24 * 60 * 60 * 1000;
 
   if (deletionTimers.has(key)) {
     clearTimeout(deletionTimers.get(key));
