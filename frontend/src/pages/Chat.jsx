@@ -228,7 +228,7 @@ useEffect(() => {
   if (isMatching) return <MatchingScreen onCancel={handleCancelMatch} />;
   if (!isMatching && !conversationId && !localEnded) return null;
   return (
-    <div className="flex flex-col bg-[#0D0F12] text-white" style={{ height: '100dvh', overflow: 'hidden', fontFamily: "'Sora', sans-serif" }}>
+    <div className="fixed inset-0 flex flex-col bg-[#0D0F12] text-white" style={{ fontFamily: "'Sora', sans-serif" }}>
       {/* Desktop sidebar + main content row */}
       <div className="flex flex-1 min-h-0">
       <ChatSidebar
