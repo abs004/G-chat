@@ -9,15 +9,17 @@ import User from "../models/User.js";
  * @returns {{ banned: boolean, message?: string }}
  */
 export const checkBanStatus = async (userId) => {
-  const user = await User.findById(userId).select("isBanned banExpiresAt").lean();
+  const user = await User.findById(userId).select("isBanned banExpiresAt banReason").lean();
 
   if (!user || !user.isBanned) return { banned: false };
+
+  const reason = user.banReason || "Violation of community guidelines";
 
   // Permanent ban
   if (user.banExpiresAt === null) {
     return {
       banned: true,
-      message: "Your account has been permanently suspended due to violations of our community guidelines.",
+      message: `Your account has been permanently suspended. Reason: ${reason}`,
     };
   }
 
@@ -31,11 +33,11 @@ export const checkBanStatus = async (userId) => {
     });
     return {
       banned: true,
-      message: `Your account is temporarily suspended until ${dateStr}, ${timeStr}.`,
+      message: `Your account is temporarily suspended until ${dateStr}, ${timeStr}. Reason: ${reason}`,
     };
   }
 
   // Temporary ban has expired — lift it quietly
-  await User.findByIdAndUpdate(userId, { isBanned: false, banExpiresAt: null });
+  await User.findByIdAndUpdate(userId, { isBanned: false, banExpiresAt: null, banReason: null });
   return { banned: false };
 };

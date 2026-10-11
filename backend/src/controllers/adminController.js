@@ -146,7 +146,7 @@ export const handleGetUsers = async (req, res, next) => {
 
     const [users, reportCounts] = await Promise.all([
       User.find(filter)
-        .select("email createdAt isVerified isBanned banExpiresAt isAdmin banHistory")
+        .select("email createdAt isVerified isBanned banExpiresAt banReason isAdmin banHistory")
         .sort({ createdAt: -1 }),
       Report.aggregate([
         { $group: { _id: "$reported", count: { $sum: 1 } } },
@@ -178,7 +178,7 @@ export const handleGetUsers = async (req, res, next) => {
 export const handleBanUser = async (req, res, next) => {
   try {
     const { userId } = req.params;
-    const { duration } = req.body;
+    const { duration, reason } = req.body;
 
     if (!["1d", "7d", "permanent"].includes(duration)) {
       return res.status(400).json({ message: "Duration must be '1d', '7d', or 'permanent'" });
@@ -201,13 +201,15 @@ export const handleBanUser = async (req, res, next) => {
     if (duration === "7d") banExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     // "permanent" leaves banExpiresAt as null
 
+    const banReason = reason || "Violation of community guidelines";
+
     const updated = await User.findByIdAndUpdate(
       userId,
       {
-        $set: { isBanned: true, banExpiresAt },
-        $push: { banHistory: { duration, bannedAt: new Date() } },
+        $set: { isBanned: true, banExpiresAt, banReason },
+        $push: { banHistory: { duration, bannedAt: new Date(), reason: banReason } },
       },
-      { returnDocument: 'after', select: "email createdAt isVerified isBanned banExpiresAt isAdmin banHistory" }
+      { returnDocument: 'after', select: "email createdAt isVerified isBanned banExpiresAt banReason isAdmin banHistory" }
     );
 
     // Immediately kick all active sockets belonging to the banned user.
@@ -220,8 +222,9 @@ export const handleBanUser = async (req, res, next) => {
         if (s.userId === userId) {
           s.emit("banned", {
             message: updated.banExpiresAt === null
-              ? "Your account has been permanently suspended."
-              : `Your account has been temporarily suspended until ${updated.banExpiresAt.toLocaleString("en-GB")}.`,
+              ? `Your account has been permanently suspended. Reason: ${updated.banReason}`
+              : `Your account has been temporarily suspended until ${updated.banExpiresAt.toLocaleString("en-GB")}. Reason: ${updated.banReason}`,
+            reason: updated.banReason,
           });
           s.disconnect(true);
         }
@@ -248,8 +251,8 @@ export const handleUnbanUser = async (req, res, next) => {
 
     const updated = await User.findByIdAndUpdate(
       userId,
-      { isBanned: false, banExpiresAt: null },
-      { returnDocument: 'after', select: "email createdAt isVerified isBanned banExpiresAt isAdmin" }
+      { isBanned: false, banExpiresAt: null, banReason: null },
+      { returnDocument: 'after', select: "email createdAt isVerified isBanned banExpiresAt banReason isAdmin banHistory" }
     );
 
     if (!updated) {

@@ -103,19 +103,20 @@ export const login = async (email, password) => {
 
   // ── Ban Check ─────────────────────────────────────────────────────────────
   if (user.isBanned) {
+    const reason = user.banReason || "Violation of community guidelines";
     if (user.banExpiresAt === null) {
-      const err = new Error("Your account has been permanently suspended due to violations of our community guidelines.");
+      const err = new Error(`Your account has been permanently suspended. Reason: ${reason}`);
       err.statusCode = 403;
       throw err;
     } else if (user.banExpiresAt > new Date()) {
       const dateStr = user.banExpiresAt.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
       const timeStr = user.banExpiresAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-      const err = new Error(`Your account is temporarily suspended until ${dateStr}, ${timeStr}. Please try again after that.`);
+      const err = new Error(`Your account is temporarily suspended until ${dateStr}, ${timeStr}. Reason: ${reason}. Please try again after that.`);
       err.statusCode = 403;
       throw err;
     } else {
       // Ban has expired — lift it automatically
-      await User.findByIdAndUpdate(user._id, { isBanned: false, banExpiresAt: null });
+      await User.findByIdAndUpdate(user._id, { isBanned: false, banExpiresAt: null, banReason: null });
     }
   }
 

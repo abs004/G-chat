@@ -335,6 +335,8 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
   const [chatOpen, setChatOpen] = useState(false);
   const [loadingAction, setLoadingAction] = useState("");
   const [confirmDismiss, setConfirmDismiss] = useState(false);
+  const [banModalOpen, setBanModalOpen] = useState(false);
+  const [banDuration, setBanDuration] = useState("1d");
 
   const isPending = report.status === "pending";
 
@@ -359,7 +361,7 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
     }
   };
 
-  const banUser = async (duration) => {
+  const banUser = async (duration, reason) => {
     setLoadingAction(`ban-${duration}`);
     try {
       const reportedId = report.reported?._id ?? report.reported;
@@ -368,7 +370,7 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
         {
           method: "PATCH",
           headers: authHeaders(),
-          body: JSON.stringify({ duration }),
+          body: JSON.stringify({ duration, reason }),
         }
       );
       if (!res.ok) {
@@ -379,6 +381,7 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
       await patchReport("reviewed");
     } catch (err) {
       console.error(err);
+      throw err;
     } finally {
       setLoadingAction("");
     }
@@ -495,7 +498,10 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
                 <button
                   key={duration}
                   disabled={!!loadingAction}
-                  onClick={() => banUser(duration)}
+                  onClick={() => {
+                    setBanDuration(duration);
+                    setBanModalOpen(true);
+                  }}
                   className={`text-xs font-semibold px-3 py-1.5 rounded-lg border cursor-pointer transition-all disabled:opacity-50 ${
                     duration === "permanent"
                       ? "bg-red-500/10 border-red-500/20 text-red-400 hover:bg-red-500/20"
@@ -516,6 +522,24 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
           conversationId={report.conversationId}
           onClose={() => setChatOpen(false)}
           authenticatedFetch={authenticatedFetch}
+        />
+      )}
+
+      {/* Ban user with reason modal */}
+      {banModalOpen && (
+        <BanModal
+          user={{
+            _id: report.reported?._id ?? report.reported,
+            email: report.reported?.email ?? "Reported user",
+          }}
+          initialDuration={banDuration}
+          defaultReason={`Reported for ${report.reason}`}
+          isLoading={!!loadingAction}
+          onClose={() => setBanModalOpen(false)}
+          onConfirm={async (duration, reason) => {
+            await banUser(duration, reason);
+            setBanModalOpen(false);
+          }}
         />
       )}
     </>
@@ -675,6 +699,155 @@ function UserReportsModal({ userId, authenticatedFetch, onClose }) {
   );
 }
 
+// Modal: specify ban duration and reason
+function BanModal({ user, initialDuration = "1d", defaultReason = "", isLoading, onClose, onConfirm }) {
+  const [duration, setDuration] = useState(initialDuration);
+  const [reason, setReason] = useState(defaultReason);
+  const [error, setError] = useState("");
+
+  const PRESET_REASONS = [
+    "Violation of community guidelines",
+    "Harassment or bullying",
+    "Inappropriate content",
+    "Spamming / Advertising",
+    "Impersonation",
+  ];
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    try {
+      await onConfirm(duration, reason.trim() || undefined);
+    } catch (err) {
+      setError(err.message || "Failed to ban user");
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div
+        className="bg-[#111418] border border-white/[0.08] rounded-2xl p-6 max-w-md w-full flex flex-col gap-5 shadow-2xl"
+        style={{ fontFamily: "'Sora', sans-serif" }}
+      >
+        <div className="flex items-center justify-between shrink-0">
+          <div>
+            <h3 className="text-white font-semibold text-base">Ban User</h3>
+            <p className="text-[#6B7280] text-xs mt-0.5 truncate max-w-[280px]">
+              {user.email}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            disabled={isLoading}
+            className="text-[#6B7280] hover:text-white p-1.5 rounded-lg hover:bg-white/[0.05] border-none bg-transparent cursor-pointer transition-colors disabled:opacity-50"
+          >
+            <svg fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="w-4 h-4">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        {error && (
+          <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-xl px-3.5 py-2.5">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {/* Duration selection */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-[#9CA3AF] uppercase tracking-wider">
+              Duration
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { label: "1 Day", val: "1d" },
+                { label: "1 Week", val: "7d" },
+                { label: "Permanent", val: "permanent" },
+              ].map(({ label, val }) => (
+                <button
+                  type="button"
+                  key={val}
+                  onClick={() => setDuration(val)}
+                  className={`text-xs font-semibold py-2 px-3 rounded-xl border transition-all cursor-pointer ${
+                    duration === val
+                      ? val === "permanent"
+                        ? "bg-red-500/20 border-red-500/50 text-red-400 shadow-sm shadow-red-500/10"
+                        : "bg-emerald-500/20 border-emerald-500/50 text-emerald-400 shadow-sm shadow-emerald-500/10"
+                      : "bg-white/[0.03] border-white/[0.07] text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Ban reason */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-[#9CA3AF] uppercase tracking-wider">
+              Ban Reason
+            </label>
+            <input
+              type="text"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Violation of community guidelines"
+              maxLength={200}
+              disabled={isLoading}
+              className="w-full px-3.5 py-2.5 text-xs text-white bg-white/[0.04] border border-white/[0.08] rounded-xl outline-none transition-all placeholder-[#4B5563] focus:border-emerald-500 focus:bg-white/[0.06] disabled:opacity-50"
+            />
+            {/* Quick preset chips */}
+            <div className="flex flex-wrap gap-1.5 mt-1">
+              {PRESET_REASONS.map((preset) => (
+                <button
+                  type="button"
+                  key={preset}
+                  onClick={() => setReason(preset)}
+                  className="text-[0.65rem] font-medium px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.06] text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Helper note */}
+          <p className="text-[0.68rem] text-[#6B7280] leading-relaxed">
+            This reason will be displayed to the user when they attempt to log in.
+          </p>
+
+          {/* Action buttons */}
+          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/[0.06]">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isLoading}
+              className="text-xs font-semibold px-4 py-2 rounded-xl text-[#9CA3AF] hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer border-none bg-transparent disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="text-xs font-semibold px-4 py-2 rounded-xl bg-red-500/20 border border-red-500/30 text-red-400 hover:bg-red-500/30 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+            >
+              {isLoading ? (
+                <>
+                  <span className="animate-spin inline-block w-3 h-3 border-2 border-current border-t-transparent rounded-full" />
+                  Banning…
+                </>
+              ) : (
+                "Confirm Ban"
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 // Modal: ban history for a user
 function BanHistoryModal({ user, onClose }) {
   const history = [...(user.banHistory ?? [])].reverse();
@@ -692,9 +865,17 @@ function BanHistoryModal({ user, onClose }) {
             <p className="text-center text-[#4B5563] text-sm py-8">No previous bans.</p>
           )}
           {history.map((b, i) => (
-            <div key={i} className="bg-white/[0.03] border border-white/[0.06] rounded-xl px-4 py-3 flex items-center justify-between gap-3">
-              <span className={`text-xs font-semibold ${b.duration === "permanent" ? "text-red-400" : "text-amber-400"}`}>{formatDuration(b.duration)}</span>
-              <span className="text-[#4B5563] text-[0.65rem]">{formatDate(b.bannedAt)}</span>
+            <div key={i} className="bg-white/[0.03] border border-white/[0.06] rounded-xl px-4 py-3 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-3">
+                <span className={`text-xs font-semibold ${b.duration === "permanent" ? "text-red-400" : "text-amber-400"}`}>{formatDuration(b.duration)}</span>
+                <span className="text-[#4B5563] text-[0.65rem]">{formatDate(b.bannedAt)}</span>
+              </div>
+              {b.reason && (
+                <p className="text-[#9CA3AF] text-xs leading-relaxed bg-black/20 rounded-lg px-2.5 py-1.5 border border-white/[0.04]">
+                  <span className="text-[#6B7280] font-medium mr-1.5">Reason:</span>
+                  {b.reason}
+                </p>
+              )}
             </div>
           ))}
         </div>
@@ -705,6 +886,8 @@ function BanHistoryModal({ user, onClose }) {
 
 function BanActions({ user, currentUserId, onAction, loadingId }) {
   const [open, setOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [selectedDuration, setSelectedDuration] = useState("1d");
   const isSelf = user._id === currentUserId;
   const isLoading = loadingId === user._id;
 
@@ -724,48 +907,67 @@ function BanActions({ user, currentUserId, onAction, loadingId }) {
   }
 
   return (
-    <div className="relative">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer transition-all"
-      >
-        {isLoading ? "…" : "Ban"}
-        {!isLoading && (
-          <svg fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="w-3 h-3">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-          </svg>
+    <>
+      <div className="relative">
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer transition-all"
+        >
+          {isLoading ? "…" : "Ban"}
+          {!isLoading && (
+            <svg fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="w-3 h-3">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+          )}
+        </button>
+        {open && (
+          <div className="absolute right-0 top-full mt-1 z-30 bg-[#1a1f26] border border-white/[0.10] rounded-xl shadow-2xl overflow-hidden min-w-[140px]">
+            {[
+              { label: "Ban 1 Day",    duration: "1d" },
+              { label: "Ban 1 Week",   duration: "7d" },
+              { label: "Ban Permanent", duration: "permanent" },
+            ].map(({ label, duration }) => (
+              <button
+                key={duration}
+                onClick={() => {
+                  setOpen(false);
+                  setSelectedDuration(duration);
+                  setModalOpen(true);
+                }}
+                className={`w-full text-left text-xs font-medium px-4 py-2.5 transition-colors cursor-pointer border-none bg-transparent ${
+                  duration === "permanent"
+                    ? "text-red-400 hover:bg-red-500/10"
+                    : "text-[#D1D5DB] hover:bg-white/[0.06]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         )}
-      </button>
-      {open && (
-        <div className="absolute right-0 top-full mt-1 z-30 bg-[#1a1f26] border border-white/[0.10] rounded-xl shadow-2xl overflow-hidden min-w-[140px]">
-          {[
-            { label: "Ban 1 Day",    duration: "1d" },
-            { label: "Ban 1 Week",   duration: "7d" },
-            { label: "Ban Permanent", duration: "permanent" },
-          ].map(({ label, duration }) => (
-            <button
-              key={duration}
-              onClick={() => { setOpen(false); onAction(user._id, "ban", duration); }}
-              className={`w-full text-left text-xs font-medium px-4 py-2.5 transition-colors cursor-pointer border-none bg-transparent ${
-                duration === "permanent"
-                  ? "text-red-400 hover:bg-red-500/10"
-                  : "text-[#D1D5DB] hover:bg-white/[0.06]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {/* Offence helper */}
+        {(() => {
+          const count = user.banHistory?.length ?? 0;
+          if (count === 0) return <span className="text-[#4B5563] text-[0.6rem] mt-0.5">First offence</span>;
+          if (count === 1) return <span className="text-yellow-500 text-[0.6rem] mt-0.5">2nd offence</span>;
+          if (count === 2) return <span className="text-amber-400 text-[0.6rem] mt-0.5">3rd offence</span>;
+          return <span className="text-red-400 text-[0.6rem] mt-0.5">Repeat offender</span>;
+        })()}
+      </div>
+
+      {modalOpen && (
+        <BanModal
+          user={user}
+          initialDuration={selectedDuration}
+          isLoading={isLoading}
+          onClose={() => setModalOpen(false)}
+          onConfirm={async (duration, reason) => {
+            await onAction(user._id, "ban", duration, reason);
+            setModalOpen(false);
+          }}
+        />
       )}
-      {/* Offence helper */}
-      {(() => {
-        const count = user.banHistory?.length ?? 0;
-        if (count === 0) return <span className="text-[#4B5563] text-[0.6rem] mt-0.5">First offence</span>;
-        if (count === 1) return <span className="text-yellow-500 text-[0.6rem] mt-0.5">2nd offence</span>;
-        if (count === 2) return <span className="text-amber-400 text-[0.6rem] mt-0.5">3rd offence</span>;
-        return <span className="text-red-400 text-[0.6rem] mt-0.5">Repeat offender</span>;
-      })()}
-    </div>
+    </>
   );
 }
 
@@ -824,14 +1026,30 @@ function UserStatusBadge({ user }) {
     return <span className="text-emerald-400 text-xs font-medium">Active</span>;
   }
   if (!user.banExpiresAt) {
-    return <span className="text-red-400 text-xs font-medium">Permanently banned</span>;
+    return (
+      <div className="flex flex-col gap-0.5">
+        <span className="text-red-400 text-xs font-medium">Permanently banned</span>
+        {user.banReason && (
+          <span className="text-[#9CA3AF] text-[0.68rem] truncate max-w-[170px]" title={user.banReason}>
+            {user.banReason}
+          </span>
+        )}
+      </div>
+    );
   }
   return (
-    <span className="text-amber-400 text-xs font-medium">
-      Banned until {new Date(user.banExpiresAt).toLocaleDateString("en-GB", {
-        day: "2-digit", month: "short", year: "numeric",
-      })}
-    </span>
+    <div className="flex flex-col gap-0.5">
+      <span className="text-amber-400 text-xs font-medium">
+        Banned until {new Date(user.banExpiresAt).toLocaleDateString("en-GB", {
+          day: "2-digit", month: "short", year: "numeric",
+        })}
+      </span>
+      {user.banReason && (
+        <span className="text-[#9CA3AF] text-[0.68rem] truncate max-w-[170px]" title={user.banReason}>
+          {user.banReason}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -940,11 +1158,11 @@ function UsersTab({ authenticatedFetch }) {
     return () => clearTimeout(t);
   }, [search, fetchUsers]);
 
-  const handleAction = async (userId, action, duration) => {
+  const handleAction = async (userId, action, duration, reason) => {
     setLoadingId(userId);
     try {
       const url = `${API_BASE_URL}/admin/users/${userId}/${action}`;
-      const body = action === "ban" ? JSON.stringify({ duration }) : undefined;
+      const body = action === "ban" ? JSON.stringify({ duration, reason }) : undefined;
       const res = await authenticatedFetch(url, {
         method: "PATCH",
         headers: authHeaders(),
@@ -959,6 +1177,7 @@ function UsersTab({ authenticatedFetch }) {
       setUsers((prev) => prev.map((u) => (u._id === userId ? { ...u, ...updated } : u)));
     } catch (err) {
       console.error(err);
+      throw err;
     } finally {
       setLoadingId("");
     }

@@ -37,6 +37,10 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    banReason: {
+      type: String,
+      default: null,
+    },
     isAdmin: {
       type: Boolean,
       default: false,
