@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare } from "lucide-react";
+import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare, Instagram } from "lucide-react";
 import { getToken } from "../utils/token.js";
 import { API_BASE_URL } from "../constants/config.js";
 
@@ -335,6 +335,22 @@ export default function ChatLanding() {
           ))}
         </div>
       </main>
+
+      
+      {/* Instagram Footer */}
+      <footer className="relative z-10 flex justify-center px-6 pb-8">
+        <a
+          href="https://www.instagram.com/g.chat_official/"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Follow G-Chat on Instagram"
+          className="inline-flex items-center gap-2 text-sm text-[#6B7280] hover:text-emerald-400 transition-colors duration-200"
+        >
+          <Instagram size={17} />
+          <span>Follow us on Instagram</span>
+        </a>
+      </footer>
+
 
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet" />
