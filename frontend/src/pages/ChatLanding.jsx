@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare, Instagram } from "lucide-react";
+import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare } from "lucide-react";
 import { getToken } from "../utils/token.js";
 import { API_BASE_URL } from "../constants/config.js";
 
@@ -346,7 +346,22 @@ export default function ChatLanding() {
           aria-label="Follow G-Chat on Instagram"
           className="inline-flex items-center gap-2 text-sm text-[#6B7280] hover:text-emerald-400 transition-colors duration-200"
         >
-          <Instagram size={17} />
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="3" width="18" height="18" rx="5" />
+            <circle cx="12" cy="12" r="4" />
+            <circle cx="17.5" cy="6.5" r="0.8" fill="currentColor" stroke="none" />
+          </svg>
+
           <span>Follow us on Instagram</span>
         </a>
       </footer>
