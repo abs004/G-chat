@@ -180,7 +180,7 @@ function FeedbackModal({ authenticatedFetch, onClose }) {
 
 export default function ChatLanding() {
   const navigate = useNavigate();
-  const { logout, isAdmin, avatarSeed, authenticatedFetch } = useAuth();
+  const { logout, isAdmin, avatarSeed, nickname, authenticatedFetch } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
@@ -189,9 +189,10 @@ export default function ChatLanding() {
     navigate("/login");
   };
 
-  const token = getToken();
-  const email = token ? JSON.parse(atob(token.split('.')[1]))?.email : null;
-  const username = email ? email.split("@")[0] : "Student";
+  // Display the user's chosen nickname (single source of truth: AuthContext).
+  // Never derive a name from the email. Fall back to a neutral label only when
+  // the nickname is not yet available, so we never render undefined/null.
+  const displayName = nickname || "Student";
 
   return (
     <div
@@ -249,7 +250,7 @@ export default function ChatLanding() {
                 alt="Avatar"
                 className="w-16 h-16 object-cover mb-3"
               />
-              <span className="text-white font-semibold text-sm">{username}</span>
+              <span className="text-white font-semibold text-sm">{displayName}</span>
             </div>
 
             <div className="border-t border-white/[0.08] my-4 w-full" />
@@ -260,7 +261,7 @@ export default function ChatLanding() {
                 className="flex items-center gap-3 w-full text-left text-sm text-[#9CA3AF] hover:text-white px-3 py-2.5 rounded-lg hover:bg-white/[0.06] transition-colors border-none bg-transparent cursor-pointer"
               >
                 <User size={18} />
-                Change Avatar
+                Profile
               </button>
               
               {isAdmin && (
