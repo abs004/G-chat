@@ -24,17 +24,28 @@ const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, 
         </div>
       )}
 
-      {messages.map((msg) => (
-        <MessageBubble
-          key={msg._id}
-          message={msg}
-          isOwn={msg.sender?.toString() === userId?.toString()}
-          partnerAvatarSeed={msg.sender?.toString() !== userId?.toString() ? partnerAvatarSeed : undefined}
-          partnerNickname={msg.sender?.toString() !== userId?.toString() ? partnerNickname : undefined}
-          onReply={onReply}
-          unsendMessage={unsendMessage}
-        />
-      ))}
+      {messages.map((msg, index) => {
+        const isOwn = msg.sender?.toString() === userId?.toString();
+        const prev = index > 0 ? messages[index - 1] : null;
+        const prevIsOwn = prev ? prev.sender?.toString() === userId?.toString() : null;
+        // Show the partner's nickname only on the first incoming message of a
+        // consecutive group: the first message overall, or one that follows the
+        // current user's own message. Consecutive incoming messages stay grouped
+        // because `messages` is reset whenever a new session starts.
+        const showNickname = !isOwn && (!prev || prevIsOwn);
+        return (
+          <MessageBubble
+            key={msg._id}
+            message={msg}
+            isOwn={isOwn}
+            showNickname={showNickname}
+            partnerAvatarSeed={!isOwn ? partnerAvatarSeed : undefined}
+            partnerNickname={!isOwn ? partnerNickname : undefined}
+            onReply={onReply}
+            unsendMessage={unsendMessage}
+          />
+        );
+      })}
 
       {/* Typing indicator */}
       {isTyping && isActive && (

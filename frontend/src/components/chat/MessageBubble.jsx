@@ -11,7 +11,7 @@ const SWIPE_MAX_TRANSLATE = 40;
  * - Desktop: shows a reply button on hover
  * - Mobile: swipe right to trigger reply
  */
-const MessageBubble = ({ message, isOwn, partnerAvatarSeed, partnerNickname, onReply, unsendMessage }) => {
+const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partnerNickname, onReply, unsendMessage }) => {
   const { avatarSeed } = useAuth();
   const formatTime = (dateStr) =>
     new Date(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -219,6 +219,11 @@ const MessageBubble = ({ message, isOwn, partnerAvatarSeed, partnerNickname, onR
         </button>
 
         <div className="flex flex-col">
+          {showNickname && partnerNickname && (
+            <span className="text-[0.7rem] font-semibold text-emerald-400 px-1 mb-0.5">
+              {partnerNickname}
+            </span>
+          )}
           <ReplyQuote />
           <div className="px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.07] text-[#E5E7EB] text-sm leading-relaxed break-words">
             {message.content}
