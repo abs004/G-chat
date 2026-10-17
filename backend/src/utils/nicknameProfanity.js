@@ -26,6 +26,46 @@ const ENGLISH_CONFIG = {
   allowObfuscatedMatch: false,
 };
 
+// ── NO THERI external Manglish profanity API ─────────────────────────────────
+const DEFAULT_NO_THERI_URL = "https://profanity.abhix.me/check";
+// Short timeout (3-5s) so a dead/unmaintained service can never block the
+// nickname UI for long. Kept well under typical client/proxy timeouts.
+const DEFAULT_NO_THERI_TIMEOUT_MS = 4000;
+
+/**
+ * Reads the API configuration at call time (not import time) so tests can
+ * point at a mock without module-cache tricks.
+ */
+function getNoTheriConfig() {
+  const url = process.env.NO_THERI_API_URL || DEFAULT_NO_THERI_URL;
+  const parsed = Number.parseInt(process.env.NO_THERI_TIMEOUT_MS, 10);
+  const timeoutMs =
+    Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_NO_THERI_TIMEOUT_MS;
+  return { url, timeoutMs };
+}
+
+function logServiceFailure(reason) {
+  // Never log the nickname or any matched words — only the failure category.
+  if (process.env.NODE_ENV === "test") return;
+  console.error(
+    `[Profanity] NO THERI check failed (${reason}); applying fail-closed policy.`
+  );
+}
+
+/**
+ * Error raised when the external NO THERI service cannot be used (timeout,
+ * network failure, non-success status, invalid JSON or an unexpected shape).
+ * Callers use this to apply the documented fail-closed policy instead of
+ * silently letting a nickname through.
+ */
+export class ProfanityServiceError extends Error {
+  constructor(reason) {
+    super(`NO THERI profanity service unavailable: ${reason}`);
+    this.name = "ProfanityServiceError";
+    this.reason = reason;
+  }
+}
+
 /**
  * Collapses any run of repeated characters to a single character
  * ("fuuuck" -> "fuck", "thayoliii" -> "thayoli").
@@ -48,29 +88,24 @@ const toSpaced = (text) =>
 const toJoined = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 /**
- * Checks whether a nickname contains profanity.
- *
- * Two checks are performed:
+ * Synchronous, offline profanity check using only the local layers:
  *   1. English profanity via glin-profanity (whole-word, case-insensitive).
- *   2. Manglish (Malayalam written in English letters) profanity via a custom
- *      dictionary using whole-word matching.
+ *   2. Manglish (Malayalam written in English letters) via the custom dictionary,
+ *      matched whole-word.
  *
- * Both checks tolerate capitalization and are resilient to repeated-letter
- * obfuscation, without the aggressive substring matching that would reject
- * harmless nicknames.
+ * Both tolerate capitalization, punctuation/whitespace, and repeated-letter
+ * obfuscation, without aggressive substring matching.
  *
  * @param {string} nickname
  * @returns {boolean} true if profane
  */
-export function isProfane(nickname) {
+export function hasLocalProfanity(nickname) {
   if (!nickname || typeof nickname !== "string") return false;
 
   const spaced = toSpaced(nickname);
   if (!spaced) return false;
 
   // ── 1. English check ────────────────────────────────────────────────────────
-  // Check the normalized text as-is and with repeated letters collapsed, in both
-  // the space-separated and fully-joined forms.
   const joined = toJoined(nickname);
   const englishInputs = [
     spaced,
@@ -86,8 +121,6 @@ export function isProfane(nickname) {
   }
 
   // ── 2. Manglish check (whole-word) ──────────────────────────────────────────
-  // Compare each word individually so a prohibited term is only rejected when it
-  // IS the word — innocent words that merely contain it as a substring pass.
   const words = spaced.split(/\s+/).filter(Boolean);
   for (const word of words) {
     if (MANGLISH_TERMS.has(word) || MANGLISH_TERMS.has(collapseRepeats(word))) {
@@ -96,4 +129,84 @@ export function isProfane(nickname) {
   }
 
   return false;
+}
+
+/**
+ * Calls the NO THERI API for an additional Manglish check.
+ *
+ * Only the nickname is sent (in the `text` field). Throws ProfanityServiceError
+ * on timeout, network error, non-2xx status, invalid JSON, or an unexpected
+ * response shape. `contains_profanity` is the sole detection signal;
+ * `profane_words` is not relied upon.
+ *
+ * @returns {Promise<boolean>}
+ */
+async function checkNoTheri(nickname, { url, timeoutMs }) {
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ text: nickname }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    // Timeout (AbortSignal.timeout → TimeoutError), DNS/connection failure, etc.
+    throw new ProfanityServiceError(
+      err?.name === "TimeoutError" ? "timeout" : "network error"
+    );
+  }
+
+  if (!response.ok) {
+    throw new ProfanityServiceError(`non-success status ${response.status}`);
+  }
+
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new ProfanityServiceError("invalid JSON response");
+  }
+
+  if (
+    !data ||
+    typeof data !== "object" ||
+    typeof data.contains_profanity !== "boolean"
+  ) {
+    throw new ProfanityServiceError("unexpected response shape");
+  }
+
+  return data.contains_profanity === true;
+}
+
+/**
+ * Checks whether a nickname contains profanity using all three layers:
+ *   1. Local English filter (glin-profanity).
+ *   2. Local custom Manglish dictionary.
+ *   3. The external NO THERI Manglish API.
+ *
+ * Layers 1-2 run first and short-circuit: a locally-detected term never
+ * triggers an external request. If the NO THERI call fails in any way this
+ * function throws a {@link ProfanityServiceError} — it never silently reports a
+ * failed request as clean.
+ *
+ * @param {string} nickname
+ * @returns {Promise<boolean>} true if profane
+ * @throws {ProfanityServiceError} when the external service cannot be used
+ */
+export async function isProfane(nickname) {
+  if (!nickname || typeof nickname !== "string") return false;
+
+  // Local layers — always available, never depend on the network.
+  if (hasLocalProfanity(nickname)) return true;
+
+  // External layer.
+  try {
+    return await checkNoTheri(nickname, getNoTheriConfig());
+  } catch (err) {
+    if (err instanceof ProfanityServiceError) {
+      logServiceFailure(err.reason);
+    }
+    throw err;
+  }
 }

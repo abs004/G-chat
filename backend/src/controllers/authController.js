@@ -378,9 +378,15 @@ export const handleUpdateNickname = async (req, res, next) => {
     const nickname = (req.body.nickname ?? "").trim();
 
     // ── Validation ──────────────────────────────────────────────────────────
-    const { valid, message } = validateNickname(nickname);
+    // `validateNickname` is async because the profanity check may call an
+    // external service. Await it so validation always completes BEFORE the
+    // uniqueness check and BEFORE anything is persisted.
+    const { valid, message, code } = await validateNickname(nickname);
     if (!valid) {
-      return res.status(400).json({ message });
+      // Fail-closed: if the external filter is unavailable we report 503 so the
+      // client can offer a retry, instead of letting the nickname through.
+      const status = code === "SERVICE_UNAVAILABLE" ? 503 : 400;
+      return res.status(status).json({ message });
     }
 
     // ── Uniqueness check (case-insensitive, exclude current user) ────────────
