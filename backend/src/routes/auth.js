@@ -13,6 +13,7 @@ import {
   handleForgotPassword,
   handleResetPassword,
   handleSubmitFeedback,
+  handleUpdateNickname,
 } from "../controllers/authController.js";
 import authenticateToken from "../middleware/auth.js";
 
@@ -48,5 +49,6 @@ router.patch("/avatar", authenticateToken, handleUpdateAvatar);
 router.post("/forgot-password", handleForgotPassword);
 router.post("/reset-password", handleResetPassword);
 router.post("/feedback", authenticateToken, handleSubmitFeedback);
+router.patch("/nickname", authenticateToken, handleUpdateNickname);
 
 export default router;

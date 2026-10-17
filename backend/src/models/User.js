@@ -62,8 +62,29 @@ const userSchema = new mongoose.Schema(
         bannedAt: { type: Date, default: Date.now },
       },
     ],
+    // ── Nickname ─────────────────────────────────────────────────────────────
+    nickname: {
+      type: String,
+      default: null,
+      maxlength: 20,
+    },
+    // Lowercased version used for case-insensitive uniqueness checks.
+    // The sparse index below allows many null values while enforcing
+    // uniqueness for any non-null value.
+    nicknameNormalized: {
+      type: String,
+      default: null,
+    },
   },
   { timestamps: true }
+);
+
+// Sparse unique index: null values are excluded, so multiple users may have
+// no nickname, but every set nickname must be unique (case-insensitively via
+// the normalized field).
+userSchema.index(
+  { nicknameNormalized: 1 },
+  { unique: true, sparse: true }
 );
 
 const User = mongoose.model("User", userSchema);

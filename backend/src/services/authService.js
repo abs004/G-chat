@@ -121,7 +121,7 @@ export const login = async (email, password) => {
   }
 
   const token = signToken({ userId: user._id, email: user.email });
-  return { token };
+  return { token, nickname: user.nickname || null };
 };
 
 /**

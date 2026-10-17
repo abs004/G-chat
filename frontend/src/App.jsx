@@ -19,11 +19,30 @@ import MaintenancePage from "./pages/MaintenancePage.jsx";
 function RootRedirect() {
   const { token, authReady } = useAuth();
   const termsAccepted = localStorage.getItem("termsAccepted") === "true";
+  const nickname = localStorage.getItem("nickname");
 
   if (!authReady) return null;
   if (!token) return <Navigate to="/login" replace />;
   if (!termsAccepted) return <Navigate to="/terms" replace />;
+  if (!nickname) return <Navigate to="/avatar-setup" replace />;
   return <Navigate to="/chat-landing" replace />;
+}
+
+/**
+ * Requires: authenticated + terms accepted + nickname set.
+ * Covers all chat-facing routes so users can't reach the chat without
+ * completing the full onboarding flow.
+ */
+function NicknameRoute({ children }) {
+  const { token, authReady } = useAuth();
+  const termsAccepted = localStorage.getItem("termsAccepted") === "true";
+  const nickname = localStorage.getItem("nickname");
+
+  if (!authReady) return null;
+  if (!token) return <Navigate to="/login" replace />;
+  if (!termsAccepted) return <Navigate to="/terms" replace />;
+  if (!nickname) return <Navigate to="/avatar-setup" replace />;
+  return children;
 }
 
 const RootLayout = () => (
@@ -88,31 +107,31 @@ const router = createBrowserRouter(
       <Route
         path="/chat-landing"
         element={
-          <ProtectedRoute>
+          <NicknameRoute>
             <ChatLanding />
-          </ProtectedRoute>
+          </NicknameRoute>
         }
       />
       <Route
         path="/chat"
         element={
-          <ProtectedRoute>
+          <NicknameRoute>
             <MaintenanceRoute>
               <Chat />
             </MaintenanceRoute>
-          </ProtectedRoute>
+          </NicknameRoute>
         }
       />
       <Route
         path="/settings"
         element={
-          <ProtectedRoute>
+          <NicknameRoute>
             <Settings />
-          </ProtectedRoute>
+          </NicknameRoute>
         }
       />
 
-      {/* Catch-all fallback */}
+      {/* Admin — requires full onboarding + admin flag */}
       <Route
         path="/admin"
         element={

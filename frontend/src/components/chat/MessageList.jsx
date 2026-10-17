@@ -5,7 +5,7 @@ import { getAvatarUrl } from "../../utils/avatarUtils.js";
 /**
  * Scrollable message list with typing indicator.
  */
-const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, onReply, unsendMessage }) => {
+const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, partnerNickname, onReply, unsendMessage }) => {
   const bottomRef = useRef(null);
 
   useEffect(() => {
@@ -30,6 +30,7 @@ const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, 
           message={msg}
           isOwn={msg.sender?.toString() === userId?.toString()}
           partnerAvatarSeed={msg.sender?.toString() !== userId?.toString() ? partnerAvatarSeed : undefined}
+          partnerNickname={msg.sender?.toString() !== userId?.toString() ? partnerNickname : undefined}
           onReply={onReply}
           unsendMessage={unsendMessage}
         />

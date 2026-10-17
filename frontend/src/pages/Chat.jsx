@@ -167,7 +167,7 @@ export default function Chat() {
   const {
     messages, input, setInput, handleInputChange,
     isMatching, isActive, localEnded, isTyping,
-    userId, partnerUserId, partnerAvatarSeed, conversationId, sendMessage, handleEnd, handleNext, handleCancelMatch, handleKeyDown,
+    userId, partnerUserId, partnerAvatarSeed, partnerNickname, conversationId, sendMessage, handleEnd, handleNext, handleCancelMatch, handleKeyDown,
     insertEmoji, isBlocking, confirmBlocker, cancelBlocker,
     replyingTo, handleReply, cancelReply,
     connectionStatus, setConnectionStatus, socketRef,
@@ -311,10 +311,10 @@ useEffect(() => {
             ? "bg-emerald-500/5 border-emerald-500/10 text-emerald-500"
             : "bg-red-500/5 border-red-500/10 text-red-400"}`}>
           <span className={`w-1.5 h-1.5 rounded-full inline-block ${!localEnded && isActive ? "bg-emerald-500 animate-pulse" : "bg-red-400"}`} />
-          {localEnded ? "You ended the chat" : (isActive ? "Connected to a stranger" : "Partner disconnected")}
+          {localEnded ? "You ended the chat" : (isActive ? `Connected to ${partnerNickname || "a stranger"}` : "Partner disconnected")}
         </div>
 
-        <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} onReply={handleReply} unsendMessage={unsendMessage} />
+        <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} />
 
         {/* Typing Indicator */}
         <div className="shrink-0 px-3 sm:px-6 pb-2 min-h-[32px] flex items-center">

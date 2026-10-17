@@ -11,7 +11,7 @@ const SWIPE_MAX_TRANSLATE = 40;
  * - Desktop: shows a reply button on hover
  * - Mobile: swipe right to trigger reply
  */
-const MessageBubble = ({ message, isOwn, partnerAvatarSeed, onReply, unsendMessage }) => {
+const MessageBubble = ({ message, isOwn, partnerAvatarSeed, partnerNickname, onReply, unsendMessage }) => {
   const { avatarSeed } = useAuth();
   const formatTime = (dateStr) =>
     new Date(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -90,7 +90,7 @@ const MessageBubble = ({ message, isOwn, partnerAvatarSeed, onReply, unsendMessa
   // ── Reply quote preview ──────────────────────────────────────────────────────
   const ReplyQuote = () => {
     if (!message.replyTo?.content) return null;
-    const label = (message.replyTo.senderIsYou === isOwn) ? "You" : "Partner";
+    const label = (message.replyTo.senderIsYou === isOwn) ? "You" : (partnerNickname || "Partner");
     const preview = message.replyTo.content?.length > 60
       ? message.replyTo.content.slice(0, 60) + "…"
       : message.replyTo.content;

@@ -57,6 +57,7 @@ export const AuthProvider = ({ children }) => {
   const [userId, setUserId] = useState(() => getStoredUserId());
   const [isAdmin, setIsAdmin] = useState(() => localStorage.getItem("isAdmin") === "true");
   const [avatarSeed, setAvatarSeed] = useState(() => localStorage.getItem("avatarSeed") || "default");
+  const [nickname, setNickname] = useState(() => localStorage.getItem("nickname") || null);
 
   /**
    * authReady starts false and flips to true once the startup check
@@ -68,8 +69,8 @@ export const AuthProvider = ({ children }) => {
   // Ref so the refresh logic always reads the latest logout without stale closure.
   const logoutRef = useRef(null);
 
-  /** Stores the token, updates userId, isAdmin, avatarSeed, and refreshToken from the login response. */
-  const login = useCallback((newToken, adminFlag = false, seed = "default", refreshToken = null) => {
+  /** Stores the token, updates userId, isAdmin, avatarSeed, refreshToken, and nickname from the login response. */
+  const login = useCallback((newToken, adminFlag = false, seed = "default", refreshToken = null, nick = null) => {
     setToken(newToken);
     setTokenState(newToken);
     setUserId(getStoredUserId());
@@ -81,6 +82,14 @@ export const AuthProvider = ({ children }) => {
     if (refreshToken) {
       localStorage.setItem("refreshToken", refreshToken);
     }
+    localStorage.setItem("nickname", nick || "");
+    setNickname(nick || null);
+  }, []);
+
+  /** Updates the user's nickname locally after a successful PATCH /nickname call. */
+  const updateNickname = useCallback((newNickname) => {
+    setNickname(newNickname || null);
+    localStorage.setItem("nickname", newNickname || "");
   }, []);
 
   /** Updates the user's avatar seed locally. */
@@ -96,10 +105,12 @@ export const AuthProvider = ({ children }) => {
     setUserId(null);
     setIsAdmin(false);
     setAvatarSeed("default");
+    setNickname(null);
     localStorage.removeItem("isAdmin");
     localStorage.removeItem("termsAccepted");
     localStorage.removeItem("avatarSeed");
     localStorage.removeItem("refreshToken");
+    localStorage.removeItem("nickname");
     // Best-effort: notify the server (reserved for future token revocation).
     fetch(`${API_BASE_URL}/logout`, { method: "POST" }).catch(() => {});
   }, []);
@@ -218,7 +229,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ token, userId, isAdmin, avatarSeed, authReady, login, logout, updateAvatarSeed, authenticatedFetch: authFetch }}>
+    <AuthContext.Provider value={{ token, userId, isAdmin, avatarSeed, nickname, authReady, login, logout, updateAvatarSeed, updateNickname, authenticatedFetch: authFetch }}>
       {children}
     </AuthContext.Provider>
   );

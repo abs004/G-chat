@@ -71,13 +71,25 @@ export default function Login() {
     setError("");
     setLoading(true);
     try {
-      const data  = await login(email, password);
-      storeAuth(data.token, data.isAdmin ?? false, data.avatarSeed ?? "default", data.refreshToken ?? null);
-      
+      const data = await login(email, password);
+      storeAuth(
+        data.token,
+        data.isAdmin ?? false,
+        data.avatarSeed ?? "default",
+        data.refreshToken ?? null,
+        data.nickname ?? null
+      );
+
       if (data.hasAcceptedTerms === false) {
+        // New user: must accept terms first; the terms → avatar-setup flow handles nickname.
         localStorage.setItem("termsAccepted", "false");
         navigate("/terms");
+      } else if (!data.nickname) {
+        // Terms accepted but no nickname yet — send to avatar-setup.
+        localStorage.setItem("termsAccepted", "true");
+        navigate("/avatar-setup");
       } else {
+        // Fully set-up user.
         localStorage.setItem("termsAccepted", "true");
         navigate("/chat-landing");
       }

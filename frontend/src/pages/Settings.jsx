@@ -24,12 +24,64 @@ function Toast({ message, type }) {
 
 export default function Settings() {
   const navigate = useNavigate();
-  const { avatarSeed, updateAvatarSeed, authenticatedFetch } = useAuth();
+  const { avatarSeed, updateAvatarSeed, nickname: savedNickname, updateNickname, authenticatedFetch } = useAuth();
 
+  // ── Avatar state ─────────────────────────────────────────────────────────────
   const [previewSeed, setPreviewSeed] = useState(avatarSeed || "default");
   const [isSaving, setIsSaving] = useState(false);
   const [toast, setToast] = useState({ message: "", type: "" });
   const [isSpinning, setIsSpinning] = useState(false);
+
+  // ── Nickname state ───────────────────────────────────────────────────────────
+  const [nicknameInput, setNicknameInput] = useState(savedNickname || "");
+  const [nicknameError, setNicknameError] = useState("");
+  const [isSavingNickname, setIsSavingNickname] = useState(false);
+
+  const validateNicknameLocal = (val) => {
+    if (!val || val.trim().length === 0) return "Nickname is required";
+    if (val.trim().length < 3) return "At least 3 characters";
+    if (val.trim().length > 20) return "Max 20 characters";
+    if (!/^[a-zA-Z0-9_]+$/.test(val.trim())) return "Only letters, numbers and underscores";
+    return null;
+  };
+
+  const nicknameValidationError = validateNicknameLocal(nicknameInput);
+  const isNicknameSaveDisabled = isSavingNickname || Boolean(nicknameValidationError) || nicknameInput.trim() === (savedNickname || "");
+
+  const handleNicknameChange = (e) => {
+    const val = e.target.value;
+    setNicknameInput(val);
+    setNicknameError(validateNicknameLocal(val) || "");
+  };
+
+  const handleSaveNickname = async () => {
+    const localError = validateNicknameLocal(nicknameInput);
+    if (localError) { setNicknameError(localError); return; }
+
+    setIsSavingNickname(true);
+    setNicknameError("");
+    try {
+      const res = await authenticatedFetch(`${API_BASE_URL}/nickname`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ nickname: nicknameInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNicknameError(data.message || "Failed to update nickname");
+        return;
+      }
+      updateNickname(data.nickname);
+      showToast("Nickname updated!");
+    } catch (err) {
+      setNicknameError(err.message);
+    } finally {
+      setIsSavingNickname(false);
+    }
+  };
 
   const showToast = (message, type = "success") => {
     setToast({ message, type });
@@ -82,13 +134,65 @@ export default function Settings() {
           </svg>
         </button>
         <div>
-          <h1 className="text-white font-bold text-lg tracking-tight">Change Avatar</h1>
+          <h1 className="text-white font-bold text-lg tracking-tight">Settings</h1>
           <p className="text-[#4B5563] text-xs">Customize your profile</p>
         </div>
       </header>
 
       {/* Content */}
-      <main className="flex-1 max-w-xl w-full mx-auto p-6 md:p-8 flex flex-col justify-center gap-8">
+      <main className="flex-1 max-w-xl w-full mx-auto p-6 md:p-8 flex flex-col gap-10">
+
+        {/* ── Nickname section ───────────────────────────────────────────── */}
+        <section className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-white font-semibold text-base">Your Nickname</h2>
+            <p className="text-[#6B7280] text-xs mt-0.5">This is what your chat partner will see</p>
+          </div>
+
+          <div className="relative">
+            <input
+              id="settings-nickname-input"
+              type="text"
+              maxLength={20}
+              placeholder={savedNickname ? savedNickname : "No nickname set yet"}
+              value={nicknameInput}
+              onChange={handleNicknameChange}
+              disabled={isSavingNickname}
+              className={`w-full px-4 py-3 text-sm text-white bg-white/[0.04] border rounded-xl outline-none transition-all duration-150 placeholder-[#4B5563] pr-14
+                ${
+                  nicknameError
+                    ? "border-red-500/50 focus:border-red-400 focus:ring-2 focus:ring-red-500/20"
+                    : "border-white/[0.08] focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                } disabled:opacity-50`}
+            />
+            <span className={`absolute right-4 top-1/2 -translate-y-1/2 text-xs tabular-nums
+              ${nicknameInput.length >= 20 ? "text-red-400" : "text-[#6B7280]"}`}>
+              {nicknameInput.length}/20
+            </span>
+          </div>
+
+          {nicknameError && (
+            <p className="-mt-2 text-xs text-red-400">{nicknameError}</p>
+          )}
+
+          <button
+            onClick={handleSaveNickname}
+            disabled={isNicknameSaveDisabled}
+            className="flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 disabled:hover:bg-emerald-500 disabled:cursor-not-allowed text-white font-semibold py-3.5 px-6 rounded-xl transition-all duration-200 border-none shadow-[0_4px_14px_rgba(16,185,129,0.25)] hover:shadow-[0_6px_20px_rgba(16,185,129,0.35)] disabled:shadow-none"
+          >
+            {isSavingNickname ? (
+              <>
+                <svg className="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+                Saving...
+              </>
+            ) : "Save Nickname"}
+          </button>
+        </section>
+
+        {/* ── Avatar section ────────────────────────────────────────────── */}
         <section className="flex flex-col items-center">
 
           <div className="relative w-[160px] h-[160px] mb-4">

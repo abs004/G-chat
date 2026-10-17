@@ -20,6 +20,7 @@ const useChat = () => {
   const [conversationId, setConversationId] = useState(null);
   const [partnerUserId, setPartnerUserId] = useState(null);
   const [partnerAvatarSeed, setPartnerAvatarSeed] = useState(null);
+  const [partnerNickname, setPartnerNickname] = useState(null);
   // Ref so event handlers / beforeunload / blocker always read the latest
   // conversationId without stale closures.
   const conversationIdRef = useRef(null);
@@ -65,10 +66,11 @@ const useChat = () => {
     const socket = socketRef.current;
     if (!socket) return;
 
-    const onMatchFound = ({ conversationId: convId, partnerUserId: pid, partnerAvatarSeed: pas }) => {
+    const onMatchFound = ({ conversationId: convId, partnerUserId: pid, partnerAvatarSeed: pas, partnerNickname: pn }) => {
       setConversationId(convId);
       setPartnerUserId(pid);
       setPartnerAvatarSeed(pas || null);
+      setPartnerNickname(pn || null);
       conversationIdRef.current = convId;   // keep ref in sync
       setIsMatching(false);
       isMatchingRef.current = false;
@@ -258,6 +260,7 @@ const useChat = () => {
   const handleEnd = useCallback(() => {
     emitLeaveChat(conversationIdRef.current);
     setLocalEnded(true);
+    setPartnerNickname(null);
   }, [emitLeaveChat]);
 
   const handleCancelMatch = useCallback(() => {
@@ -269,6 +272,7 @@ const useChat = () => {
     setIsActive(false);
     setMessages([]);
     setConversationId(null);
+    setPartnerNickname(null);
   }, [emitLeaveChat]);
 
   const handleNext = useCallback(() => {
@@ -277,6 +281,7 @@ const useChat = () => {
     setConversationId(null);
     setPartnerUserId(null);
     setPartnerAvatarSeed(null);
+    setPartnerNickname(null);
     setIsMatching(true);
     isMatchingRef.current = true;
     setMessages([]);
@@ -312,6 +317,7 @@ const useChat = () => {
     userId,
     partnerUserId,
     partnerAvatarSeed,
+    partnerNickname,
     handleInputChange,
     sendMessage,
     unsendMessage,

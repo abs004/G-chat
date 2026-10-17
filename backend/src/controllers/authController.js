@@ -10,6 +10,7 @@ import User from "../models/User.js";
 import { markConversationReported } from "../utils/messageCleanup.js";
 import Feedback from "../models/Feedback.js";
 import { checkBanStatus } from "../utils/banCheck.js";
+import { validateNickname } from "../utils/nicknameValidation.js";
 
 const ALLOWED_DOMAIN = "@gecskp.ac.in";
 
@@ -361,6 +362,51 @@ export const handleSubmitFeedback = async (req, res, next) => {
     }
     await Feedback.create({ userId: req.user.userId, comment: comment.trim() });
     return res.status(201).json({ success: true, message: "Thank you for your feedback!" });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * PATCH /nickname
+ * Sets or updates the authenticated user's nickname.
+ * Validates format/content, checks global uniqueness (case-insensitive),
+ * and persists both the display form and the normalized form.
+ */
+export const handleUpdateNickname = async (req, res, next) => {
+  try {
+    const nickname = (req.body.nickname ?? "").trim();
+
+    // ── Validation ──────────────────────────────────────────────────────────
+    const { valid, message } = validateNickname(nickname);
+    if (!valid) {
+      return res.status(400).json({ message });
+    }
+
+    // ── Uniqueness check (case-insensitive, exclude current user) ────────────
+    const existing = await User.findOne({
+      nicknameNormalized: nickname.toLowerCase(),
+      _id: { $ne: req.user.userId },
+    });
+    if (existing) {
+      return res.status(400).json({ message: "Nickname already taken" });
+    }
+
+    // ── Persist ─────────────────────────────────────────────────────────────
+    try {
+      await User.findByIdAndUpdate(req.user.userId, {
+        nickname,
+        nicknameNormalized: nickname.toLowerCase(),
+      });
+    } catch (dbErr) {
+      // E11000 = duplicate key — another request beat us in the race window
+      if (dbErr.code === 11000) {
+        return res.status(400).json({ message: "Nickname already taken" });
+      }
+      throw dbErr;
+    }
+
+    return res.status(200).json({ message: "Nickname updated", nickname });
   } catch (err) {
     next(err);
   }
