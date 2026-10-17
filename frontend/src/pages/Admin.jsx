@@ -1012,7 +1012,7 @@ function BanHistoryCell({ user }) {
 function UserRowSkeleton() {
   return (
     <tr className="animate-pulse border-b border-white/[0.05]">
-      {["w-48", "w-24", "w-10", "w-20", "w-12", "w-16", "w-16"].map((w, i) => (
+      {["w-48", "w-28", "w-24", "w-10", "w-20", "w-12", "w-16", "w-16"].map((w, i) => (
         <td key={i} className="px-4 py-3.5">
           <div className={`h-3.5 ${w} bg-white/[0.06] rounded`} />
         </td>
@@ -1066,6 +1066,9 @@ function UserCard({ user, currentUserId, onAction, loadingId, authenticatedFetch
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-col gap-0.5 min-w-0">
             <p className="text-white text-sm font-medium truncate">{user.email}</p>
+            {user.nickname && (
+              <p className="text-emerald-400/80 text-xs font-medium truncate">{user.nickname}</p>
+            )}
             <p className="text-[#4B5563] text-xs">
               Joined {new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
             </p>
@@ -1225,7 +1228,7 @@ function UsersTab({ authenticatedFetch }) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-white/[0.06] bg-white/[0.02]">
-                {["Email", "Joined", "Verified", "Status", "Reports", "Ban History", "Actions"].map((h) => (
+                {["Email", "Nickname", "Joined", "Verified", "Status", "Reports", "Ban History", "Actions"].map((h) => (
                   <th key={h} className="text-left text-[0.65rem] font-semibold tracking-widest text-[#4B5563] uppercase px-4 py-3">{h}</th>
                 ))}
               </tr>
@@ -1234,7 +1237,7 @@ function UsersTab({ authenticatedFetch }) {
               {loading && Array.from({ length: 5 }).map((_, i) => <UserRowSkeleton key={i} />)}
               {!loading && users.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="text-center text-[#4B5563] text-sm py-12">
+                  <td colSpan={8} className="text-center text-[#4B5563] text-sm py-12">
                     {search ? `No users found matching "${search}"` : "No users found."}
                   </td>
                 </tr>
@@ -1248,6 +1251,13 @@ function UsersTab({ authenticatedFetch }) {
                         <span className="text-[0.6rem] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 uppercase tracking-wide">Admin</span>
                       )}
                     </div>
+                  </td>
+                  {/* Nickname column */}
+                  <td className="px-4 py-3.5">
+                    {user.nickname
+                      ? <span className="text-emerald-400/80 text-xs font-medium">{user.nickname}</span>
+                      : <span className="text-[#374151] text-xs">—</span>
+                    }
                   </td>
                   <td className="px-4 py-3.5 text-[#6B7280] text-xs whitespace-nowrap">
                     {new Date(user.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}

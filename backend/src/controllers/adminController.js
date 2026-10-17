@@ -146,7 +146,7 @@ export const handleGetUsers = async (req, res, next) => {
 
     const [users, reportCounts] = await Promise.all([
       User.find(filter)
-        .select("email createdAt isVerified isBanned banExpiresAt banReason isAdmin banHistory")
+        .select("email nickname createdAt isVerified isBanned banExpiresAt banReason isAdmin banHistory")
         .sort({ createdAt: -1 }),
       Report.aggregate([
         { $group: { _id: "$reported", count: { $sum: 1 } } },
