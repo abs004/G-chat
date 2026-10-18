@@ -51,6 +51,16 @@ const initSocket = (httpServer) => {
     }
   };
 
+  /**
+   * Emits the public online count to every connected authenticated socket.
+   * Only the numeric count is sent — no user IDs, emails, or socket IDs.
+   * Called on every connect/disconnect so every client stays in sync.
+   */
+  const broadcastCountToAll = () => {
+    const count = getUniqueOnlineCount();
+    io.emit("public-user-count", { count });
+  };
+
   // Socket authentication middleware — verify JWT then check live ban status
   io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token;
@@ -104,12 +114,20 @@ const initSocket = (httpServer) => {
     // Broadcast the updated count to all currently connected admin sockets.
     broadcastCountToAdmins();
 
-    // If this socket belongs to an admin, also send the count directly to it
-    // right now so the dashboard populates immediately on connect — without
-    // waiting for the next connect/disconnect event to trigger a broadcast.
+    // Broadcast the public count to every connected socket so that all
+    // authenticated users see the updated count in real time.
+    broadcastCountToAll();
+
+    // If this socket belongs to an admin, also send the admin count directly
+    // to it right now so the dashboard populates immediately on connect.
     if (socket.isAdmin) {
       socket.emit("admin-user-count", { count: getUniqueOnlineCount() });
     }
+
+    // Send the public count directly to this socket immediately on connect
+    // so the landing-page indicator populates without waiting for the next
+    // connect/disconnect broadcast.
+    socket.emit("public-user-count", { count: getUniqueOnlineCount() });
 
     // ── Admin on-demand count request ────────────────────────────────────
     // Allows the dashboard to pull the current count after it has registered
@@ -121,6 +139,14 @@ const initSocket = (httpServer) => {
     socket.on("admin-get-user-count", () => {
       if (!socket.isAdmin) return; // silently drop non-admin requests
       socket.emit("admin-user-count", { count: getUniqueOnlineCount() });
+    });
+
+    // ── Public on-demand count request ───────────────────────────────────
+    // Any authenticated socket may request the current public count.
+    // This closes the same listener-registration race for the landing page:
+    // register listener first, then emit this event to get the count.
+    socket.on("public-get-user-count", () => {
+      socket.emit("public-user-count", { count: getUniqueOnlineCount() });
     });
 
     // Register event groups — each handler file is responsible for its own events
@@ -139,8 +165,9 @@ const initSocket = (httpServer) => {
         }
       }
 
-      // Broadcast the updated count to all admin sockets.
+      // Broadcast the updated counts to admins and all users.
       broadcastCountToAdmins();
+      broadcastCountToAll();
     });
   });
 
