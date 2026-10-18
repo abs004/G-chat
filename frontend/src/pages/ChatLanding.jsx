@@ -310,6 +310,19 @@ export default function ChatLanding() {
           Random one-on-one chats with students from your campus. Anonymous, instant, and just for your college.
         </p>
 
+         {/* People Online indicator */}
+        <div className="flex items-center gap-2 mt-4">
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+          </span>
+          <span className="text-[#6B7280] text-sm">
+            {peopleOnline === null
+              ? <span className="opacity-50">…</span>
+              : <><span className="text-emerald-400 font-medium">{peopleOnline}</span> {peopleOnline === 1 ? "person" : "people"} online</>}
+          </span>
+        </div>
+
         {/* CTA */}
         <button
           onClick={() => navigate("/chat")}
@@ -322,18 +335,7 @@ export default function ChatLanding() {
           Start chatting
         </button>
 
-        {/* People Online indicator */}
-        <div className="flex items-center gap-2 mt-4">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-          </span>
-          <span className="text-[#6B7280] text-sm">
-            {peopleOnline === null
-              ? <span className="opacity-50">…</span>
-              : <><span className="text-emerald-400 font-medium">{peopleOnline}</span> {peopleOnline === 1 ? "person" : "people"} online</>}
-          </span>
-        </div>
+       
 
         {/* Feature cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-20 max-w-3xl w-full">
