@@ -25,6 +25,31 @@ const initSocket = (httpServer) => {
   // Make io accessible to controllers/services without circular imports
   registerIo(io);
 
+  /**
+   * Tracks unique online users.
+   * Map<userId, Set<socketId>> — one entry per user, containing all of their
+   * active socket IDs (e.g. multiple browser tabs).
+   * A user is considered "online" as long as they have ≥1 entry in this map.
+   */
+  const onlineUsers = new Map();
+
+  /** Returns the number of unique authenticated users currently connected. */
+  const getUniqueOnlineCount = () => onlineUsers.size;
+
+  /**
+   * Emits the current unique online-user count to every socket flagged as an
+   * admin. Called after every connect/disconnect so the Admin Dashboard always
+   * shows a live, accurate number without exposing the count to regular users.
+   */
+  const broadcastCountToAdmins = () => {
+    const count = getUniqueOnlineCount();
+    for (const [, sock] of io.sockets.sockets) {
+      if (sock.isAdmin) {
+        sock.emit("admin-user-count", { count });
+      }
+    }
+  };
+
   // Socket authentication middleware — verify JWT then check live ban status
   io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token;
@@ -47,19 +72,63 @@ const initSocket = (httpServer) => {
     }
 
     socket.userId = decoded.userId;
+    // Propagate the admin flag from the JWT so we can target admin sockets
+    // without an extra DB lookup on every event.
+    socket.isAdmin = !!decoded.isAdmin;
     next();
   });
 
   io.on("connection", (socket) => {
     console.log(`[Socket] User connected: ${socket.userId}`);
-    io.emit("admin-user-count", { count: io.engine.clientsCount });
+
+    // ── Track unique online users ─────────────────────────────────────────
+    // One Map entry per userId; each entry holds a Set of that user's active
+    // socket IDs so that multiple tabs are counted as a single online user.
+    if (!onlineUsers.has(socket.userId)) {
+      onlineUsers.set(socket.userId, new Set());
+    }
+    onlineUsers.get(socket.userId).add(socket.id);
+
+    // Broadcast the updated count to all currently connected admin sockets.
+    broadcastCountToAdmins();
+
+    // If this socket belongs to an admin, also send the count directly to it
+    // right now so the dashboard populates immediately on connect — without
+    // waiting for the next connect/disconnect event to trigger a broadcast.
+    if (socket.isAdmin) {
+      socket.emit("admin-user-count", { count: getUniqueOnlineCount() });
+    }
+
+    // ── Admin on-demand count request ────────────────────────────────────
+    // Allows the dashboard to pull the current count after it has registered
+    // its listener, closing the race where the automatic emit on connect
+    // fires before the component's listener is attached.
+    // Authorization is enforced via the server-verified socket.isAdmin flag;
+    // a client cannot spoof this because it is set from the decoded JWT in
+    // the middleware above, not from any client-supplied payload.
+    socket.on("admin-get-user-count", () => {
+      if (!socket.isAdmin) return; // silently drop non-admin requests
+      socket.emit("admin-user-count", { count: getUniqueOnlineCount() });
+    });
 
     // Register event groups — each handler file is responsible for its own events
     registerMatchHandlers(socket, io);
     registerMessageHandlers(socket, io);
 
     socket.on("disconnect", () => {
-      io.emit("admin-user-count", { count: io.engine.clientsCount });
+      // ── Remove this socket from the online-users tracker ─────────────────
+      const userSockets = onlineUsers.get(socket.userId);
+      if (userSockets) {
+        userSockets.delete(socket.id);
+        // Only remove the user entirely when their last connection drops.
+        // If they still have another tab open they remain counted as online.
+        if (userSockets.size === 0) {
+          onlineUsers.delete(socket.userId);
+        }
+      }
+
+      // Broadcast the updated count to all admin sockets.
+      broadcastCountToAdmins();
     });
   });
 

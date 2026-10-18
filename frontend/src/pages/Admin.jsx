@@ -187,12 +187,12 @@ const STAT_CARDS = [
   },
 ];
 
-function StatCard({ card, value }) {
+function StatCard({ card, value, loading = false }) {
   return (
     <div className={`relative rounded-2xl border border-white/[0.07] p-6 flex flex-col gap-3 ${card.bg}`}>
       <div className={`absolute top-4 right-4 ${card.iconColor}`}>{card.icon}</div>
       <span className={`text-4xl font-bold tracking-tight ${card.color}`}>
-        {value ?? "—"}
+        {loading ? <span className="text-xl text-[#4B5563]">…</span> : (value ?? "—")}
       </span>
       <span className="text-[#6B7280] text-sm font-medium">{card.label}</span>
     </div>
@@ -213,15 +213,74 @@ function OverviewTab({ authenticatedFetch }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const socketRef = useSocket();
+  // null  = count not yet received (show loading indicator)
+  // number = actual count (0 means genuinely zero users online)
   const [liveUserCount, setLiveUserCount] = useState(null);
 
   useEffect(() => {
-    const socket = socketRef.current;
-    if (!socket) return;
-    const handleCount = ({ count }) => setLiveUserCount(count);
-    socket.on("admin-user-count", handleCount);
-    return () => socket.off("admin-user-count", handleCount);
-  }, [socketRef]);
+    /**
+     * Attaches all admin-user-count listeners to `socket` and immediately
+     * requests the current count from the backend via "admin-get-user-count".
+     *
+     * Ordering guarantee:
+     *  1. Register "admin-user-count" listener FIRST.
+     *  2. THEN emit "admin-get-user-count" so the response always lands on
+     *     an already-listening socket — no race with the backend's automatic
+     *     emit on connect.
+     *
+     * The "connect" socket event also fires on every reconnection, so it
+     * doubles as a reconnect handler: it resets the stale count to null and
+     * re-requests a fresh one.
+     *
+     * Returns a cleanup function that removes all registered listeners.
+     */
+    const subscribe = (socket) => {
+      const handleCount = ({ count }) => setLiveUserCount(count);
+      socket.on("admin-user-count", handleCount);
+
+      // On every (re)connect: clear the stale count so the card shows "…"
+      // while the fresh count is in-flight, then pull the latest value.
+      const handleConnect = () => {
+        setLiveUserCount(null);
+        socket.emit("admin-get-user-count");
+      };
+      socket.on("connect", handleConnect);
+
+      // If the socket is already connected when we subscribe, pull the count
+      // right now. The "connect" listener above will not fire retroactively.
+      if (socket.connected) {
+        socket.emit("admin-get-user-count");
+      }
+
+      return () => {
+        socket.off("admin-user-count", handleCount);
+        socket.off("connect", handleConnect);
+      };
+    };
+
+    // Fast path: socket instance exists (may or may not be connected yet).
+    if (socketRef.current) {
+      return subscribe(socketRef.current);
+    }
+
+    // Slow path: SocketContext hasn't finished the auth→connect cycle yet.
+    // Wait until socketRef.current is populated, then subscribe. Once we
+    // have the socket object we can attach "connect" on it and everything
+    // is handled event-driven from there.
+    let cleanup = null;
+    const interval = setInterval(() => {
+      if (socketRef.current) {
+        clearInterval(interval);
+        cleanup = subscribe(socketRef.current);
+      }
+    }, 100);
+
+    return () => {
+      clearInterval(interval);
+      if (cleanup) cleanup();
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const fetchStats = useCallback(async () => {
     setLoading(true);
@@ -251,7 +310,16 @@ function OverviewTab({ authenticatedFetch }) {
         {loading
           ? Array.from({ length: 6 }).map((_, i) => <StatCardSkeleton key={i} />)
           : STAT_CARDS.map((card) => (
-              <StatCard key={card.key} card={card} value={card.key === "onlineNow" ? liveUserCount : stats?.[card.key]} />
+              <StatCard
+                key={card.key}
+                card={card}
+                // For the Online Now card, pass the live socket count.
+                // Pass loading=true while liveUserCount is still null so the
+                // card shows "…" instead of "—", distinguishing "data pending"
+                // from "genuinely zero users online".
+                value={card.key === "onlineNow" ? liveUserCount : stats?.[card.key]}
+                loading={card.key === "onlineNow" && liveUserCount === null}
+              />
             ))}
       </div>
     </div>
