@@ -5,6 +5,7 @@ import { registerIo } from "./socketRegistry.js";
 import { checkBanStatus } from "../utils/banCheck.js";
 import registerMatchHandlers from "./matchHandler.js";
 import registerMessageHandlers from "./messageHandler.js";
+import User from "../models/User.js";
 
 /**
  * Initializes Socket.IO on the given HTTP server.
@@ -72,9 +73,20 @@ const initSocket = (httpServer) => {
     }
 
     socket.userId = decoded.userId;
-    // Propagate the admin flag from the JWT so we can target admin sockets
-    // without an extra DB lookup on every event.
-    socket.isAdmin = !!decoded.isAdmin;
+
+    // Determine admin status from the database — the authoritative source.
+    // The JWT payload only contains { userId, email } and carries no role
+    // claim, so !!decoded.isAdmin is always false. This mirrors the pattern
+    // used by the requireAdmin HTTP middleware which calls User.findById as well.
+    // We select only the isAdmin field to keep the query lightweight.
+    try {
+      const userDoc = await User.findById(decoded.userId).select("isAdmin");
+      socket.isAdmin = !!(userDoc?.isAdmin);
+    } catch {
+      // DB unreachable — default to non-admin so we fail closed on privilege.
+      socket.isAdmin = false;
+    }
+
     next();
   });
 
