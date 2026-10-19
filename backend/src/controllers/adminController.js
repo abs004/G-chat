@@ -72,8 +72,8 @@ export const handleGetReportMessages = async (req, res, next) => {
     if (!conversation) {
       return res.status(404).json({ message: "Conversation not found" });
     }
-    if (!conversation.reported && 
-        (!conversation.retainUntil || conversation.retainUntil < new Date())) {
+    if (!conversation.reported &&
+      (!conversation.retainUntil || conversation.retainUntil < new Date())) {
       return res.status(403).json({ message: "This conversation has not been reported or its retention period has expired" });
     }
 
@@ -140,8 +140,13 @@ export const handleUpdateReportStatus = async (req, res, next) => {
 export const handleGetUsers = async (req, res, next) => {
   try {
     const filter = {};
-    if (req.query.search) {
-      filter.email = { $regex: req.query.search, $options: "i" };
+    if (req.query.search?.trim()) {
+      const searchTerm = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+      filter.$or = [
+        { email: { $regex: searchTerm, $options: "i" } },
+        { nickname: { $regex: searchTerm, $options: "i" } },
+      ];
     }
 
     const [users, reportCounts] = await Promise.all([
