@@ -85,6 +85,32 @@ const registerMatchHandlers = async (socket, io) => {
       console.log(`[Socket] Reconnect within grace period — cancelled cleanup for ${userId}`);
     }
 
+    // If socket is already in a conversation room, do not queue for a new match — just handle as a rejoin
+    const activeRooms = [...socket.rooms].filter(r => r !== socket.id);
+    if (activeRooms.length > 0) {
+      // Socket is already in a room — find the conversation and rejoin
+      const roomId = activeRooms[0];
+      const roomSockets = await io.in(roomId).fetchSockets();
+      if (roomSockets.length > 1) {
+        // Partner is still there — emit match-found to rejoin
+        const existingConv = await Conversation.findById(roomId);
+        if (existingConv?.isActive) {
+          const partnerId = existingConv.participants
+            .find(p => p.toString() !== userId);
+          const partnerUser = await User.findById(partnerId)
+            .select("avatarSeed nickname");
+          return socket.emit("match-found", {
+            conversationId: existingConv._id,
+            partnerUserId: partnerId,
+            partnerAvatarSeed: partnerUser?.avatarSeed || "default",
+            partnerNickname: partnerUser?.nickname || null
+          });
+        }
+      }
+      // Room exists but partner is gone — leave room and continue to normal matching
+      socket.leave(roomId);
+    }
+
     // ✅ Step 1: Check for existing active conversation FIRST
     const existingConversation = await Conversation.findOne({
       participants: userId,
@@ -151,7 +177,20 @@ const registerMatchHandlers = async (socket, io) => {
       }
 
       waitingQueue.splice(waitingQueue.indexOf(partner), 1);
-      
+
+      // Double-check neither socket is already in an active room
+      const socketRooms = [...socket.rooms].filter(r => r !== socket.id);
+      const partnerRooms = [...partner.socket.rooms].filter(r => r !== partner.socket.id);
+
+      if (socketRooms.length > 0 || partnerRooms.length > 0) {
+        // One of them is already in a conversation — abort this match
+        // Put the other back in the queue
+        if (socketRooms.length === 0) {
+          waitingQueue.unshift(partner); // put partner back at front
+        }
+        return;
+      }
+
       // Capture the partner's epoch at the moment we pull them from the queue
       const partnerEpoch = partner.socket.matchEpoch;
 

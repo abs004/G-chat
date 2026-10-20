@@ -67,6 +67,11 @@ const useChat = () => {
     if (!socket) return;
 
     const onMatchFound = ({ conversationId: convId, partnerUserId: pid, partnerAvatarSeed: pas, partnerNickname: pn }) => {
+      // Never silently switch conversations
+      if (conversationIdRef.current && !isMatchingRef.current) {
+        console.warn("[useChat] Received match-found while already in active conversation — ignoring");
+        return;
+      }
       setConversationId(convId);
       setPartnerUserId(pid);
       setPartnerAvatarSeed(pas || null);
