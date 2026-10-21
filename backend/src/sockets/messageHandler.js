@@ -1,9 +1,7 @@
-import sanitize from "mongo-sanitize";
 import Message from "../models/Message.js";
 import { encryptMessage } from "../utils/crypto.js";
 import { maskProfanity } from "../utils/nicknameProfanity.js";
-
-const MAX_CONTENT_LENGTH = 500;
+import { validatePlaintextContent } from "../utils/messageValidation.js";
 
 /**
  * Registers the send-message socket event handler for a connected socket.
@@ -25,29 +23,22 @@ const registerMessageHandlers = (socket, io) => {
   socket.on("send-message", async ({ conversationId, content, replyTo } = {}) => {
     if (!conversationId) return;
 
-    // 1. Strip any MongoDB operator keys (e.g. $where, $gt) from the payload.
-    const sanitized = sanitize(content);
-
-    // 2. Trim surrounding whitespace.
-    const trimmed = typeof sanitized === "string" ? sanitized.trim() : "";
-
-    // 3. Reject empty content after sanitization + trim.
-    if (!trimmed) {
-      socket.emit("message-error", { message: "Message cannot be empty" });
+    // 1-3. Strip MongoDB operator keys, trim, and reject empty/oversized
+    //      content. The 500-character limit applies to the plaintext *before*
+    //      encryption, so encryption overhead can never reject a valid message.
+    let trimmed;
+    try {
+      trimmed = validatePlaintextContent(content);
+    } catch (err) {
+      socket.emit("message-error", { message: err.message });
       return;
     }
 
-    // 4. Enforce maximum message length (on the original text, as before).
-    if (trimmed.length > MAX_CONTENT_LENGTH) {
-      socket.emit("message-error", { message: "Message too long" });
-      return;
-    }
-
-    // 5. Mask profanity. The masked text is what gets encrypted, persisted and
+    // 4. Mask profanity. The masked text is what gets encrypted, persisted and
     //    broadcast, so history/report reads can never reveal the original.
     const maskedContent = maskProfanity(trimmed);
 
-    // 6. Validate and sanitize optional replyTo.
+    // 5. Validate and sanitize optional replyTo.
     let replyToField = null;
     if (replyTo && typeof replyTo === "object" && replyTo.messageId) {
       const replyContent = typeof replyTo.content === "string"

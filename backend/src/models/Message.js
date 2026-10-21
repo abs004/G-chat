@@ -1,7 +1,5 @@
 import mongoose from "mongoose";
-import sanitize from "mongo-sanitize";
-
-const MAX_CONTENT_LENGTH = 500;
+import { prepareMessageContent } from "../utils/messageValidation.js";
 
 const messageSchema = new mongoose.Schema(
   {
@@ -35,23 +33,13 @@ messageSchema.index({ conversation: 1, createdAt: 1 });
 
 /**
  * Pre-save hook — second layer of defense.
- * Sanitizes MongoDB operator keys and enforces length constraints even if
- * the socket handler is bypassed (e.g. direct service calls, future REST routes).
+ * Sanitizes MongoDB operator keys and enforces the plaintext length limit even
+ * if the socket handler is bypassed (e.g. direct service calls, future REST
+ * routes). Encrypted payloads were already size-checked before encryption, so
+ * they are not re-measured here (ciphertext is longer than its plaintext).
  */
-// ✅ New — async style, correct for Mongoose 9
 messageSchema.pre("save", async function () {
-  const sanitized = sanitize(this.content);
-  const trimmed = typeof sanitized === "string" ? sanitized.trim() : "";
-
-  if (!trimmed) {
-    throw new Error("Message cannot be empty");
-  }
-
-  if (trimmed.length > MAX_CONTENT_LENGTH) {
-    throw new Error("Message too long");
-  }
-
-  this.content = trimmed;
+  this.content = prepareMessageContent(this.content);
 });
 
 const Message = mongoose.model("Message", messageSchema);

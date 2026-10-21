@@ -213,9 +213,10 @@ export async function isProfane(nickname) {
 
 // ── Message masking ──────────────────────────────────────────────────────────
 //
-// Masking reuses the SAME local detection rules as the nickname filter above:
-// glin-profanity (English, whole-word) + the custom Manglish dictionary, with
-// the same case/punctuation/repeated-letter normalization. It deliberately does
+// Masking builds on the SAME local detection layers as the nickname filter
+// above: glin-profanity (English, whole-word) + the custom Manglish dictionary,
+// with the same case/punctuation/repeated-letter normalization, plus a small
+// joined/inflected variant layer (see isProfaneWordToken). It deliberately does
 // NOT call the external NO THERI service: masking needs to locate exact spans,
 // the API returns no positions, and a per-message network dependency would make
 // message delivery slow/fail. The local layers are deterministic and always
@@ -224,15 +225,58 @@ export async function isProfane(nickname) {
 const WORD_PART = /^[A-Za-z0-9]+$/;
 // Bound for the single-character obfuscation scan; no real term is this long.
 const MAX_OBFUSCATED_CHARS = 32;
+// Guards against pathological recursion on crafted tokens.
+const MAX_WORD_DERIVATION_DEPTH = 3;
 
 /**
- * True when a single alphanumeric word is profane under the same rules as
- * {@link hasLocalProfanity}: whole-word English + whole-word Manglish,
- * case-insensitive, tolerant of repeated letters.
+ * Innocent words that commonly sit on either side of a profane word in a
+ * joined form ("fuck" + "you", "bad" + "ass", "horse" + "shit"). A compound is
+ * only masked when the *other* side is detected as profane, so innocent words
+ * such as "assassin", "peacock" or "butter" are left alone.
  */
-function isProfaneWordToken(token) {
-  const lower = token.toLowerCase();
+const LEADING_PARTICLES = new Set([
+  "bad", "big", "bull", "cluster", "crazy", "dip", "dumb", "fat", "half",
+  "hard", "horse", "jack", "kick", "lil", "little", "mother", "sad", "smart",
+  "sonofa", "stupid", "un",
+]);
 
+const TRAILING_PARTICLES = new Set([
+  "ass", "bag", "bitch", "boy", "clown", "face", "faced", "fuck", "hat",
+  "head", "hole", "holes", "kisser", "kissing", "licker", "licking", "load",
+  "mone", "nut", "nuts", "off", "shit", "stain", "stick", "sucker",
+  "sucking", "tard", "u", "wad", "weed", "wit", "wipe", "you",
+]);
+
+/**
+ * Suffixes that only change inflection (plural/past), so they can be stripped
+ * from any detected profane stem: "fucks", "fuckers", "assholes", "pussies",
+ * "myres".
+ */
+const INFLECTIONAL_SUFFIXES = ["s", "es", "ies", "ied"];
+
+/**
+ * Suffixes that can turn a profane root into an innocent derived word
+ * ("cock" + "y" = "cocky", "butt" + "ing" = "butting"). These are only
+ * stripped for the unambiguous roots listed below.
+ */
+const DERIVATIONAL_SUFFIXES = ["ings", "ing", "ed", "y", "ery", "ters", "ter"];
+
+const DERIVATIONAL_ROOTS = new Set([
+  "arsehole", "asshole", "badass", "bastard", "bitch", "bollocks",
+  "bullshit", "clusterfuck", "cunt", "dickhead",
+  "dumbass", "fuck", "fuckface", "fucker", "fucking", "jackass",
+  "motherfucker", "pussy", "shit", "shithead", "slut", "sonofabitch",
+  "twat", "wank",
+]);
+
+/** Removes exactly one doubled trailing letter ("shitt" -> "shit"). */
+const stripOneTrailingRepeat = (text) => text.replace(/(.)\1$/, "$1");
+
+/**
+ * Base detection: the same whole-word English + Manglish rules used by the
+ * nickname filter, tolerant of repeated letters.
+ */
+function isBaseProfaneWord(lower) {
   if (checkProfanity(lower, ENGLISH_CONFIG).containsProfanity) return true;
 
   const collapsed = collapseRepeats(lower);
@@ -247,13 +291,91 @@ function isProfaneWordToken(token) {
 }
 
 /**
+ * True when a known particle plus a detected profane remainder (or vice versa)
+ * forms a compound: "fuck"+"you", "bad"+"ass", "horse"+"shit".
+ */
+function hasProfaneCompound(lower, depth) {
+  for (const particle of LEADING_PARTICLES) {
+    if (lower.length > particle.length && lower.startsWith(particle)) {
+      if (isProfaneWordToken(lower.slice(particle.length), depth + 1)) {
+        return true;
+      }
+    }
+  }
+
+  for (const particle of TRAILING_PARTICLES) {
+    if (lower.length > particle.length && lower.endsWith(particle)) {
+      if (isProfaneWordToken(lower.slice(0, -particle.length), depth + 1)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * True when a single alphanumeric word is profane under the same rules as
+ * {@link hasLocalProfanity}: whole-word English + whole-word Manglish,
+ * case-insensitive, tolerant of repeated letters.
+ *
+ * Also recognises common joined forms ("fuckyou", "badass", "horseshit"),
+ * plural/inflected forms ("fucks", "assholes", "pussies") and a small set of
+ * safe derivations ("bitchy", "shitting", "jackassery"). Innocent look-alikes
+ * ("assassin", "classic", "butter", "cocky", "butting") are not masked.
+ */
+function isProfaneWordToken(token, depth = 0) {
+  const lower = token.toLowerCase();
+  if (!lower) return false;
+  if (isBaseProfaneWord(lower)) return true;
+  if (depth >= MAX_WORD_DERIVATION_DEPTH) return false;
+
+  if (hasProfaneCompound(lower, depth)) return true;
+
+  // Inflectional suffixes: safe for any profane stem, including compound stems
+  // ("fuckheads", "horseshits", "badasses").
+  for (const suffix of INFLECTIONAL_SUFFIXES) {
+    if (lower.length <= suffix.length + 2 || !lower.endsWith(suffix)) continue;
+    const stem = lower.slice(0, -suffix.length);
+    if (isBaseProfaneWord(stem) || hasProfaneCompound(stem, depth + 1)) {
+      return true;
+    }
+    if ((suffix === "ies" || suffix === "ied") && isBaseProfaneWord(stem + "y")) {
+      return true;
+    }
+  }
+
+  // Derivational suffixes: restricted to unambiguous roots so innocent words
+  // such as "cocky", "dicky", "butty", "butting" and "butter" are not masked.
+  for (const suffix of DERIVATIONAL_SUFFIXES) {
+    if (lower.length <= suffix.length + 2 || !lower.endsWith(suffix)) continue;
+    const stem = lower.slice(0, -suffix.length);
+    const unDoubled = stripOneTrailingRepeat(stem);
+    const collapsed = collapseRepeats(stem);
+    if (
+      DERIVATIONAL_ROOTS.has(stem) ||
+      DERIVATIONAL_ROOTS.has(unDoubled) ||
+      DERIVATIONAL_ROOTS.has(collapsed) ||
+      MANGLISH_TERMS.has(stem) ||
+      MANGLISH_TERMS.has(unDoubled) ||
+      MANGLISH_TERMS.has(collapsed)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Masks profanity in free-form chat text.
  *
  * Every detected profane word is replaced with `****`; non-profane words,
- * punctuation, whitespace and casing are preserved. Detection matches the
- * nickname filter (English + Manglish, whole-word, case-insensitive, repeated
- * letters) and also handles terms split across single characters, e.g.
- * `f.u.c.k` or `f u c k`.
+ * punctuation, whitespace and casing are preserved. Detection uses the same
+ * English + Manglish layers as the nickname filter (whole-word, case-
+ * insensitive, repeated letters) and additionally handles common joined or
+ * inflected forms ("fuckyou", "badass", "assholes", "bitchy") and terms split
+ * across single characters, e.g. `f.u.c.k` or `f u c k`.
  *
  * Underscores are treated as word separators (as the nickname filter does), so
  * `thayoli_2004` becomes `****_2004`.
