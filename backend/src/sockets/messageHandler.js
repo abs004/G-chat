@@ -1,6 +1,7 @@
 import sanitize from "mongo-sanitize";
 import Message from "../models/Message.js";
 import { encryptMessage } from "../utils/crypto.js";
+import { maskProfanity } from "../utils/nicknameProfanity.js";
 
 const MAX_CONTENT_LENGTH = 500;
 
@@ -36,13 +37,17 @@ const registerMessageHandlers = (socket, io) => {
       return;
     }
 
-    // 4. Enforce maximum message length.
+    // 4. Enforce maximum message length (on the original text, as before).
     if (trimmed.length > MAX_CONTENT_LENGTH) {
       socket.emit("message-error", { message: "Message too long" });
       return;
     }
 
-    // 5. Validate and sanitize optional replyTo.
+    // 5. Mask profanity. The masked text is what gets encrypted, persisted and
+    //    broadcast, so history/report reads can never reveal the original.
+    const maskedContent = maskProfanity(trimmed);
+
+    // 6. Validate and sanitize optional replyTo.
     let replyToField = null;
     if (replyTo && typeof replyTo === "object" && replyTo.messageId) {
       const replyContent = typeof replyTo.content === "string"
@@ -50,7 +55,7 @@ const registerMessageHandlers = (socket, io) => {
         : null;
       replyToField = {
         messageId:   replyTo.messageId,
-        content:     replyContent,
+        content:     replyContent ? maskProfanity(replyContent) : null,
         senderIsYou: typeof replyTo.senderIsYou === "boolean" ? replyTo.senderIsYou : null,
       };
     }
@@ -59,14 +64,14 @@ const registerMessageHandlers = (socket, io) => {
       const message = new Message({
         sender:       socket.userId,
         conversation: conversationId,
-        content:      encryptMessage(trimmed),
+        content:      encryptMessage(maskedContent),
         ...(replyToField ? { replyTo: { ...replyToField, content: replyToField.content ? encryptMessage(replyToField.content) : null } } : {}),
       });
 
       await message.save();
 
       const broadcastMsg = message.toObject();
-      broadcastMsg.content = trimmed;
+      broadcastMsg.content = maskedContent;
       if (broadcastMsg.replyTo && broadcastMsg.replyTo.content) {
         broadcastMsg.replyTo.content = replyToField.content;
       }

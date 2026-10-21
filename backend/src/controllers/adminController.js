@@ -5,6 +5,7 @@ import Message from "../models/Message.js";
 import Feedback from "../models/Feedback.js";
 import { scheduleMessageDeletion } from "../utils/messageCleanup.js";
 import { decryptMessage } from "../utils/crypto.js";
+import { maskProfanity } from "../utils/nicknameProfanity.js";
 import { getIo } from "../sockets/socketRegistry.js";
 
 // ── GET /admin/stats ──────────────────────────────────────────────────────────
@@ -83,7 +84,9 @@ export const handleGetReportMessages = async (req, res, next) => {
 
     const formatted = messages.map(msg => ({
       _id: msg._id,
-      content: decryptMessage(msg.content),
+      // Mask on read too, so reports never reveal profanity even for rows
+      // stored before masking existed. Idempotent for already-masked text.
+      content: maskProfanity(decryptMessage(msg.content)),
       createdAt: msg.createdAt,
       sender: msg.sender?.email?.split("@")[0] ?? msg.sender,
     }));

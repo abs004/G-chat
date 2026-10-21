@@ -210,3 +210,126 @@ export async function isProfane(nickname) {
     throw err;
   }
 }
+
+// ── Message masking ──────────────────────────────────────────────────────────
+//
+// Masking reuses the SAME local detection rules as the nickname filter above:
+// glin-profanity (English, whole-word) + the custom Manglish dictionary, with
+// the same case/punctuation/repeated-letter normalization. It deliberately does
+// NOT call the external NO THERI service: masking needs to locate exact spans,
+// the API returns no positions, and a per-message network dependency would make
+// message delivery slow/fail. The local layers are deterministic and always
+// available, so a message is never rejected or delayed because of the filter.
+
+const WORD_PART = /^[A-Za-z0-9]+$/;
+// Bound for the single-character obfuscation scan; no real term is this long.
+const MAX_OBFUSCATED_CHARS = 32;
+
+/**
+ * True when a single alphanumeric word is profane under the same rules as
+ * {@link hasLocalProfanity}: whole-word English + whole-word Manglish,
+ * case-insensitive, tolerant of repeated letters.
+ */
+function isProfaneWordToken(token) {
+  const lower = token.toLowerCase();
+
+  if (checkProfanity(lower, ENGLISH_CONFIG).containsProfanity) return true;
+
+  const collapsed = collapseRepeats(lower);
+  if (
+    collapsed !== lower &&
+    checkProfanity(collapsed, ENGLISH_CONFIG).containsProfanity
+  ) {
+    return true;
+  }
+
+  return MANGLISH_TERMS.has(lower) || MANGLISH_TERMS.has(collapsed);
+}
+
+/**
+ * Masks profanity in free-form chat text.
+ *
+ * Every detected profane word is replaced with `****`; non-profane words,
+ * punctuation, whitespace and casing are preserved. Detection matches the
+ * nickname filter (English + Manglish, whole-word, case-insensitive, repeated
+ * letters) and also handles terms split across single characters, e.g.
+ * `f.u.c.k` or `f u c k`.
+ *
+ * Underscores are treated as word separators (as the nickname filter does), so
+ * `thayoli_2004` becomes `****_2004`.
+ *
+ * The function is idempotent: masking already-masked text leaves it unchanged.
+ *
+ * @param {string} text
+ * @returns {string} text with profane words replaced by `****`
+ */
+export function maskProfanity(text) {
+  if (!text || typeof text !== "string") return text;
+
+  const parts = text.match(/[A-Za-z0-9]+|[^A-Za-z0-9]+/g);
+  if (!parts) return text;
+
+  const isWord = (part) => WORD_PART.test(part);
+
+  // Pass 1 — mask each wholly-profane word, keeping its surrounding separators.
+  const masked = parts.map((part) =>
+    isWord(part) && isProfaneWordToken(part) ? "****" : part
+  );
+
+  // Pass 2 — mask terms obfuscated as separated single characters ("f u c k",
+  // "f.u.c.k"). This mirrors the joined/spaced normalization used for nicknames.
+  const isSingleCharWord = (index) =>
+    index >= 0 &&
+    index < parts.length &&
+    isWord(parts[index]) &&
+    parts[index].length === 1;
+
+  let index = 0;
+  while (index < parts.length) {
+    if (!isSingleCharWord(index)) {
+      index += 1;
+      continue;
+    }
+
+    // Maximal run of single-character words joined by non-word separators.
+    let runEnd = index;
+    while (
+      runEnd + 2 < parts.length &&
+      !isWord(parts[runEnd + 1]) &&
+      isSingleCharWord(runEnd + 2)
+    ) {
+      runEnd += 2;
+    }
+
+    // Look for a contiguous window inside the run that spells a profane term.
+    let windowStart = index;
+    while (windowStart <= runEnd) {
+      let chars = "";
+      let matchedEnd = -1;
+
+      for (let stop = windowStart; stop <= runEnd; stop += 2) {
+        chars += parts[stop];
+        if (chars.length < 3) continue;
+        if (chars.length > MAX_OBFUSCATED_CHARS) break;
+
+        if (isProfaneWordToken(chars)) {
+          matchedEnd = stop;
+          break;
+        }
+      }
+
+      if (matchedEnd !== -1) {
+        // Collapse the whole obfuscated span into one mask.
+        for (let k = windowStart; k <= matchedEnd; k += 1) masked[k] = "";
+        masked[windowStart] = "****";
+        windowStart = matchedEnd + 2;
+      } else {
+        windowStart += 2;
+      }
+    }
+
+    index = runEnd + 1;
+  }
+
+  return masked.join("");
+}

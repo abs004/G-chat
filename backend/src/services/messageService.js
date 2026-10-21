@@ -1,6 +1,7 @@
 import Message from "../models/Message.js";
 import Conversation from "../models/Conversation.js";
 import { decryptMessage } from "../utils/crypto.js";
+import { maskProfanity } from "../utils/nicknameProfanity.js";
 
 /**
  * Fetches all messages for a conversation and its active status.
@@ -22,9 +23,12 @@ export const getConversationMessages = async (conversationId) => {
 
   const decryptedMessages = messages.map(msg => {
     const obj = msg.toObject();
-    obj.content = decryptMessage(obj.content);
+    // Mask on read as a second line of defence (e.g. rows stored before
+    // masking existed). Masking is idempotent, so already-masked text is
+    // returned unchanged.
+    obj.content = maskProfanity(decryptMessage(obj.content));
     if (obj.replyTo && obj.replyTo.content) {
-      obj.replyTo.content = decryptMessage(obj.replyTo.content);
+      obj.replyTo.content = maskProfanity(decryptMessage(obj.replyTo.content));
     }
     return obj;
   });
