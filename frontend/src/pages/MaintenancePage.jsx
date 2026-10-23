@@ -69,7 +69,7 @@ export default function MaintenancePage() {
         {/* Status */}
         <div className="flex items-center gap-2 bg-white/[0.04] border border-white/[0.08] rounded-xl px-5 py-3">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block shrink-0" />
-          <span className="text-[#9CA3AF] text-sm">Expected downtime: a few minutes</span>
+          <span className="text-[#9CA3AF] text-sm">Expected downtime: a few hours</span>
         </div>
       </div>
 
