@@ -6,6 +6,7 @@ import authRoutes from "./routes/auth.js";
 import messageRoutes from "./routes/messages.js";
 import profileRoutes from "./routes/profile.js";
 import adminRoutes from "./routes/admin.js";
+import pushRoutes from "./routes/push.js";
 import errorHandler from "./middleware/errorHandler.js";
 
 /**
@@ -37,6 +38,7 @@ const createApp = () => {
   app.use("/messages", messageRoutes);
   app.use("/profile", profileRoutes);
   app.use("/admin", adminRoutes);
+  app.use("/push", pushRoutes);
 
   // ── 404 handler ───────────────────────────────────────────────────────────
   app.use((_req, res) => {

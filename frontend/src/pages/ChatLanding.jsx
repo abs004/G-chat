@@ -2,10 +2,11 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare } from "lucide-react";
+import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare, Bell } from "lucide-react";
 import { getToken } from "../utils/token.js";
 import { API_BASE_URL } from "../constants/config.js";
 import { usePeopleOnline } from "../hooks/usePeopleOnline.js";
+import usePushNotifications from "../hooks/usePushNotifications.js";
 
 function AmbientDots() {
 
@@ -185,6 +186,7 @@ export default function ChatLanding() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const peopleOnline = usePeopleOnline();
+  const { permission, requestPermission } = usePushNotifications();
 
   const handleLogout = () => {
     logout();
@@ -334,6 +336,26 @@ export default function ChatLanding() {
           </svg>
           Start chatting
         </button>
+
+        {/* Push notification opt-in */}
+        {permission === "denied" ? (
+          <p className="mt-4 text-[#6B7280] text-xs">
+            Notifications blocked — enable in browser settings
+          </p>
+        ) : permission !== "granted" ? (
+          <div className="mt-4 flex items-center gap-2">
+            <Bell size={14} className="text-[#6B7280]" />
+            <span className="text-[#6B7280] text-sm">
+              Get notified when someone is looking to chat
+            </span>
+            <button
+              onClick={requestPermission}
+              className="ml-1 text-xs text-emerald-400 border border-emerald-500/40 hover:border-emerald-400 hover:bg-emerald-500/10 rounded-lg px-3 py-1 transition-all cursor-pointer bg-transparent"
+            >
+              Enable
+            </button>
+          </div>
+        ) : null}
 
        
 

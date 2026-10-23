@@ -30,6 +30,11 @@ const env = {
 
   // ── App URL (used to build verification links) ───────────────────────────
   APP_URL: process.env.APP_URL || "http://localhost:5173",
+
+  // ── Web Push (VAPID) ─────────────────────────────────────────────────────
+  VAPID_PUBLIC_KEY: required("VAPID_PUBLIC_KEY"),
+  VAPID_PRIVATE_KEY: required("VAPID_PRIVATE_KEY"),
+  VAPID_EMAIL: required("VAPID_EMAIL"),
 };
 
 export default env;

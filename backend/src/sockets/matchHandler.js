@@ -4,6 +4,7 @@ import {
   deleteConversationMessages,
   scheduleMessageDeletion,
 } from "../utils/messageCleanup.js";
+import { sendMatchNotification } from "../controllers/pushController.js";
 
 /**
  * In-memory queue of users waiting to be matched.
@@ -173,6 +174,16 @@ const registerMatchHandlers = async (socket, io) => {
       if (!partner) {
         waitingQueue.push({ userId, socket });
         socket.emit("waiting", { message: "Looking for a match..." });
+
+        // Start a 20-second timer — if the user is still waiting, ping other
+        // subscribed users so they come back to the app.
+        const notifyTimer = setTimeout(async () => {
+          const stillWaiting = waitingQueue.some((u) => u.userId === userId);
+          if (stillWaiting) {
+            await sendMatchNotification(userId);
+          }
+        }, 20000);
+        socket.notifyTimer = notifyTimer;
         return;
       }
 
@@ -241,6 +252,13 @@ const registerMatchHandlers = async (socket, io) => {
         partnerAvatarSeed: userB?.avatarSeed || "default",
         partnerNickname: userB?.nickname || null,
       });
+
+      // Cancel the partner's pending notify timer — they're now matched
+      if (partner.socket.notifyTimer) {
+        clearTimeout(partner.socket.notifyTimer);
+        partner.socket.notifyTimer = null;
+      }
+
       partner.socket.emit("match-found", {
         conversationId: conversation._id,
         partnerUserId: userId,
@@ -250,6 +268,15 @@ const registerMatchHandlers = async (socket, io) => {
     } else {
       waitingQueue.push({ userId, socket });
       socket.emit("waiting", { message: "Looking for a match..." });
+
+      // Start a 20-second timer — if still waiting, send push to other users
+      const notifyTimer = setTimeout(async () => {
+        const stillWaiting = waitingQueue.some((u) => u.userId === userId);
+        if (stillWaiting) {
+          await sendMatchNotification(userId);
+        }
+      }, 20000);
+      socket.notifyTimer = notifyTimer;
     }
   });
 
@@ -280,6 +307,12 @@ const registerMatchHandlers = async (socket, io) => {
     // Remove by socket.id (not userId) so a user with two open tabs
     // only loses the tab that actually left, not both queue entries.
     waitingQueue = waitingQueue.filter((u) => u.socket.id !== socket.id);
+
+    // Cancel any pending push notification timer for this socket
+    if (socket.notifyTimer) {
+      clearTimeout(socket.notifyTimer);
+      socket.notifyTimer = null;
+    }
   });
 
   // ── disconnect ────────────────────────────────────────────────────────────
@@ -290,6 +323,12 @@ const registerMatchHandlers = async (socket, io) => {
     // Remove from the waiting queue immediately — no grace period needed here
     // since they haven't matched yet.
     waitingQueue = waitingQueue.filter((u) => u.socket.id !== socket.id);
+
+    // Cancel any pending push notification timer
+    if (socket.notifyTimer) {
+      clearTimeout(socket.notifyTimer);
+      socket.notifyTimer = null;
+    }
 
     // If the user has another active socket (e.g. from a fast page reload or strict-mode
     // where the new socket connected before the old socket's disconnect event fired),
