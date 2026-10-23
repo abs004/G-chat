@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare, Bell } from "lucide-react";
+import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check } from "lucide-react";
 import { getToken } from "../utils/token.js";
 import { API_BASE_URL } from "../constants/config.js";
 import { usePeopleOnline } from "../hooks/usePeopleOnline.js";
@@ -180,13 +180,160 @@ function FeedbackModal({ authenticatedFetch, onClose }) {
   );
 }
 
+// ── Notification Modal ────────────────────────────────────────────────────────
+
+function NotificationModal({ permission, supported, enabling, onEnable, onClose }) {
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4 py-6"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="notification-modal-title"
+        aria-describedby="notification-modal-description"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm bg-[#111418]/95 border border-white/[0.08] rounded-2xl p-6 shadow-2xl backdrop-blur-xl flex flex-col gap-5"
+        style={{ fontFamily: "'Sora', sans-serif" }}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="w-11 h-11 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+            <Bell size={20} />
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close notification settings"
+            className="text-[#6B7280] hover:text-white p-1.5 rounded-lg hover:bg-white/[0.05] border-none bg-transparent cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <h2 id="notification-modal-title" className="text-white font-semibold text-lg tracking-tight">
+            Stay in the loop
+          </h2>
+          <p id="notification-modal-description" className="text-[#6B7280] text-xs leading-relaxed">
+            Get notified when someone is waiting to chat with you, even when G-Chat isn't open.
+          </p>
+        </div>
+
+        {!supported ? (
+          <div className="flex items-start gap-3 rounded-xl bg-white/[0.03] border border-white/[0.07] p-3.5">
+            <BellOff size={16} className="text-[#9CA3AF] shrink-0 mt-0.5" />
+            <div className="flex flex-col gap-1">
+              <p className="text-sm font-medium text-white">Not supported in this browser</p>
+              <p className="text-xs text-[#6B7280] leading-relaxed">
+                Push notifications aren't available here. Try the latest version of Chrome, Firefox, Edge, or Safari.
+              </p>
+            </div>
+          </div>
+        ) : permission === "granted" ? (
+          <>
+            <div className="flex items-start gap-3 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/20 p-3.5">
+              <div className="w-5 h-5 rounded-full bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                <Check size={13} strokeWidth={3} />
+              </div>
+              <div className="flex flex-col gap-1">
+                <p className="text-sm font-semibold text-white">Notifications are enabled</p>
+                <p className="text-xs text-[#6B7280] leading-relaxed">
+                  G-Chat will let you know when someone is waiting to chat, even when this tab isn't open.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              className="w-full bg-white/[0.05] hover:bg-white/[0.09] text-white font-semibold text-sm py-2.5 rounded-xl transition-colors border border-white/[0.08] cursor-pointer"
+            >
+              Close
+            </button>
+          </>
+        ) : permission === "denied" ? (
+          <>
+            <div className="flex items-start gap-3 rounded-xl bg-white/[0.03] border border-white/[0.07] p-3.5">
+              <BellOff size={16} className="text-[#9CA3AF] shrink-0 mt-0.5" />
+              <div className="flex flex-col gap-1">
+                <p className="text-sm font-medium text-white">Notifications are blocked</p>
+                <p className="text-xs text-[#6B7280] leading-relaxed">
+                  To enable notifications, open this site's permissions in your browser settings and allow notifications.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              className="w-full bg-white/[0.05] hover:bg-white/[0.09] text-white font-semibold text-sm py-2.5 rounded-xl transition-colors border border-white/[0.08] cursor-pointer"
+            >
+              Close
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              onClick={onEnable}
+              disabled={enabling}
+              className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-white font-semibold text-sm py-2.5 rounded-xl transition-all border-none cursor-pointer shadow-[0_4px_14px_rgba(16,185,129,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+            >
+              {enabling ? (
+                <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+              ) : null}
+              {enabling ? "Enabling..." : "Enable notifications"}
+            </button>
+            <p className="text-[#4B5563] text-[0.65rem] text-center leading-relaxed -mt-2">
+              You can change this anytime in your browser settings.
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function ChatLanding() {
   const navigate = useNavigate();
   const { logout, isAdmin, avatarSeed, nickname, authenticatedFetch } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [enablingNotifications, setEnablingNotifications] = useState(false);
   const peopleOnline = usePeopleOnline();
   const { permission, requestPermission } = usePushNotifications();
+
+  const notificationsSupported =
+    typeof window !== "undefined" &&
+    "Notification" in window &&
+    "serviceWorker" in navigator &&
+    "PushManager" in window;
+
+  const closeNotificationModal = useCallback(() => setNotificationOpen(false), []);
+
+  const handleEnableNotifications = async () => {
+    if (enablingNotifications) return;
+    setEnablingNotifications(true);
+    try {
+      await requestPermission();
+    } finally {
+      setEnablingNotifications(false);
+    }
+  };
 
   const handleLogout = () => {
     logout();
@@ -220,13 +367,31 @@ export default function ChatLanding() {
             </div>
           </div>
 
-        {/* Hamburger Menu Button */}
-        <button
-          onClick={() => setDrawerOpen(true)}
-          className="flex text-white p-2 bg-transparent border-none cursor-pointer transition-opacity hover:opacity-80"
-        >
-          <Menu size={24} />
-        </button>
+        {/* Notification bell + Hamburger Menu */}
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setNotificationOpen(true)}
+            aria-label="Notification settings"
+            className="relative flex items-center justify-center p-2 rounded-lg text-white bg-transparent border-none cursor-pointer transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+          >
+            <Bell size={24} />
+            {notificationsSupported && permission === "granted" && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-400 ring-2 ring-[#0D0F12]"
+              />
+            )}
+          </button>
+
+          {/* Hamburger Menu Button */}
+          <button
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open menu"
+            className="flex text-white p-2 bg-transparent border-none cursor-pointer transition-opacity hover:opacity-80"
+          >
+            <Menu size={24} />
+          </button>
+        </div>
       </header>
 
       {/* Mobile & Desktop Drawer */}
@@ -302,26 +467,6 @@ export default function ChatLanding() {
 
       {/* Hero */}
 <main className="relative z-10 flex flex-col items-center justify-center text-center px-6 pt-16 pb-16">
-
-  {/* Push notification opt-in */}
-  {permission === "denied" ? (
-    <p className="mb-2 text-[#6B7280] text-xs">
-      Notifications blocked — enable in browser settings
-    </p>
-  ) : permission !== "granted" ? (
-    <div className="mb-2 flex flex-wrap items-center justify-center gap-2">
-      <Bell size={14} className="text-[#6B7280] shrink-0" />
-      <span className="text-[#6B7280] text-sm">
-        Get notified when someone is looking to chat
-      </span>
-      <button
-        onClick={requestPermission}
-        className="ml-1 text-xs text-emerald-400 border border-emerald-500/40 hover:border-emerald-400 hover:bg-emerald-500/10 rounded-lg px-3 py-1 transition-all cursor-pointer bg-transparent"
-      >
-        Enable
-      </button>
-    </div>
-  ) : null}
 
   {/* Headline */}
   <h1 className="text-5xl sm:text-6xl md:text-7xl font-bold leading-[1.1] tracking-tight mb-6 max-w-3xl">
@@ -440,6 +585,16 @@ export default function ChatLanding() {
       </button>
 
       {feedbackOpen && <FeedbackModal authenticatedFetch={authenticatedFetch} onClose={() => setFeedbackOpen(false)} />}
+
+      {notificationOpen && (
+        <NotificationModal
+          permission={permission}
+          supported={notificationsSupported}
+          enabling={enablingNotifications}
+          onEnable={handleEnableNotifications}
+          onClose={closeNotificationModal}
+        />
+      )}
     </div>
   );
 }
