@@ -75,14 +75,14 @@ export const sendMatchNotification = async (excludeUserId) => {
   try {
     console.log(`[PUSH-DBG] sendMatchNotification started | excludeUserId=${excludeUserId}`);
 
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
 
     // Exclude the waiting user and anyone notified within the last hour
     const candidates = await PushSubscription.find({
       userId: { $ne: excludeUserId },
       $or: [
         { lastNotifiedAt: null },
-        { lastNotifiedAt: { $lt: oneHourAgo } },
+        { lastNotifiedAt: { $lt: fifteenMinutesAgo } },
       ],
     });
 
