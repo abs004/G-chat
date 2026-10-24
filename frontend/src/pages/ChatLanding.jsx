@@ -375,10 +375,10 @@ export default function ChatLanding() {
             className="relative flex items-center justify-center p-2 rounded-lg text-white bg-transparent border-none cursor-pointer transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
           >
             <Bell size={24} />
-            {notificationsSupported && permission === "granted" && (
+            {notificationsSupported && permission !== "granted" && (
               <span
                 aria-hidden="true"
-                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-400 ring-2 ring-[#0D0F12]"
+                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-red-500 ring-2 ring-[#0D0F12]"
               />
             )}
           </button>
