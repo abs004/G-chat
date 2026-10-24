@@ -66,15 +66,8 @@ export const handleDeleteSubscription = async (req, res) => {
  */
 export const sendMatchNotification = async (excludeUserId) => {
   try {
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-
-    // ── Find subscriptions eligible for notification ───────────────────────────
     const candidates = await PushSubscription.find({
       userId: { $ne: excludeUserId },
-      $or: [
-        { lastNotifiedAt: null },
-        { lastNotifiedAt: { $lt: oneHourAgo } },
-      ],
     });
 
     if (candidates.length === 0) return;
