@@ -6,6 +6,21 @@ import createApp from "./app.js";
 import initSocket from "./sockets/index.js";
 import env from "./config/env.js";
 
+// ── Startup diagnostic ─────────────────────────────────────────────────────
+// Log which required vars are present so Render logs confirm the correct
+// server started. Values are never printed.
+const REQUIRED_VARS = [
+  "MONGO_URI", "JWT_SECRET", "REFRESH_TOKEN_SECRET", "CLIENT_ORIGIN",
+  "MESSAGE_ENCRYPTION_KEY", "BREVO_API_KEY", "ADMIN_EMAIL",
+  "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_EMAIL",
+];
+const missing = REQUIRED_VARS.filter((k) => !process.env[k]);
+if (missing.length > 0) {
+  console.error("[Startup] MISSING env vars:", missing.join(", "));
+} else {
+  console.log("[Startup] All required env vars present. Entry point: src/server.js");
+}
+
 // ── Express app ───────────────────────────────────────────────────────────────
 const app = createApp();
 

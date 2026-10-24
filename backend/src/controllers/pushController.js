@@ -19,6 +19,8 @@ webpush.setVapidDetails(
 export const handleSaveSubscription = async (req, res) => {
   try {
     const { subscription } = req.body;
+    console.log(`[Push] POST /push/subscribe reached | userId=${req.user?.userId} | hasSubscription=${!!subscription}`);
+
     if (!subscription) {
       return res.status(400).json({ message: "subscription is required" });
     }
