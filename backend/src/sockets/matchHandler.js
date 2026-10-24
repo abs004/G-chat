@@ -74,6 +74,18 @@ const registerMatchHandlers = async (socket, io) => {
     const currentEpoch = socket.matchEpoch;
 
     const userId = socket.userId;
+    console.log(`[PUSH-DBG] match-me received | userId=${userId} socketId=${socket.id} epoch=${currentEpoch}`);
+
+    // ── Cancel any orphaned notify timer from a previous match-me cycle ──────
+    // IMPORTANT: this must happen BEFORE the queue removal below.
+    // Without it, re-emitting match-me orphans the old timer whose closure
+    // sees the user already removed from the queue → stillWaiting is always
+    // false → the notification never fires.
+    if (socket.notifyTimer) {
+      clearTimeout(socket.notifyTimer);
+      socket.notifyTimer = null;
+      console.log(`[PUSH-DBG] Cancelled orphaned notifyTimer for ${userId}`);
+    }
 
     // Immediately remove self from queue to prevent concurrent pick-ups
     waitingQueue = waitingQueue.filter((u) => u.socket.id !== socket.id);
@@ -174,16 +186,21 @@ const registerMatchHandlers = async (socket, io) => {
       if (!partner) {
         waitingQueue.push({ userId, socket });
         socket.emit("waiting", { message: "Looking for a match..." });
+        console.log(`[PUSH-DBG] User ${userId} entered waiting queue (hard-avoid branch) | queue length=${waitingQueue.length}`);
 
         // Start a 20-second timer — if the user is still waiting, ping other
         // subscribed users so they come back to the app.
         const notifyTimer = setTimeout(async () => {
+          console.log(`[PUSH-DBG] 20 s timer fired for ${userId}`);
           const stillWaiting = waitingQueue.some((u) => u.userId === userId);
+          console.log(`[PUSH-DBG] stillWaiting=${stillWaiting} | queue snapshot=[${waitingQueue.map(u => u.userId).join(', ')}]`);
           if (stillWaiting) {
+            console.log(`[PUSH-DBG] Calling sendMatchNotification(excludeUserId=${userId})`);
             await sendMatchNotification(userId);
           }
         }, 20000);
         socket.notifyTimer = notifyTimer;
+        console.log(`[PUSH-DBG] notifyTimer scheduled (hard-avoid branch) for ${userId}`);
         return;
       }
 
@@ -253,10 +270,16 @@ const registerMatchHandlers = async (socket, io) => {
         partnerNickname: userB?.nickname || null,
       });
 
-      // Cancel the partner's pending notify timer — they're now matched
+      // Cancel both sockets' pending notify timers — they're now matched
+      if (socket.notifyTimer) {
+        clearTimeout(socket.notifyTimer);
+        socket.notifyTimer = null;
+        console.log(`[PUSH-DBG] Cancelled notifyTimer for matched user ${userId}`);
+      }
       if (partner.socket.notifyTimer) {
         clearTimeout(partner.socket.notifyTimer);
         partner.socket.notifyTimer = null;
+        console.log(`[PUSH-DBG] Cancelled notifyTimer for matched partner ${partner.userId}`);
       }
 
       partner.socket.emit("match-found", {
@@ -268,15 +291,20 @@ const registerMatchHandlers = async (socket, io) => {
     } else {
       waitingQueue.push({ userId, socket });
       socket.emit("waiting", { message: "Looking for a match..." });
+      console.log(`[PUSH-DBG] User ${userId} entered waiting queue (empty-queue branch) | queue length=${waitingQueue.length}`);
 
       // Start a 20-second timer — if still waiting, send push to other users
       const notifyTimer = setTimeout(async () => {
+        console.log(`[PUSH-DBG] 20 s timer fired for ${userId}`);
         const stillWaiting = waitingQueue.some((u) => u.userId === userId);
+        console.log(`[PUSH-DBG] stillWaiting=${stillWaiting} | queue snapshot=[${waitingQueue.map(u => u.userId).join(', ')}]`);
         if (stillWaiting) {
+          console.log(`[PUSH-DBG] Calling sendMatchNotification(excludeUserId=${userId})`);
           await sendMatchNotification(userId);
         }
       }, 20000);
       socket.notifyTimer = notifyTimer;
+      console.log(`[PUSH-DBG] notifyTimer scheduled (empty-queue branch) for ${userId}`);
     }
   });
 
@@ -312,6 +340,7 @@ const registerMatchHandlers = async (socket, io) => {
     if (socket.notifyTimer) {
       clearTimeout(socket.notifyTimer);
       socket.notifyTimer = null;
+      console.log(`[PUSH-DBG] Cancelled notifyTimer on leave-chat for ${socket.userId}`);
     }
   });
 
@@ -328,6 +357,7 @@ const registerMatchHandlers = async (socket, io) => {
     if (socket.notifyTimer) {
       clearTimeout(socket.notifyTimer);
       socket.notifyTimer = null;
+      console.log(`[PUSH-DBG] Cancelled notifyTimer on disconnect for ${userId}`);
     }
 
     // If the user has another active socket (e.g. from a fast page reload or strict-mode

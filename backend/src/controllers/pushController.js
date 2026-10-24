@@ -66,10 +66,20 @@ export const handleDeleteSubscription = async (req, res) => {
  */
 export const sendMatchNotification = async (excludeUserId) => {
   try {
+    console.log(`[PUSH-DBG] sendMatchNotification started | excludeUserId=${excludeUserId}`);
+
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+
+    // Exclude the waiting user and anyone notified within the last hour
     const candidates = await PushSubscription.find({
       userId: { $ne: excludeUserId },
+      $or: [
+        { lastNotifiedAt: null },
+        { lastNotifiedAt: { $lt: oneHourAgo } },
+      ],
     });
 
+    console.log(`[PUSH-DBG] Candidate subscriptions (post-cooldown filter): ${candidates.length}`);
     if (candidates.length === 0) return;
 
     // ── Exclude users currently in an active conversation ─────────────────────
@@ -77,11 +87,13 @@ export const sendMatchNotification = async (excludeUserId) => {
     const activeUserIds = new Set(
       activeConversations.flatMap((c) => c.participants.map((p) => p.toString()))
     );
+    console.log(`[PUSH-DBG] Active conversation user count: ${activeUserIds.size}`);
 
     const eligible = candidates.filter(
       (sub) => !activeUserIds.has(sub.userId.toString())
     );
 
+    console.log(`[PUSH-DBG] Eligible after active-user exclusion: ${eligible.length}`);
     if (eligible.length === 0) return;
 
     const payload = JSON.stringify({
@@ -100,13 +112,13 @@ export const sendMatchNotification = async (excludeUserId) => {
         try {
           await webpush.sendNotification(sub.subscription, payload);
           successfulIds.push(sub._id);
+          console.log(`[PUSH-DBG] Push sent OK to user ${sub.userId}`);
         } catch (err) {
+          console.error(`[PUSH-DBG] Push FAILED for user ${sub.userId} | status=${err.statusCode} msg=${err.message}`);
           if (err.statusCode === 410 || err.statusCode === 404) {
             // Subscription has expired — remove it
             await PushSubscription.findByIdAndDelete(sub._id);
-            console.log(`[Push] Removed expired subscription for user ${sub.userId}`);
-          } else {
-            console.error(`[Push] Failed to notify user ${sub.userId}:`, err.message);
+            console.log(`[PUSH-DBG] Removed expired subscription for user ${sub.userId}`);
           }
           throw err; // so Promise.allSettled records it as rejected
         }
