@@ -75,7 +75,8 @@ const usePushNotifications = () => {
       });
 
       if (!res.ok) {
-        console.error("[Push] Failed to save subscription on server");
+        const body = await res.json().catch(() => ({}));
+        console.error(`[Push] Failed to save subscription | status=${res.status}`, body);
         return false;
       }
 

@@ -23,15 +23,20 @@ export const handleSaveSubscription = async (req, res) => {
       return res.status(400).json({ message: "subscription is required" });
     }
 
-    await PushSubscription.findOneAndUpdate(
+    // Use $set so Mongoose performs a field-level update rather than a full
+    // document replacement. A replacement upsert on a unique-indexed field
+    // throws E11000 when the document already exists (e.g. page reload),
+    // because the replacement gets a new _id that conflicts with the stored one.
+    const saved = await PushSubscription.findOneAndUpdate(
       { userId: req.user.userId },
-      { userId: req.user.userId, subscription },
+      { $set: { subscription } },
       { upsert: true, new: true }
     );
 
+    console.log(`[Push] Subscription saved for userId=${saved.userId}`);
     return res.status(201).json({ message: "Subscription saved" });
   } catch (err) {
-    console.error("[Push] handleSaveSubscription error:", err.message);
+    console.error("[Push] handleSaveSubscription error:", err.code, err.message);
     return res.status(500).json({ message: "Failed to save subscription" });
   }
 };
