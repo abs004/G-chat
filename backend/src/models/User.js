@@ -69,8 +69,10 @@ const userSchema = new mongoose.Schema(
       maxlength: 20,
     },
     // Lowercased version used for case-insensitive uniqueness checks.
-    // The sparse index below allows many null values while enforcing
-    // uniqueness for any non-null value.
+    // A partial unique index (below) ensures uniqueness only when this field
+    // is a string — null values (no nickname yet) are excluded from the index
+    // entirely, so many users can register without a nickname without conflict.
+
     nicknameNormalized: {
       type: String,
       default: null,
@@ -79,12 +81,26 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Sparse unique index: null values are excluded, so multiple users may have
-// no nickname, but every set nickname must be unique (case-insensitively via
-// the normalized field).
+// Partial unique index: only documents where nicknameNormalized is a string
+// are included in the index. Documents with null (or no nickname) are excluded
+// entirely, so many users can have no nickname while every actual nickname
+// remains case-insensitively unique (via the lowercased normalized field).
+//
+// NOTE: `sparse: true` is NOT sufficient here because our field has
+// `default: null`, meaning every new document stores the field explicitly as
+// null. A sparse index only ignores *absent* fields; a partial filter on
+// $type:"string" correctly ignores null values too.
+//
+// IMPORTANT – When deploying to production for the first time, run the
+// migration script `scripts/migrateNicknameIndex.js` which drops the old
+// `nicknameNormalized_1` index (if it exists) and creates this correct one.
 userSchema.index(
   { nicknameNormalized: 1 },
-  { unique: true, sparse: true }
+  {
+    unique: true,
+    partialFilterExpression: { nicknameNormalized: { $type: "string" } },
+    name: "nicknameNormalized_partial_unique",
+  }
 );
 
 const User = mongoose.model("User", userSchema);
