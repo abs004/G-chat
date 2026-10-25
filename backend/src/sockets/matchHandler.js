@@ -293,16 +293,16 @@ const registerMatchHandlers = async (socket, io) => {
       socket.emit("waiting", { message: "Looking for a match..." });
       console.log(`[PUSH-DBG] User ${userId} entered waiting queue (empty-queue branch) | queue length=${waitingQueue.length}`);
 
-      // Start a 20-second timer — if still waiting, send push to other users
+      // Start a 10-second timer — if still waiting, send push to other users
       const notifyTimer = setTimeout(async () => {
-        console.log(`[PUSH-DBG] 20 s timer fired for ${userId}`);
+        console.log(`[PUSH-DBG] 10 s timer fired for ${userId}`);
         const stillWaiting = waitingQueue.some((u) => u.userId === userId);
         console.log(`[PUSH-DBG] stillWaiting=${stillWaiting} | queue snapshot=[${waitingQueue.map(u => u.userId).join(', ')}]`);
         if (stillWaiting) {
           console.log(`[PUSH-DBG] Calling sendMatchNotification(excludeUserId=${userId})`);
           await sendMatchNotification(userId);
         }
-      }, 20000);
+      }, 10000);
       socket.notifyTimer = notifyTimer;
       console.log(`[PUSH-DBG] notifyTimer scheduled (empty-queue branch) for ${userId}`);
     }
