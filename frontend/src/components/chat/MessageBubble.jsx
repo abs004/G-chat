@@ -11,8 +11,8 @@ const SWIPE_MAX_TRANSLATE = 40;
  * - Desktop: shows a reply button on hover
  * - Mobile: swipe right to trigger reply
  */
-const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partnerNickname, onReply, unsendMessage }) => {
-  const { avatarSeed } = useAuth();
+const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, onReply, unsendMessage }) => {
+  const { avatarSeed, avatarOptions } = useAuth();
   const formatTime = (dateStr) =>
     new Date(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -115,7 +115,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
       >
         <img
           className="w-9 h-9 object-cover shrink-0"
-          src={getAvatarUrl(avatarSeed || message.sender)}
+          src={getAvatarUrl(avatarSeed || message.sender, avatarOptions)}
           alt="me"
         />
         <div className="flex flex-col gap-1 max-w-[80%] sm:max-w-[58%] items-end relative"
@@ -196,7 +196,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
     >
       <img
         className="w-9 h-9 object-cover shrink-0"
-        src={getAvatarUrl(partnerAvatarSeed || "partner")}
+        src={getAvatarUrl(partnerAvatarSeed || "partner", partnerAvatarOptions)}
         alt="stranger"
       />
       <div className="flex flex-col gap-1 max-w-[80%] sm:max-w-[58%] relative"

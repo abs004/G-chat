@@ -11,6 +11,7 @@ import { markConversationReported } from "../utils/messageCleanup.js";
 import Feedback from "../models/Feedback.js";
 import { checkBanStatus } from "../utils/banCheck.js";
 import { validateNickname } from "../utils/nicknameValidation.js";
+import { buildAvatarUpdate } from "../utils/avatarOptions.js";
 
 const ALLOWED_DOMAIN = "@gecskp.ac.in";
 
@@ -72,6 +73,7 @@ export const handleLogin = async (req, res, next) => {
     }
     result.isAdmin = user.isAdmin;
     result.avatarSeed = user.avatarSeed;
+    result.avatarOptions = user.avatarOptions || {};
 
     // Issue a separate, longer-lived refresh token and include it in the response body.
     // The client stores it in localStorage and sends it back via request body on refresh.
@@ -137,7 +139,8 @@ export const handleRefresh = async (req, res, next) => {
     return sendSuccess(res, { 
       token: newAccessToken,
       isAdmin: user.isAdmin,
-      avatarSeed: user.avatarSeed 
+      avatarSeed: user.avatarSeed,
+      avatarOptions: user.avatarOptions || {},
     });
   } catch (err) {
     next(err);
@@ -295,19 +298,33 @@ export const handleAcceptTerms = async (req, res, next) => {
 
 /**
  * PATCH /avatar
- * Updates the user's avatarSeed.
+ * Updates the user's avatarSeed and/or avatarOptions.
+ *
+ * Backward compatible: clients that only send avatarSeed keep working and
+ * leave avatarOptions untouched. Sending `avatarOptions: {}` clears all
+ * customization.
  */
 export const handleUpdateAvatar = async (req, res, next) => {
   try {
     const userId = req.user.userId;
-    const { avatarSeed } = req.body;
 
-    if (!avatarSeed || typeof avatarSeed !== "string" || avatarSeed.trim() === "" || avatarSeed.length > 50) {
-      return res.status(400).json({ message: "Invalid avatarSeed provided" });
+    const result = buildAvatarUpdate(req.body);
+    if (!result.ok) {
+      return res.status(400).json({ message: result.error });
     }
 
-    await User.findByIdAndUpdate(userId, { avatarSeed: avatarSeed.trim() });
-    return res.status(200).json({ message: "Avatar updated", avatarSeed: avatarSeed.trim() });
+    const user = await User.findByIdAndUpdate(userId, result.update, {
+      returnDocument: "after",
+    });
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    return res.status(200).json({
+      message: "Avatar updated",
+      avatarSeed: user.avatarSeed,
+      avatarOptions: user.avatarOptions || {},
+    });
   } catch (err) {
     next(err);
   }

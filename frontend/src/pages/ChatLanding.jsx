@@ -309,7 +309,7 @@ function NotificationModal({ permission, supported, enabling, onEnable, onClose 
 
 export default function ChatLanding() {
   const navigate = useNavigate();
-  const { logout, isAdmin, avatarSeed, nickname, authenticatedFetch } = useAuth();
+  const { logout, isAdmin, avatarSeed, avatarOptions, nickname, authenticatedFetch } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
@@ -415,7 +415,7 @@ export default function ChatLanding() {
 
             <div className="flex flex-col items-center mt-6">
               <img
-                src={getAvatarUrl(avatarSeed)}
+                src={getAvatarUrl(avatarSeed, avatarOptions)}
                 alt="Avatar"
                 className="w-16 h-16 object-cover mb-3"
               />

@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
-import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Shuffle } from "lucide-react";
+import AvatarCreator from "../components/avatar/AvatarCreator.jsx";
+import {
+  areAvatarOptionsEqual,
+  normalizeAvatarOptions,
+} from "../constants/avatarOptions.js";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
 
@@ -20,12 +23,23 @@ const validateNicknameLocal = (value) => {
 };
 
 export default function AvatarSetup() {
-  const { avatarSeed, updateAvatarSeed, updateNickname, nickname: savedNickname, authenticatedFetch } = useAuth();
+  const {
+    avatarSeed,
+    avatarOptions,
+    updateAvatarSeed,
+    updateAvatarOptions,
+    updateNickname,
+    nickname: savedNickname,
+    authenticatedFetch,
+  } = useAuth();
   const navigate = useNavigate();
 
-  // Initialize preview with the current seed or a random one if default
-  const [previewSeed, setPreviewSeed] = useState(() =>
-    avatarSeed !== "default" ? avatarSeed : generateRandomSeed()
+  // Initialize preview with the current seed or a random one if default.
+  const [draftSeed, setDraftSeed] = useState(() =>
+    avatarSeed && avatarSeed !== "default" ? avatarSeed : generateRandomSeed()
+  );
+  const [draftOptions, setDraftOptions] = useState(() =>
+    normalizeAvatarOptions(avatarOptions)
   );
 
   // Initialize with existing nickname so returning users see their current value
@@ -34,16 +48,11 @@ export default function AvatarSetup() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [isSpinning, setIsSpinning] = useState(false);
 
   const nicknameValidationError = validateNicknameLocal(nickname);
   const isSaveDisabled = loading || Boolean(nicknameValidationError);
-
-  const handleShuffle = () => {
-    setIsSpinning(true);
-    setPreviewSeed(generateRandomSeed());
-    setTimeout(() => setIsSpinning(false), 500);
-  };
+  const isAvatarDirty =
+    draftSeed !== avatarSeed || !areAvatarOptionsEqual(draftOptions, avatarOptions);
 
   const handleNicknameChange = (e) => {
     const val = e.target.value;
@@ -51,6 +60,12 @@ export default function AvatarSetup() {
     // Validate on every keystroke so the error clears as soon as the user fixes it
     const err = validateNicknameLocal(val);
     setNicknameError(err || "");
+  };
+
+  /** Restores the last saved avatar (seed + options). */
+  const handleResetAvatar = () => {
+    setDraftSeed(avatarSeed && avatarSeed !== "default" ? avatarSeed : "default");
+    setDraftOptions(normalizeAvatarOptions(avatarOptions));
   };
 
   const handleSaveAndContinue = async () => {
@@ -61,6 +76,7 @@ export default function AvatarSetup() {
       return;
     }
 
+    if (loading) return;
     setLoading(true);
     setError("");
 
@@ -72,11 +88,12 @@ export default function AvatarSetup() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${getToken()}`,
         },
-        body: JSON.stringify({ avatarSeed: previewSeed }),
+        body: JSON.stringify({ avatarSeed: draftSeed, avatarOptions: draftOptions }),
       });
       const avatarData = await avatarRes.json();
       if (!avatarRes.ok) throw new Error(avatarData.message || "Failed to update avatar");
-      updateAvatarSeed(avatarData.avatarSeed);
+      updateAvatarSeed(avatarData.avatarSeed ?? draftSeed);
+      updateAvatarOptions(avatarData.avatarOptions ?? draftOptions);
 
       // ── 2. Save nickname ──────────────────────────────────────────────────
       const nickRes = await authenticatedFetch(`${API_BASE_URL}/nickname`, {
@@ -104,15 +121,18 @@ export default function AvatarSetup() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0D0F12] flex items-center justify-center p-4" style={{ fontFamily: "'Sora', sans-serif" }}>
-      <div className="w-full max-w-[440px] bg-[#111418] border border-white/[0.08] rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center">
+    <div
+      className="min-h-screen bg-[#0D0F12] flex items-start justify-center p-4 py-8"
+      style={{ fontFamily: "'Sora', sans-serif" }}
+    >
+      <div className="w-full max-w-[980px] my-auto bg-[#111418] border border-white/[0.08] rounded-3xl p-5 sm:p-8 shadow-2xl">
 
-        <h1 className="text-2xl font-bold text-white mb-2">
-          Set up your profile
-        </h1>
-        <p className="text-[#9CA3AF] text-sm mb-8 px-4 leading-relaxed">
-          Pick a nickname and an avatar. Your chat partner will see both.
-        </p>
+        <header className="text-center mb-7">
+          <h1 className="text-2xl font-bold text-white mb-2">Set up your profile</h1>
+          <p className="text-[#9CA3AF] text-sm max-w-lg mx-auto leading-relaxed">
+            Pick a nickname and build your character. Your chat partner will see both.
+          </p>
+        </header>
 
         {error && (
           <div className="w-full mb-6 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
@@ -121,7 +141,7 @@ export default function AvatarSetup() {
         )}
 
         {/* ── Nickname input ─────────────────────────────────────────────── */}
-        <div className="w-full mb-7 text-left">
+        <div className="w-full max-w-xl mx-auto mb-7 text-left">
           <label className="block text-xs font-semibold text-[#9CA3AF] mb-1.5 uppercase tracking-wide">
             Choose a nickname
           </label>
@@ -156,44 +176,39 @@ export default function AvatarSetup() {
           )}
         </div>
 
-        {/* ── Avatar preview ─────────────────────────────────────────────── */}
-        <div className="w-full text-left mb-2">
+        {/* ── Character creator ──────────────────────────────────────────── */}
+        <div className="mb-3 text-left">
           <label className="block text-xs font-semibold text-[#9CA3AF] mb-1.5 uppercase tracking-wide">
-            Choose your avatar
+            Build your avatar
           </label>
         </div>
 
-        <div className="w-40 h-40 border-4 border-white/[0.04] bg-white/[0.02] shadow-[0_8px_32px_rgba(0,0,0,0.4)] overflow-hidden flex items-center justify-center mb-6 rounded-2xl">
-          <img
-            src={getAvatarUrl(previewSeed)}
-            alt="Avatar Preview"
-            className="w-full h-full object-cover"
-          />
-        </div>
-
-        <button
-          onClick={handleShuffle}
+        <AvatarCreator
+          seed={draftSeed}
+          options={draftOptions}
+          onChange={setDraftOptions}
+          onReset={handleResetAvatar}
           disabled={loading}
-          className="w-full flex items-center justify-center gap-2 bg-[#111418] border border-white/[0.08] text-white hover:bg-white/[0.05] rounded-xl py-2.5 mb-6 transition-colors disabled:opacity-50"
-        >
-          <Shuffle size={18} className={`${isSpinning ? 'animate-[spin_0.5s_ease-in-out]' : ''}`} />
-          <span className="text-sm font-medium">Shuffle</span>
-        </button>
-
-        {/* ── Save button ────────────────────────────────────────────────── */}
-        <button
-          onClick={handleSaveAndContinue}
-          disabled={isSaveDisabled}
-          className="w-full bg-emerald-500 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-emerald-600 transition-colors active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_4px_14px_rgba(16,185,129,0.35)] hover:shadow-[0_6px_20px_rgba(16,185,129,0.45)] flex items-center justify-center gap-2"
-        >
-          {loading && (
-            <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-          )}
-          {loading ? "Saving..." : "Save & Continue"}
-        </button>
+          isDirty={isAvatarDirty}
+          stickyTop="max(0.75rem, env(safe-area-inset-top))"
+          saveButton={
+            <button
+              type="button"
+              onClick={handleSaveAndContinue}
+              disabled={isSaveDisabled}
+              aria-busy={loading}
+              className="min-h-11 w-full sm:w-auto bg-emerald-500 text-white rounded-xl px-5 py-2.5 text-sm font-semibold hover:bg-emerald-600 transition-colors active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_4px_14px_rgba(16,185,129,0.35)] hover:shadow-[0_6px_20px_rgba(16,185,129,0.45)] flex items-center justify-center gap-2"
+            >
+              {loading && (
+                <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+              )}
+              {loading ? "Saving..." : "Save & Continue"}
+            </button>
+          }
+        />
 
       </div>
     </div>

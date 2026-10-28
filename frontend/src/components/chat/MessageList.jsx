@@ -5,7 +5,7 @@ import { getAvatarUrl } from "../../utils/avatarUtils.js";
 /**
  * Scrollable message list with typing indicator.
  */
-const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, partnerNickname, onReply, unsendMessage }) => {
+const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, onReply, unsendMessage }) => {
   const bottomRef = useRef(null);
 
   useEffect(() => {
@@ -40,6 +40,7 @@ const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, 
             isOwn={isOwn}
             showNickname={showNickname}
             partnerAvatarSeed={!isOwn ? partnerAvatarSeed : undefined}
+            partnerAvatarOptions={!isOwn ? partnerAvatarOptions : undefined}
             partnerNickname={!isOwn ? partnerNickname : undefined}
             onReply={onReply}
             unsendMessage={unsendMessage}
@@ -52,7 +53,7 @@ const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, 
         <div className="flex items-end gap-2">
           <img
             className="w-9 h-9 object-cover shrink-0"
-            src={getAvatarUrl(partnerAvatarSeed || "partner")}
+            src={getAvatarUrl(partnerAvatarSeed || "partner", partnerAvatarOptions)}
             alt="stranger typing"
           />
           <div className="flex items-center gap-1 bg-white/[0.06] border border-white/[0.07] px-3.5 py-3 rounded-2xl rounded-bl-sm">

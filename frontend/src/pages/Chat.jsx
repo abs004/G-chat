@@ -167,7 +167,7 @@ export default function Chat() {
   const {
     messages, input, setInput, handleInputChange,
     isMatching, isActive, localEnded, isTyping,
-    userId, partnerUserId, partnerAvatarSeed, partnerNickname, conversationId, sendMessage, handleEnd, handleNext, handleCancelMatch, handleKeyDown,
+    userId, partnerUserId, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, conversationId, sendMessage, handleEnd, handleNext, handleCancelMatch, handleKeyDown,
     insertEmoji, isBlocking, confirmBlocker, cancelBlocker,
     replyingTo, handleReply, cancelReply,
     connectionStatus, setConnectionStatus, socketRef,
@@ -314,7 +314,7 @@ useEffect(() => {
           {localEnded ? "You ended the chat" : (isActive ? `Connected to ${partnerNickname || "a stranger"}` : "Partner disconnected")}
         </div>
 
-        <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} />
+        <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} />
 
         {/* Typing Indicator */}
         <div className="shrink-0 px-3 sm:px-6 pb-2 min-h-[32px] flex items-center">

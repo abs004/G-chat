@@ -20,6 +20,7 @@ const useChat = () => {
   const [conversationId, setConversationId] = useState(null);
   const [partnerUserId, setPartnerUserId] = useState(null);
   const [partnerAvatarSeed, setPartnerAvatarSeed] = useState(null);
+  const [partnerAvatarOptions, setPartnerAvatarOptions] = useState({});
   const [partnerNickname, setPartnerNickname] = useState(null);
   // Ref so event handlers / beforeunload / blocker always read the latest
   // conversationId without stale closures.
@@ -66,7 +67,7 @@ const useChat = () => {
     const socket = socketRef.current;
     if (!socket) return;
 
-    const onMatchFound = ({ conversationId: convId, partnerUserId: pid, partnerAvatarSeed: pas, partnerNickname: pn }) => {
+    const onMatchFound = ({ conversationId: convId, partnerUserId: pid, partnerAvatarSeed: pas, partnerAvatarOptions: pao, partnerNickname: pn }) => {
       // Never silently switch conversations
       if (conversationIdRef.current && !isMatchingRef.current) {
         console.warn("[useChat] Received match-found while already in active conversation — ignoring");
@@ -75,6 +76,7 @@ const useChat = () => {
       setConversationId(convId);
       setPartnerUserId(pid);
       setPartnerAvatarSeed(pas || null);
+      setPartnerAvatarOptions(pao && typeof pao === "object" ? pao : {});
       setPartnerNickname(pn || null);
       conversationIdRef.current = convId;   // keep ref in sync
       setIsMatching(false);
@@ -286,6 +288,7 @@ const useChat = () => {
     setConversationId(null);
     setPartnerUserId(null);
     setPartnerAvatarSeed(null);
+    setPartnerAvatarOptions({});
     setPartnerNickname(null);
     setIsMatching(true);
     isMatchingRef.current = true;
@@ -322,6 +325,7 @@ const useChat = () => {
     userId,
     partnerUserId,
     partnerAvatarSeed,
+    partnerAvatarOptions,
     partnerNickname,
     handleInputChange,
     sendMessage,

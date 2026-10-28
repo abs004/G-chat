@@ -5,7 +5,7 @@ import { getAvatarUrl } from "../../utils/avatarUtils.js";
  * Sidebar for the chat page.
  */
 const ChatSidebar = ({ userId, onReportClick, canReport }) => {
-  const { avatarSeed } = useAuth();
+  const { avatarSeed, avatarOptions } = useAuth();
   
   return (
   <aside
@@ -21,7 +21,7 @@ const ChatSidebar = ({ userId, onReportClick, canReport }) => {
     <div className="flex items-center gap-3 bg-white/[0.03] border border-white/[0.06] rounded-xl px-3 py-2.5 mt-1">
       <img
         className="w-9 h-9 rounded-full object-cover border-2 border-emerald-500/40 shrink-0"
-        src={getAvatarUrl(avatarSeed || userId)}
+        src={getAvatarUrl(avatarSeed || userId, avatarOptions)}
         alt="Your avatar"
       />
       <div>

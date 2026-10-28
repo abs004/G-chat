@@ -111,11 +111,12 @@ const registerMatchHandlers = async (socket, io) => {
           const partnerId = existingConv.participants
             .find(p => p.toString() !== userId);
           const partnerUser = await User.findById(partnerId)
-            .select("avatarSeed nickname");
+            .select("avatarSeed avatarOptions nickname");
           return socket.emit("match-found", {
             conversationId: existingConv._id,
             partnerUserId: partnerId,
             partnerAvatarSeed: partnerUser?.avatarSeed || "default",
+            partnerAvatarOptions: partnerUser?.avatarOptions || {},
             partnerNickname: partnerUser?.nickname || null
           });
         }
@@ -138,12 +139,13 @@ const registerMatchHandlers = async (socket, io) => {
         // Partner still in room — rejoin
         const partnerId = existingConversation.participants
           .find(p => p.toString() !== userId);
-        const partnerUser = await User.findById(partnerId).select("avatarSeed nickname");
+        const partnerUser = await User.findById(partnerId).select("avatarSeed avatarOptions nickname");
         socket.join(roomId);
         return socket.emit("match-found", {
           conversationId: existingConversation._id,
           partnerUserId: partnerId,
           partnerAvatarSeed: partnerUser?.avatarSeed || "default",
+          partnerAvatarOptions: partnerUser?.avatarOptions || {},
           partnerNickname: partnerUser?.nickname || null,
         });
       } else {
@@ -242,6 +244,7 @@ const registerMatchHandlers = async (socket, io) => {
           conversationId: conversation._id,
           partnerUserId: partner.userId,
           partnerAvatarSeed: "default",
+          partnerAvatarOptions: {},
           partnerNickname: null,
         });
         socket.emit("partner-disconnected");
@@ -256,10 +259,10 @@ const registerMatchHandlers = async (socket, io) => {
       socket.join(roomId);
       partner.socket.join(roomId);
 
-      // Fetch both users' avatarSeed and nickname to send in the match payload
+      // Fetch both users' avatarSeed, avatarOptions and nickname to send in the match payload
       const [userA, userB] = await Promise.all([
-        User.findById(userId).select("avatarSeed nickname"),
-        User.findById(partner.userId).select("avatarSeed nickname"),
+        User.findById(userId).select("avatarSeed avatarOptions nickname"),
+        User.findById(partner.userId).select("avatarSeed avatarOptions nickname"),
       ]);
 
       // Emit separately so each user receives their own partner's userId and avatar
@@ -267,6 +270,7 @@ const registerMatchHandlers = async (socket, io) => {
         conversationId: conversation._id,
         partnerUserId: partner.userId,
         partnerAvatarSeed: userB?.avatarSeed || "default",
+        partnerAvatarOptions: userB?.avatarOptions || {},
         partnerNickname: userB?.nickname || null,
       });
 
@@ -286,6 +290,7 @@ const registerMatchHandlers = async (socket, io) => {
         conversationId: conversation._id,
         partnerUserId: userId,
         partnerAvatarSeed: userA?.avatarSeed || "default",
+        partnerAvatarOptions: userA?.avatarOptions || {},
         partnerNickname: userA?.nickname || null,
       });
     } else {

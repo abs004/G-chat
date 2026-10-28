@@ -27,6 +27,12 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "default",
     },
+    // Optional DiceBear adventurer 7.x overrides. A missing or empty object
+    // means every category stays seed-generated (legacy behaviour).
+    avatarOptions: {
+      type: mongoose.Schema.Types.Mixed,
+      default: () => ({}),
+    },
     // ── Ban / Admin ──────────────────────────────────────────────────────────
     isBanned: {
       type: Boolean,

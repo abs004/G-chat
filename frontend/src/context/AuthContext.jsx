@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useCallback, useRef, useEffect } from "react";
 import { API_BASE_URL } from "../constants/config.js";
+import { normalizeAvatarOptions } from "../constants/avatarOptions.js";
 import {
   getToken,
   setToken,
@@ -7,6 +8,20 @@ import {
   getStoredUserId,
   isTokenExpired,
 } from "../utils/token.js";
+
+/** Reads avatar options from localStorage, tolerating missing/corrupt values. */
+const readStoredAvatarOptions = () => {
+  try {
+    const raw = localStorage.getItem("avatarOptions");
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? normalizeAvatarOptions(parsed)
+      : {};
+  } catch {
+    return {};
+  }
+};
 
 /**
  * AuthContext provides authentication state across the entire app.
@@ -57,6 +72,7 @@ export const AuthProvider = ({ children }) => {
   const [userId, setUserId] = useState(() => getStoredUserId());
   const [isAdmin, setIsAdmin] = useState(() => localStorage.getItem("isAdmin") === "true");
   const [avatarSeed, setAvatarSeed] = useState(() => localStorage.getItem("avatarSeed") || "default");
+  const [avatarOptions, setAvatarOptions] = useState(readStoredAvatarOptions);
   const [nickname, setNickname] = useState(() => localStorage.getItem("nickname") || null);
 
   /**
@@ -69,8 +85,8 @@ export const AuthProvider = ({ children }) => {
   // Ref so the refresh logic always reads the latest logout without stale closure.
   const logoutRef = useRef(null);
 
-  /** Stores the token, updates userId, isAdmin, avatarSeed, refreshToken, and nickname from the login response. */
-  const login = useCallback((newToken, adminFlag = false, seed = "default", refreshToken = null, nick = null) => {
+  /** Stores the token, updates userId, isAdmin, avatarSeed, avatarOptions, refreshToken, and nickname from the login response. */
+  const login = useCallback((newToken, adminFlag = false, seed = "default", refreshToken = null, nick = null, options = {}) => {
     setToken(newToken);
     setTokenState(newToken);
     setUserId(getStoredUserId());
@@ -79,6 +95,9 @@ export const AuthProvider = ({ children }) => {
     setIsAdmin(isAdminBool);
     localStorage.setItem("avatarSeed", seed);
     setAvatarSeed(seed);
+    const nextOptions = normalizeAvatarOptions(options);
+    localStorage.setItem("avatarOptions", JSON.stringify(nextOptions));
+    setAvatarOptions(nextOptions);
     if (refreshToken) {
       localStorage.setItem("refreshToken", refreshToken);
     }
@@ -98,6 +117,13 @@ export const AuthProvider = ({ children }) => {
     setAvatarSeed(seed);
   }, []);
 
+  /** Updates the user's avatar customization locally. */
+  const updateAvatarOptions = useCallback((options) => {
+    const nextOptions = normalizeAvatarOptions(options);
+    localStorage.setItem("avatarOptions", JSON.stringify(nextOptions));
+    setAvatarOptions(nextOptions);
+  }, []);
+
   /** Clears auth state and removes all auth tokens from storage. */
   const logout = useCallback(() => {
     removeToken();
@@ -105,10 +131,12 @@ export const AuthProvider = ({ children }) => {
     setUserId(null);
     setIsAdmin(false);
     setAvatarSeed("default");
+    setAvatarOptions({});
     setNickname(null);
     localStorage.removeItem("isAdmin");
     localStorage.removeItem("termsAccepted");
     localStorage.removeItem("avatarSeed");
+    localStorage.removeItem("avatarOptions");
     localStorage.removeItem("refreshToken");
     localStorage.removeItem("nickname");
     // Best-effort: notify the server (reserved for future token revocation).
@@ -161,6 +189,11 @@ export const AuthProvider = ({ children }) => {
           setAvatarSeed(payload.avatarSeed);
           localStorage.setItem("avatarSeed", payload.avatarSeed);
         }
+        if (payload.avatarOptions !== undefined) {
+          const nextOptions = normalizeAvatarOptions(payload.avatarOptions);
+          setAvatarOptions(nextOptions);
+          localStorage.setItem("avatarOptions", JSON.stringify(nextOptions));
+        }
       } catch {
         // Silent refresh failed (refresh token expired or server error).
         logoutRef.current?.();
@@ -207,6 +240,11 @@ export const AuthProvider = ({ children }) => {
           setAvatarSeed(payload.avatarSeed);
           localStorage.setItem("avatarSeed", payload.avatarSeed);
         }
+        if (payload.avatarOptions !== undefined) {
+          const nextOptions = normalizeAvatarOptions(payload.avatarOptions);
+          setAvatarOptions(nextOptions);
+          localStorage.setItem("avatarOptions", JSON.stringify(nextOptions));
+        }
 
         // Retry the original request with the new token
         const retryInit = {
@@ -229,7 +267,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ token, userId, isAdmin, avatarSeed, nickname, authReady, login, logout, updateAvatarSeed, updateNickname, authenticatedFetch: authFetch }}>
+    <AuthContext.Provider value={{ token, userId, isAdmin, avatarSeed, avatarOptions, nickname, authReady, login, logout, updateAvatarSeed, updateAvatarOptions, updateNickname, authenticatedFetch: authFetch }}>
       {children}
     </AuthContext.Provider>
   );

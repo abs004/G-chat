@@ -77,7 +77,8 @@ export default function Login() {
         data.isAdmin ?? false,
         data.avatarSeed ?? "default",
         data.refreshToken ?? null,
-        data.nickname ?? null
+        data.nickname ?? null,
+        data.avatarOptions ?? {}
       );
 
       if (data.hasAcceptedTerms === false) {
