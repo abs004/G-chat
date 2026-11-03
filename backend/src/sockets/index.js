@@ -5,6 +5,7 @@ import { registerIo } from "./socketRegistry.js";
 import { checkBanStatus } from "../utils/banCheck.js";
 import registerMatchHandlers from "./matchHandler.js";
 import registerMessageHandlers from "./messageHandler.js";
+import registerFriendHandlers from "./friendHandler.js";
 import User from "../models/User.js";
 
 /**
@@ -149,9 +150,13 @@ const initSocket = (httpServer) => {
       socket.emit("public-user-count", { count: getUniqueOnlineCount() });
     });
 
-    // Register event groups — each handler file is responsible for its own events
+    // Register event groups — each handler file is responsible for its own events.
+    // Friend handlers are registered after the match handlers, which own the
+    // connection-time nickname guard (socket.nickname). Because that guard is
+    // async, friendHandler re-checks the nickname per event as well.
     registerMatchHandlers(socket, io);
     registerMessageHandlers(socket, io);
+    registerFriendHandlers(socket, io);
 
     socket.on("disconnect", () => {
       // ── Remove this socket from the online-users tracker ─────────────────
