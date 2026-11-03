@@ -6,6 +6,11 @@ import { checkBanStatus } from "../utils/banCheck.js";
 import registerMatchHandlers from "./matchHandler.js";
 import registerMessageHandlers from "./messageHandler.js";
 import registerFriendHandlers from "./friendHandler.js";
+import {
+  addUserSocket,
+  removeUserSocket,
+  getOnlineUserCount,
+} from "./presence.js";
 import User from "../models/User.js";
 
 /**
@@ -28,15 +33,11 @@ const initSocket = (httpServer) => {
   registerIo(io);
 
   /**
-   * Tracks unique online users.
-   * Map<userId, Set<socketId>> — one entry per user, containing all of their
-   * active socket IDs (e.g. multiple browser tabs).
-   * A user is considered "online" as long as they have ≥1 entry in this map.
+   * Presence is tracked centrally in ./presence.js so REST controllers and
+   * socket handlers share one Map<userId, Set<socketId>>.
+   * A user is considered "online" as long as they have ≥1 socket entry.
    */
-  const onlineUsers = new Map();
-
-  /** Returns the number of unique authenticated users currently connected. */
-  const getUniqueOnlineCount = () => onlineUsers.size;
+  const getUniqueOnlineCount = getOnlineUserCount;
 
   /**
    * Emits the current unique online-user count to every socket flagged as an
@@ -104,13 +105,10 @@ const initSocket = (httpServer) => {
   io.on("connection", (socket) => {
     console.log(`[Socket] User connected: ${socket.userId}`);
 
-    // ── Track unique online users ─────────────────────────────────────────
-    // One Map entry per userId; each entry holds a Set of that user's active
-    // socket IDs so that multiple tabs are counted as a single online user.
-    if (!onlineUsers.has(socket.userId)) {
-      onlineUsers.set(socket.userId, new Set());
-    }
-    onlineUsers.get(socket.userId).add(socket.id);
+    // ── Track online presence ─────────────────────────────────────────────
+    // Central presence registry (Map<userId, Set<socketId>>). Multiple tabs
+    // are counted as a single online user.
+    addUserSocket(socket.userId, socket.id);
 
     // Broadcast the updated count to all currently connected admin sockets.
     broadcastCountToAdmins();
@@ -159,16 +157,9 @@ const initSocket = (httpServer) => {
     registerFriendHandlers(socket, io);
 
     socket.on("disconnect", () => {
-      // ── Remove this socket from the online-users tracker ─────────────────
-      const userSockets = onlineUsers.get(socket.userId);
-      if (userSockets) {
-        userSockets.delete(socket.id);
-        // Only remove the user entirely when their last connection drops.
-        // If they still have another tab open they remain counted as online.
-        if (userSockets.size === 0) {
-          onlineUsers.delete(socket.userId);
-        }
-      }
+      // ── Remove this socket from the presence tracker ────────────────────
+      // The user disappears from presence only when their last socket drops.
+      removeUserSocket(socket.userId, socket.id);
 
       // Broadcast the updated counts to admins and all users.
       broadcastCountToAdmins();

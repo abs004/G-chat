@@ -13,6 +13,35 @@ import { sendMatchNotification } from "../controllers/pushController.js";
 let waitingQueue = [];
 
 /**
+ * Removes every waiting-queue entry belonging to a user and clears any
+ * notifyTimer attached to those entries. Exported for the direct-chat invite
+ * accept path, where both users must stop waiting before a private chat starts.
+ *
+ * @param {string} userId
+ */
+export const removeUserFromQueue = (userId) => {
+  const id = userId?.toString();
+  if (!id) return;
+
+  waitingQueue = waitingQueue.filter((entry) => {
+    if (entry.userId?.toString() !== id) return true;
+
+    if (entry.socket?.notifyTimer) {
+      clearTimeout(entry.socket.notifyTimer);
+      entry.socket.notifyTimer = null;
+    }
+    return false;
+  });
+};
+
+/** Returns true when the user currently has an entry in the matchmaking queue. */
+export const isUserWaiting = (userId) => {
+  const id = userId?.toString();
+  if (!id) return false;
+  return waitingQueue.some((entry) => entry.userId?.toString() === id);
+};
+
+/**
  * Grace-period timers for disconnected users.
  * Keyed by userId → NodeJS.Timeout.
  * If the user reconnects within 10s, the timer is cancelled and the

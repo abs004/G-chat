@@ -1,13 +1,18 @@
+import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Friendship from "../models/Friendship.js";
 import User from "../models/User.js";
 import { checkBanStatus } from "../utils/banCheck.js";
+import { emitToUser, getUserSockets, isOnline } from "./presence.js";
+import { removeUserFromQueue } from "./matchHandler.js";
 
 const MAX_FRIENDS = 50;
 const MAX_REQUESTS_PER_HOUR = 10;
 const REQUEST_WINDOW_MS = 60 * 60 * 1000;
 const PENDING_TTL_MS = 10 * 60 * 1000;
+const MAX_INVITES_PER_HOUR = 20;
+const INVITE_TTL_MS = 30 * 1000;
 
 /**
  * In-memory rate limit: Map<userId, timestamps[]> of friend requests sent in
@@ -33,6 +38,132 @@ const recordRequest = (userId) => {
   const recent = pruneRequestLog(userId);
   recent.push(Date.now());
   requestLog.set(userId, recent);
+};
+
+/**
+ * Outstanding direct-chat invites, keyed by inviteId.
+ * Entry: { inviteId, inviterId, friendId, friendshipId, timer }.
+ * Purely in-memory: server restarts drop all invites.
+ */
+const invites = new Map();
+
+/**
+ * In-memory invite rate limit: Map<userId, timestamps[]> of invites sent in
+ * the last hour. NOTE: this resets whenever the server restarts.
+ */
+const inviteLog = new Map();
+
+const pruneInviteLog = (userId) => {
+  const now = Date.now();
+  const recent = (inviteLog.get(userId) || []).filter(
+    (timestamp) => now - timestamp < REQUEST_WINDOW_MS
+  );
+  if (recent.length === 0) inviteLog.delete(userId);
+  else inviteLog.set(userId, recent);
+  return recent;
+};
+
+const hasExceededInviteLimit = (userId) =>
+  pruneInviteLog(userId).length >= MAX_INVITES_PER_HOUR;
+
+const recordInvite = (userId) => {
+  const recent = pruneInviteLog(userId);
+  recent.push(Date.now());
+  inviteLog.set(userId, recent);
+};
+
+/** Finds any pending invite the user is part of (as inviter or invitee). */
+const findInviteForUser = (userId) => {
+  for (const invite of invites.values()) {
+    if (invite.inviterId === userId || invite.friendId === userId) {
+      return invite;
+    }
+  }
+  return null;
+};
+
+/** Removes an invite from the map and clears its expiry timer. */
+const disposeInvite = (inviteId) => {
+  const invite = invites.get(inviteId);
+  if (!invite) return null;
+
+  invites.delete(inviteId);
+  if (invite.timer) {
+    clearTimeout(invite.timer);
+    invite.timer = null;
+  }
+  return invite;
+};
+
+/** Called by the 30-second timer: delete the invite and notify both sides. */
+const expireInvite = (inviteId) => {
+  const invite = disposeInvite(inviteId);
+  if (!invite) return;
+
+  emitToUser(invite.inviterId, "friend-chat-invite-expired", { inviteId });
+  emitToUser(invite.friendId, "friend-chat-invite-expired", { inviteId });
+};
+
+/**
+ * Clears every invite involving a user and notifies the other side.
+ * Used when that user's last socket disconnects.
+ */
+const clearInvitesForUser = (userId, eventName) => {
+  for (const invite of [...invites.values()]) {
+    if (invite.inviterId !== userId && invite.friendId !== userId) continue;
+
+    disposeInvite(invite.inviteId);
+    const otherId =
+      invite.inviterId === userId ? invite.friendId : invite.inviterId;
+    emitToUser(otherId, eventName, { inviteId: invite.inviteId });
+  }
+};
+
+/**
+ * Cancels any outstanding invite between two users (both sides notified).
+ * Exported so the unfriend controller can clean up invites without touching
+ * the invite Map directly.
+ */
+export const cancelInvitesBetween = (userOne, userTwo) => {
+  const first = userOne?.toString();
+  const second = userTwo?.toString();
+  if (!first || !second) return;
+
+  for (const invite of [...invites.values()]) {
+    const members = [invite.inviterId, invite.friendId];
+    if (!members.includes(first) || !members.includes(second)) continue;
+
+    disposeInvite(invite.inviteId);
+    emitToUser(invite.inviterId, "friend-chat-invite-cancelled", {
+      inviteId: invite.inviteId,
+    });
+    emitToUser(invite.friendId, "friend-chat-invite-cancelled", {
+      inviteId: invite.inviteId,
+    });
+  }
+};
+
+/**
+ * One query for all active conversations involving the given users.
+ * Returns the set of user IDs that are currently in an active conversation.
+ */
+const getUsersInActiveChat = async (userIds) => {
+  if (userIds.length === 0) return new Set();
+
+  const conversations = await Conversation.find({
+    participants: { $in: userIds },
+    isActive: true,
+  })
+    .select("participants")
+    .lean();
+
+  const busy = new Set();
+  for (const conversation of conversations) {
+    for (const participant of conversation.participants) {
+      busy.add(participant.toString());
+    }
+  }
+  return busy;
 };
 
 /** Sorted user pair + pairKey. A↔B and B↔A always resolve to the same values. */
@@ -362,6 +493,239 @@ const registerFriendHandlers = (socket, io) => {
       }
     } catch (err) {
       emitInternalError(socket, "cancel-friend-request", err);
+    }
+  });
+
+  // ── invite-friend-chat ───────────────────────────────────────────────────
+  // Payload: { friendshipId }. Invites an accepted friend into a private chat.
+  // Waiting in the matchmaking queue does NOT count as busy; it is not an
+  // active Conversation, so those friends are ideal invite candidates.
+  socket.on("invite-friend-chat", async ({ friendshipId } = {}) => {
+    try {
+      const me = socket.userId;
+      if (!(await ensureNickname(socket))) return;
+
+      if (!mongoose.isValidObjectId(friendshipId)) {
+        return fail(socket, "Friend not found");
+      }
+
+      const friendship = await Friendship.findById(friendshipId);
+      if (!friendship || friendship.status !== "accepted") {
+        return fail(socket, "Friend not found");
+      }
+
+      const members = [
+        friendship.userA.toString(),
+        friendship.userB.toString(),
+      ];
+      if (!members.includes(me)) {
+        return fail(socket, "Friend not found");
+      }
+      const friendId = members.find((id) => id !== me);
+      if (!friendId) return fail(socket, "Friend not found");
+
+      const { banned } = await checkBanStatus(friendId);
+      if (banned) return fail(socket, "This user is currently unavailable");
+
+      if (!isOnline(friendId)) {
+        return fail(socket, "This friend is offline");
+      }
+
+      const busy = await getUsersInActiveChat([me, friendId]);
+      if (busy.has(friendId)) {
+        return fail(socket, "This friend is already in a chat");
+      }
+      if (busy.has(me)) {
+        return fail(socket, "You are already in a chat");
+      }
+
+      if (findInviteForUser(me)) {
+        return fail(socket, "You already have a pending chat invite");
+      }
+      if (findInviteForUser(friendId)) {
+        return fail(socket, "This friend already has a pending chat invite");
+      }
+
+      if (hasExceededInviteLimit(me)) {
+        return fail(socket, "Too many chat invites. Please try again later.");
+      }
+
+      const inviter = await User.findById(me)
+        .select("nickname avatarSeed")
+        .lean();
+
+      const inviteId = randomUUID();
+      const invite = {
+        inviteId,
+        inviterId: me,
+        friendId,
+        friendshipId: friendship._id.toString(),
+        timer: null,
+      };
+      invite.timer = setTimeout(() => expireInvite(inviteId), INVITE_TTL_MS);
+      invites.set(inviteId, invite);
+      recordInvite(me);
+
+      socket.emit("friend-chat-invite-sent", { inviteId });
+
+      // ALL of the friend's sockets see the invite (multi-tab support).
+      emitToUser(friendId, "friend-chat-invite", {
+        inviteId,
+        friend: {
+          nickname: inviter?.nickname ?? socket.nickname ?? null,
+          avatarSeed: inviter?.avatarSeed || "default",
+        },
+      });
+    } catch (err) {
+      emitInternalError(socket, "invite-friend-chat", err);
+    }
+  });
+
+  // ── respond-friend-chat-invite ───────────────────────────────────────────
+  // Payload: { inviteId, accept }. Only the invited user may respond.
+  socket.on(
+    "respond-friend-chat-invite",
+    async ({ inviteId, accept } = {}) => {
+      try {
+        if (!(await ensureNickname(socket))) return;
+
+        if (typeof inviteId !== "string" || typeof accept !== "boolean") {
+          return fail(socket, "Invalid invite response");
+        }
+
+        const me = socket.userId;
+        const invite = invites.get(inviteId);
+        if (!invite) {
+          return fail(socket, "This invite is no longer available");
+        }
+        if (invite.friendId !== me) {
+          return fail(socket, "You cannot respond to this invite");
+        }
+
+        // Claim the invite before any await so concurrent tabs cannot both
+        // act on it. First valid response wins.
+        disposeInvite(inviteId);
+
+        if (!accept) {
+          emitToUser(invite.inviterId, "friend-chat-invite-declined", {
+            inviteId,
+          });
+          return;
+        }
+
+        // ── Re-validate everything before creating the private chat ────────
+        const friendship = await Friendship.findById(invite.friendshipId);
+        if (!friendship || friendship.status !== "accepted") {
+          return fail(socket, "You are no longer friends");
+        }
+        const members = [
+          friendship.userA.toString(),
+          friendship.userB.toString(),
+        ];
+        if (
+          !members.includes(invite.inviterId) ||
+          !members.includes(invite.friendId)
+        ) {
+          return fail(socket, "You are no longer friends");
+        }
+
+        if (!isOnline(invite.inviterId) || !isOnline(invite.friendId)) {
+          return fail(socket, "This friend is offline");
+        }
+
+        const [inviterBan, friendBan] = await Promise.all([
+          checkBanStatus(invite.inviterId),
+          checkBanStatus(invite.friendId),
+        ]);
+        if (inviterBan.banned || friendBan.banned) {
+          return fail(socket, "This chat is no longer available");
+        }
+
+        const busy = await getUsersInActiveChat([
+          invite.inviterId,
+          invite.friendId,
+        ]);
+        if (busy.has(invite.inviterId) || busy.has(invite.friendId)) {
+          return fail(socket, "One of you is already in a chat");
+        }
+
+        // Both users stop waiting for a random match.
+        removeUserFromQueue(invite.inviterId);
+        removeUserFromQueue(invite.friendId);
+
+        // A fresh private conversation. match-found is intentionally NOT
+        // emitted here: the client navigates to /chat and the existing
+        // match-me rejoin path emits it from the active room.
+        const conversation = await Conversation.create({
+          participants: [invite.inviterId, invite.friendId],
+        });
+        const roomId = conversation._id.toString();
+
+        const sockets = [
+          ...getUserSockets(invite.inviterId),
+          ...getUserSockets(invite.friendId),
+        ];
+        await Promise.all(sockets.map((s) => s.join(roomId)));
+
+        emitToUser(invite.inviterId, "friend-chat-ready", {
+          conversationId: conversation._id,
+        });
+        emitToUser(invite.friendId, "friend-chat-ready", {
+          conversationId: conversation._id,
+        });
+      } catch (err) {
+        emitInternalError(socket, "respond-friend-chat-invite", err);
+      }
+    }
+  );
+
+  // ── cancel-friend-chat-invite ────────────────────────────────────────────
+  // Payload: { inviteId }. Only the inviter may cancel.
+  socket.on("cancel-friend-chat-invite", async ({ inviteId } = {}) => {
+    try {
+      if (!(await ensureNickname(socket))) return;
+
+      if (typeof inviteId !== "string") {
+        return fail(socket, "Invalid invite");
+      }
+
+      const invite = invites.get(inviteId);
+      if (!invite) {
+        return fail(socket, "This invite is no longer available");
+      }
+      if (invite.inviterId !== socket.userId) {
+        return fail(socket, "Only the inviter can cancel this invite");
+      }
+
+      disposeInvite(inviteId);
+      emitToUser(invite.friendId, "friend-chat-invite-cancelled", {
+        inviteId,
+      });
+    } catch (err) {
+      emitInternalError(socket, "cancel-friend-chat-invite", err);
+    }
+  });
+
+  // ── disconnect cleanup ───────────────────────────────────────────────────
+  // Only when the user's LAST socket goes away: clear any outstanding invites
+  // involving them and tell the other participant. Compare socket IDs so a
+  // second open tab keeps its invites alive.
+  socket.on("disconnect", () => {
+    try {
+      const userId = socket.userId;
+      if (!userId) return;
+
+      const hasOtherSocket = getUserSockets(userId).some(
+        (s) => s.id !== socket.id
+      );
+      if (hasOtherSocket) return;
+
+      clearInvitesForUser(userId, "friend-chat-invite-cancelled");
+    } catch (err) {
+      console.error(
+        "[Socket] friend invite disconnect cleanup error:",
+        err?.message || "Unknown error"
+      );
     }
   });
 };
