@@ -160,6 +160,10 @@ const registerMatchHandlers = async (socket, io) => {
       isActive: true,
     });
 
+    // leave-queue / leave-chat / a newer match-me may have bumped the epoch
+    // while this handler was awaiting the DB. If so, this attempt is stale.
+    if (socket.matchEpoch !== currentEpoch) return;
+
     if (existingConversation) {
       const roomId = existingConversation._id.toString();
       const roomSockets = await io.in(roomId).fetchSockets();
@@ -189,6 +193,10 @@ const registerMatchHandlers = async (socket, io) => {
       { participants: userId, isActive: true },
       { isActive: false }
     );
+
+    // Re-check after the second await: another match-me or leave-queue may
+    // have superseded this attempt before it could enter the queue.
+    if (socket.matchEpoch !== currentEpoch) return;
 
     // Purge stale entries whose socket has since disconnected.
     waitingQueue = waitingQueue.filter((u) => u.socket.connected);
@@ -375,6 +383,28 @@ const registerMatchHandlers = async (socket, io) => {
       clearTimeout(socket.notifyTimer);
       socket.notifyTimer = null;
       console.log(`[PUSH-DBG] Cancelled notifyTimer on leave-chat for ${socket.userId}`);
+    }
+  });
+
+  // ── leave-queue ───────────────────────────────────────────────────────────
+  // Emitted when the Chat page unmounts while still on the "Finding someone…"
+  // screen (browser Back / in-app navigation). Removes only THIS socket's
+  // queue entry, exactly like leave-chat does, so another open tab keeps its
+  // own entry. It deliberately never touches conversations, rooms, or
+  // messages, and is a no-op when this socket is not queued.
+  socket.on("leave-queue", () => {
+    // Invalidate any match-me that is still awaiting the DB. Without this,
+    // a fast leave (or React StrictMode's immediate remount) can let an
+    // earlier match-me re-add this socket after we remove it below.
+    socket.matchEpoch = (socket.matchEpoch || 0) + 1;
+
+    waitingQueue = waitingQueue.filter((u) => u.socket.id !== socket.id);
+
+    // Cancel any pending push notification timer for this socket
+    if (socket.notifyTimer) {
+      clearTimeout(socket.notifyTimer);
+      socket.notifyTimer = null;
+      console.log(`[PUSH-DBG] Cancelled notifyTimer on leave-queue for ${socket.userId}`);
     }
   });
 

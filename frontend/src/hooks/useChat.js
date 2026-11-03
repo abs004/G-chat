@@ -156,6 +156,35 @@ const useChat = () => {
     };
   }, [socketRef, loadHistory]);
 
+  // ── Leave the matchmaking queue when this page unmounts ─────────────────
+  // The socket is owned by SocketProvider and stays connected across route
+  // changes, so leaving /chat while still on the "Finding someone…" screen
+  // would otherwise leave a live waitingQueue entry with no match-found
+  // listener here. Keep this separate from the listener effect above and read
+  // refs inside the cleanup so there are no stale closure values.
+  //
+  // Why "leave-queue" instead of "leave-chat" is safe: it only removes this
+  // socket's queue entry and clears its notifyTimer. It never closes a
+  // conversation, leaves a room, or deletes messages. It is emitted only when
+  // isMatchingRef is true and conversationIdRef is null, so an active chat,
+  // reload/rejoin, handleNext, handleEnd, the blocker, and the Cancel button
+  // keep their existing behavior.
+  useEffect(() => {
+    return () => {
+      // Read the ref at cleanup time on purpose: SocketProvider may replace
+      // the socket during this component's lifetime.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      const socket = socketRef.current;
+      if (!socket) return;
+      if (!isMatchingRef.current) return;
+      if (conversationIdRef.current !== null) return;
+
+      socket.emit("leave-queue");
+    };
+    // Empty deps are intentional: this effect only needs its unmount cleanup.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ── beforeunload — tab close / browser refresh ───────────────────────────
   // Shows the native browser "Leave site?" dialog and emits leave-chat
   // synchronously (sendBeacon-style via socket) before the page unloads.
