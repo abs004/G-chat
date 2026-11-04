@@ -11,7 +11,7 @@ import { fetchMessages } from "../services/api/messageApi.js";
 const useChat = () => {
   const navigate = useNavigate();
   const { userId, authenticatedFetch } = useAuth();
-  const socketRef = useSocket();
+  const { socketRef, socket } = useSocket();
 
   const inputRef = useRef(null);
 
@@ -35,6 +35,13 @@ const useChat = () => {
   const [connectionStatus, setConnectionStatus] = useState("connected");
   const typingTimeoutRef = useRef(null);
 
+  // ── Friend request state ─────────────────────────────────────────────────
+  const [friendStatus, setFriendStatus] = useState("none");
+  const [friendshipId, setFriendshipId] = useState(null);
+  const [friendNotice, setFriendNotice] = useState("");
+  const [friendNoticeType, setFriendNoticeType] = useState("info");
+  const friendRequestIdRef = useRef(null);
+  const friendNoticeTimerRef = useRef(null);
 
   // ── Helper: emit leave-chat once and clear the ref ───────────────────────
   // Centralising emission here guarantees the ref is always nulled afterward
@@ -62,9 +69,42 @@ const useChat = () => {
     }
   }, [authenticatedFetch]);
 
+  // ── Friend state helpers ─────────────────────────────────────────────────
+  const showFriendNotice = useCallback((message, type = "info") => {
+    setFriendNotice(message);
+    setFriendNoticeType(type);
+
+    if (friendNoticeTimerRef.current) {
+      clearTimeout(friendNoticeTimerRef.current);
+    }
+    friendNoticeTimerRef.current = setTimeout(() => {
+      setFriendNotice("");
+      friendNoticeTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  const setFriendRequestState = useCallback((status, id = null) => {
+    const normalizedId = id === null || id === undefined ? null : id.toString();
+    friendRequestIdRef.current = normalizedId;
+    setFriendStatus(status);
+    setFriendshipId(normalizedId);
+  }, []);
+
+  const resetFriendState = useCallback(() => {
+    friendRequestIdRef.current = null;
+    setFriendStatus("none");
+    setFriendshipId(null);
+    setFriendNotice("");
+    setFriendNoticeType("info");
+
+    if (friendNoticeTimerRef.current) {
+      clearTimeout(friendNoticeTimerRef.current);
+      friendNoticeTimerRef.current = null;
+    }
+  }, []);
+
   // ── Socket event listeners ───────────────────────────────────────────────
   useEffect(() => {
-    const socket = socketRef.current;
     if (!socket) return;
 
     const onMatchFound = ({ conversationId: convId, partnerUserId: pid, partnerAvatarSeed: pas, partnerAvatarOptions: pao, partnerNickname: pn }) => {
@@ -73,6 +113,8 @@ const useChat = () => {
         console.warn("[useChat] Received match-found while already in active conversation — ignoring");
         return;
       }
+      // A new match always starts with a clean friend-request state.
+      resetFriendState();
       setConversationId(convId);
       setPartnerUserId(pid);
       setPartnerAvatarSeed(pas || null);
@@ -98,6 +140,52 @@ const useChat = () => {
     const onPartnerDisconnected = () => {
       setIsActive(false);
       setIsTyping(false);
+      // A pending request can no longer be answered after the partner leaves.
+      resetFriendState();
+    };
+
+    const onFriendRequestSent = ({ friendshipId: id } = {}) => {
+      setFriendRequestState("sent", id ?? null);
+    };
+
+    const onFriendRequestReceived = ({ friendshipId: id } = {}) => {
+      setFriendRequestState("received", id ?? null);
+    };
+
+    const onFriendRequestAccepted = ({ friendshipId: id, friend } = {}) => {
+      setFriendRequestState("friends", id ?? null);
+      showFriendNotice(
+        `You and ${friend?.nickname || "your partner"} are now friends`,
+        "success"
+      );
+    };
+
+    const onFriendRequestDeclined = ({ friendshipId: id } = {}) => {
+      const currentId = friendRequestIdRef.current;
+      if (id && currentId && id.toString() !== currentId) return;
+
+      setFriendRequestState("none", null);
+      showFriendNotice("Friend request declined.");
+    };
+
+    const onFriendRequestCancelled = ({ friendshipId: id } = {}) => {
+      const currentId = friendRequestIdRef.current;
+      if (id && currentId && id.toString() !== currentId) return;
+
+      setFriendRequestState("none", null);
+      showFriendNotice("Friend request cancelled.");
+    };
+
+    const onFriendError = ({ message, code } = {}) => {
+      if (code === "ALREADY_FRIENDS") {
+        setFriendRequestState("friends", friendRequestIdRef.current);
+        return;
+      }
+      if (code === "REQUEST_ALREADY_SENT") {
+        setFriendRequestState("sent", friendRequestIdRef.current);
+        return;
+      }
+      showFriendNotice(message || "Something went wrong.", "error");
     };
 
     // Ready for typing indicators — wire up 'typing' event from partner
@@ -133,6 +221,12 @@ const useChat = () => {
     socket.on("disconnect", onDisconnect);
     socket.on("reconnect", onReconnect);
     socket.on("reconnect_failed", onReconnectFailed);
+    socket.on("friend-request-sent", onFriendRequestSent);
+    socket.on("friend-request-received", onFriendRequestReceived);
+    socket.on("friend-request-accepted", onFriendRequestAccepted);
+    socket.on("friend-request-declined", onFriendRequestDeclined);
+    socket.on("friend-request-cancelled", onFriendRequestCancelled);
+    socket.on("friend-error", onFriendError);
 
     // Request a match as soon as we're wired up
     socket.emit("match-me");
@@ -153,8 +247,21 @@ const useChat = () => {
       socket.off("disconnect", onDisconnect);
       socket.off("reconnect", onReconnect);
       socket.off("reconnect_failed", onReconnectFailed);
+      socket.off("friend-request-sent", onFriendRequestSent);
+      socket.off("friend-request-received", onFriendRequestReceived);
+      socket.off("friend-request-accepted", onFriendRequestAccepted);
+      socket.off("friend-request-declined", onFriendRequestDeclined);
+      socket.off("friend-request-cancelled", onFriendRequestCancelled);
+      socket.off("friend-error", onFriendError);
     };
-  }, [socketRef, loadHistory]);
+  }, [
+    socket,
+    socketRef,
+    loadHistory,
+    resetFriendState,
+    setFriendRequestState,
+    showFriendNotice,
+  ]);
 
   // ── Leave the matchmaking queue when this page unmounts ─────────────────
   // The socket is owned by SocketProvider and stays connected across route
@@ -248,11 +355,14 @@ const useChat = () => {
     }, 2000);
   }, [isActive, socketRef]);
 
-  // Clean up typing timeout on unmount
+  // Clean up typing/notice timers on unmount
   useEffect(() => {
     return () => {
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
+      }
+      if (friendNoticeTimerRef.current) {
+        clearTimeout(friendNoticeTimerRef.current);
       }
     };
   }, []);
@@ -297,7 +407,8 @@ const useChat = () => {
     emitLeaveChat(conversationIdRef.current);
     setLocalEnded(true);
     setPartnerNickname(null);
-  }, [emitLeaveChat]);
+    resetFriendState();
+  }, [emitLeaveChat, resetFriendState]);
 
   const handleCancelMatch = useCallback(() => {
     cancelledRef.current = true;
@@ -309,7 +420,8 @@ const useChat = () => {
     setMessages([]);
     setConversationId(null);
     setPartnerNickname(null);
-  }, [emitLeaveChat]);
+    resetFriendState();
+  }, [emitLeaveChat, resetFriendState]);
 
   const handleNext = useCallback(() => {
     cancelledRef.current = false;
@@ -325,8 +437,67 @@ const useChat = () => {
     setIsActive(true);
     setLocalEnded(false);
     setIsTyping(false);
+    resetFriendState();
     socketRef.current?.emit("match-me");
-  }, [emitLeaveChat, socketRef]);
+  }, [emitLeaveChat, socketRef, resetFriendState]);
+
+  // ── Friend request actions ───────────────────────────────────────────────
+  // Every action is a no-op unless there is a live conversation the user has
+  // not locally ended.
+  const canFriendAction = isActive && !localEnded && conversationId !== null;
+
+  const sendFriendRequest = useCallback(() => {
+    if (!isActive || localEnded || !conversationId) return;
+    if (friendStatus === "sent" || friendStatus === "friends") return;
+
+    socketRef.current?.emit("send-friend-request", { conversationId });
+  }, [isActive, localEnded, conversationId, friendStatus, socketRef]);
+
+  const respondFriendRequest = useCallback((accept) => {
+    if (!isActive || localEnded || !conversationId || !friendshipId) return;
+
+    // The server notifies the requester on decline but sends nothing back to
+    // the decliner, so clear the banner locally.
+    if (!accept) {
+      setFriendRequestState("none", null);
+      showFriendNotice("Friend request declined.");
+    }
+
+    socketRef.current?.emit("respond-friend-request", {
+      friendshipId,
+      accept: Boolean(accept),
+    });
+  }, [
+    isActive,
+    localEnded,
+    conversationId,
+    friendshipId,
+    socketRef,
+    setFriendRequestState,
+    showFriendNotice,
+  ]);
+
+  const cancelFriendRequest = useCallback(() => {
+    if (!isActive || localEnded || !conversationId) return;
+    if (!friendshipId) {
+      // Reload edge case: the server knows a request exists, but the client
+      // no longer has its friendshipId.
+      showFriendNotice("Request already sent. It will expire automatically.", "error");
+      return;
+    }
+
+    socketRef.current?.emit("cancel-friend-request", { friendshipId });
+    setFriendRequestState("none", null);
+    showFriendNotice("Friend request cancelled.");
+  }, [
+    isActive,
+    localEnded,
+    conversationId,
+    friendshipId,
+    socketRef,
+    setFriendRequestState,
+    showFriendNotice,
+  ]);
 
   const handleKeyDown = useCallback(
     (e) => {
@@ -356,6 +527,14 @@ const useChat = () => {
     partnerAvatarSeed,
     partnerAvatarOptions,
     partnerNickname,
+    friendStatus,
+    friendshipId,
+    friendNotice,
+    friendNoticeType,
+    canFriendAction,
+    sendFriendRequest,
+    respondFriendRequest,
+    cancelFriendRequest,
     handleInputChange,
     sendMessage,
     unsendMessage,

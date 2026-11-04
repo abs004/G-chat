@@ -190,6 +190,7 @@ const ensureNickname = async (socket) => {
   if (!user?.nickname) {
     socket.emit("friend-error", {
       message: "Please set a nickname before chatting",
+      code: "GENERIC",
     });
     return false;
   }
@@ -198,14 +199,15 @@ const ensureNickname = async (socket) => {
   return true;
 };
 
-const fail = (socket, message) => {
-  socket.emit("friend-error", { message });
+const fail = (socket, message, code = "GENERIC") => {
+  socket.emit("friend-error", { message, code });
 };
 
 const emitInternalError = (socket, event, err) => {
   console.error(`[Socket] ${event} error:`, err?.message || "Unknown error");
   socket.emit("friend-error", {
     message: "Something went wrong. Please try again.",
+    code: "GENERIC",
   });
 };
 
@@ -320,41 +322,57 @@ const registerFriendHandlers = (socket, io) => {
       const roomSockets = await io.in(roomId).fetchSockets();
       const partnerSockets = roomSockets.filter((s) => s.userId === partnerId);
       if (partnerSockets.length === 0) {
-        return fail(socket, "Your chat partner is no longer connected");
+        return fail(
+          socket,
+          "Your chat partner is no longer connected",
+          "PARTNER_UNAVAILABLE"
+        );
       }
 
       const pair = buildPair(me, partnerId);
       const existing = await Friendship.findOne({ pairKey: pair.pairKey });
 
       if (existing?.status === "accepted") {
-        return fail(socket, "You are already friends");
+        return fail(socket, "You are already friends", "ALREADY_FRIENDS");
       }
 
       // Do not let a request reach a currently banned user. Use a generic
       // message so the requester learns nothing about the ban details.
       const { banned } = await checkBanStatus(partnerId);
-      if (banned) return fail(socket, "This user is currently unavailable");
+      if (banned) {
+        return fail(
+          socket,
+          "This user is currently unavailable",
+          "PARTNER_UNAVAILABLE"
+        );
+      }
 
       const [myFriendCount, partnerFriendCount] = await Promise.all([
         countAcceptedFriends(me),
         countAcceptedFriends(partnerId),
       ]);
       if (myFriendCount >= MAX_FRIENDS || partnerFriendCount >= MAX_FRIENDS) {
-        return fail(socket, "Friend limit reached");
+        return fail(socket, "Friend limit reached", "FRIEND_LIMIT");
       }
 
       if (existing?.status === "pending") {
         // The partner already sent a request → mutual request, accept now.
         if (existing.requestedBy.toString() !== me) {
           const accepted = await acceptFriendship(existing, io);
-          if (!accepted) return fail(socket, "Request already sent");
+          if (!accepted) {
+            return fail(socket, "Request already sent", "REQUEST_ALREADY_SENT");
+          }
           return;
         }
-        return fail(socket, "Request already sent");
+        return fail(socket, "Request already sent", "REQUEST_ALREADY_SENT");
       }
 
       if (hasExceededRequestLimit(me)) {
-        return fail(socket, "Too many friend requests. Please try again later.");
+        return fail(
+          socket,
+          "Too many friend requests. Please try again later.",
+          "RATE_LIMITED"
+        );
       }
 
       const friendship = new Friendship({
@@ -380,7 +398,7 @@ const registerFriendHandlers = (socket, io) => {
     } catch (err) {
       if (err?.code === 11000) {
         // Unique pairKey race or an already-pending request.
-        return fail(socket, "Request already sent");
+        return fail(socket, "Request already sent", "REQUEST_ALREADY_SENT");
       }
       emitInternalError(socket, "send-friend-request", err);
     }
@@ -525,15 +543,25 @@ const registerFriendHandlers = (socket, io) => {
       if (!friendId) return fail(socket, "Friend not found");
 
       const { banned } = await checkBanStatus(friendId);
-      if (banned) return fail(socket, "This user is currently unavailable");
+      if (banned) {
+        return fail(
+          socket,
+          "This user is currently unavailable",
+          "PARTNER_UNAVAILABLE"
+        );
+      }
 
       if (!isOnline(friendId)) {
-        return fail(socket, "This friend is offline");
+        return fail(socket, "This friend is offline", "PARTNER_UNAVAILABLE");
       }
 
       const busy = await getUsersInActiveChat([me, friendId]);
       if (busy.has(friendId)) {
-        return fail(socket, "This friend is already in a chat");
+        return fail(
+          socket,
+          "This friend is already in a chat",
+          "PARTNER_UNAVAILABLE"
+        );
       }
       if (busy.has(me)) {
         return fail(socket, "You are already in a chat");
@@ -543,11 +571,19 @@ const registerFriendHandlers = (socket, io) => {
         return fail(socket, "You already have a pending chat invite");
       }
       if (findInviteForUser(friendId)) {
-        return fail(socket, "This friend already has a pending chat invite");
+        return fail(
+          socket,
+          "This friend already has a pending chat invite",
+          "PARTNER_UNAVAILABLE"
+        );
       }
 
       if (hasExceededInviteLimit(me)) {
-        return fail(socket, "Too many chat invites. Please try again later.");
+        return fail(
+          socket,
+          "Too many chat invites. Please try again later.",
+          "RATE_LIMITED"
+        );
       }
 
       const inviter = await User.findById(me)
@@ -630,7 +666,7 @@ const registerFriendHandlers = (socket, io) => {
         }
 
         if (!isOnline(invite.inviterId) || !isOnline(invite.friendId)) {
-          return fail(socket, "This friend is offline");
+          return fail(socket, "This friend is offline", "PARTNER_UNAVAILABLE");
         }
 
         const [inviterBan, friendBan] = await Promise.all([
@@ -638,7 +674,11 @@ const registerFriendHandlers = (socket, io) => {
           checkBanStatus(invite.friendId),
         ]);
         if (inviterBan.banned || friendBan.banned) {
-          return fail(socket, "This chat is no longer available");
+          return fail(
+            socket,
+            "This chat is no longer available",
+            "PARTNER_UNAVAILABLE"
+          );
         }
 
         const busy = await getUsersInActiveChat([
@@ -646,7 +686,11 @@ const registerFriendHandlers = (socket, io) => {
           invite.friendId,
         ]);
         if (busy.has(invite.inviterId) || busy.has(invite.friendId)) {
-          return fail(socket, "One of you is already in a chat");
+          return fail(
+            socket,
+            "One of you is already in a chat",
+            "PARTNER_UNAVAILABLE"
+          );
         }
 
         // Both users stop waiting for a random match.

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "./AuthContext.jsx";
 import {
@@ -18,8 +18,11 @@ const SocketContext = createContext(null);
 export const SocketProvider = ({ children }) => {
   const { token, authReady, logout } = useAuth();
   const navigate = useNavigate();
-  // Use a ref so socket consumers always get the current instance
+  // Use a ref so socket consumers always get the current instance, plus
+  // state so consumers can react when the socket becomes available (e.g.
+  // after a full page reload, where Chat may mount before this effect runs).
   const socketRef = useRef(null);
+  const [socket, setSocket] = useState(null);
 
   // Connect / disconnect the socket in response to auth state changes.
   // Gated on authReady so we never connect with an expired token that
@@ -31,12 +34,15 @@ export const SocketProvider = ({ children }) => {
       // User logged out or refresh failed — tear down any existing socket.
       disconnectSocket();
       socketRef.current = null;
+      setSocket(null);
       return;
     }
 
     // authReady=true and token is valid — connect (or reuse) the socket.
     if (!socketRef.current) {
-      socketRef.current = connectSocket(token);
+      const nextSocket = connectSocket(token);
+      socketRef.current = nextSocket;
+      setSocket(nextSocket);
     } else {
       // Socket already exists (e.g. token was silently refreshed) — just
       // update the auth token so the next reconnect handshake uses it.
@@ -57,7 +63,6 @@ export const SocketProvider = ({ children }) => {
   // Listen for the server-initiated 'banned' event.
   // When received, run full auth cleanup and redirect to login.
   useEffect(() => {
-    const socket = socketRef.current;
     if (!socket) return;
 
     const onBanned = () => {
@@ -67,19 +72,19 @@ export const SocketProvider = ({ children }) => {
 
     socket.on("banned", onBanned);
     return () => socket.off("banned", onBanned);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [socketRef.current]);
+  }, [socket, logout, navigate]);
 
   return (
-    <SocketContext.Provider value={socketRef}>
+    <SocketContext.Provider value={{ socketRef, socket }}>
       {children}
     </SocketContext.Provider>
   );
 };
 
 /**
- * Returns the current socket ref.
- * Access the live socket via socketRef.current.
+ * Returns `{ socketRef, socket }`.
+ * `socket` is the current instance as state (available after the connection
+ * effect runs), while `socketRef` stays stable for imperative access.
  */
 export const useSocket = () => {
   const ctx = useContext(SocketContext);

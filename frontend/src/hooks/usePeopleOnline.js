@@ -20,7 +20,7 @@ import { useSocket } from "../context/SocketContext.jsx";
  * @returns {number|null} count — null while loading, number (≥0) once known
  */
 export function usePeopleOnline() {
-  const socketRef = useSocket();
+  const { socketRef } = useSocket();
   const [count, setCount] = useState(null);
 
   useEffect(() => {

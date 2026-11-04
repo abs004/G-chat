@@ -1,10 +1,18 @@
+import { UserPlus, Clock, Check } from "lucide-react";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 
 /**
  * Sidebar for the chat page.
  */
-const ChatSidebar = ({ userId, onReportClick, canReport }) => {
+const ChatSidebar = ({
+  userId,
+  onReportClick,
+  canReport,
+  friendStatus,
+  canFriendAction,
+  onFriendClick,
+}) => {
   const { avatarSeed, avatarOptions } = useAuth();
   
   return (
@@ -62,6 +70,43 @@ const ChatSidebar = ({ userId, onReportClick, canReport }) => {
       <p className="text-[0.72rem] text-[#6B7280] leading-snug mb-3">
         Never share personal info — your phone, address, or full name.
       </p>
+      {friendStatus !== "received" && (
+        <button
+          onClick={onFriendClick}
+          disabled={!canFriendAction || friendStatus === "friends"}
+          title={
+            friendStatus === "sent"
+              ? "Tap to cancel friend request"
+              : friendStatus === "friends"
+                ? "Already friends"
+                : "Send friend request"
+          }
+          className={`flex items-center gap-2 p-3 -mx-3 w-[calc(100%+1.5rem)] bg-transparent border-none rounded-xl text-xs font-semibold text-left transition-colors duration-200 ${
+            !canFriendAction || friendStatus === "friends"
+              ? "text-[#4B5563] cursor-not-allowed"
+              : friendStatus === "sent"
+                ? "text-[#9CA3AF] cursor-pointer hover:bg-white/[0.05]"
+                : "text-emerald-400 cursor-pointer hover:bg-emerald-500/10"
+          }`}
+        >
+          {friendStatus === "sent" ? (
+            <>
+              <Clock size={14} className="shrink-0" />
+              <span>Request sent</span>
+            </>
+          ) : friendStatus === "friends" ? (
+            <>
+              <Check size={14} className="shrink-0" />
+              <span>Friends</span>
+            </>
+          ) : (
+            <>
+              <UserPlus size={14} className="shrink-0" />
+              <span>Add friend</span>
+            </>
+          )}
+        </button>
+      )}
       <button
         onClick={onReportClick}
         disabled={!canReport}

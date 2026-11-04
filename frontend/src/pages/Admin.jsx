@@ -212,7 +212,7 @@ function OverviewTab({ authenticatedFetch }) {
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const socketRef = useSocket();
+  const { socketRef } = useSocket();
   // null  = count not yet received (show loading indicator)
   // number = actual count (0 means genuinely zero users online)
   const [liveUserCount, setLiveUserCount] = useState(null);
