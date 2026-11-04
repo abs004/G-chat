@@ -2,10 +2,11 @@ import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Menu, X, User, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check } from "lucide-react";
+import { Menu, X, User, Users, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check } from "lucide-react";
 import { getToken } from "../utils/token.js";
 import { API_BASE_URL } from "../constants/config.js";
 import { usePeopleOnline } from "../hooks/usePeopleOnline.js";
+import useFriends from "../hooks/useFriends.js";
 import usePushNotifications from "../hooks/usePushNotifications.js";
 
 function AmbientDots() {
@@ -315,6 +316,8 @@ export default function ChatLanding() {
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [enablingNotifications, setEnablingNotifications] = useState(false);
   const peopleOnline = usePeopleOnline();
+  const { friends } = useFriends();
+  const onlineFriends = friends.filter((friend) => friend.online).length;
   const { permission, requestPermission } = usePushNotifications();
 
   const notificationsSupported =
@@ -369,6 +372,18 @@ export default function ChatLanding() {
 
         {/* Notification bell + Hamburger Menu */}
         <div className="flex items-center gap-1">
+          <button
+            onClick={() => navigate("/friends")}
+            aria-label={`Friends, ${onlineFriends} online`}
+            className="hidden md:flex items-center gap-2 min-h-[44px] px-3 mr-1 rounded-lg text-[#9CA3AF] hover:text-white bg-transparent border-none cursor-pointer transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+          >
+            <Users size={18} />
+            <span className="text-sm font-medium">Friends</span>
+            <span className="min-w-5 h-5 px-1.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[0.65rem] font-semibold flex items-center justify-center">
+              {onlineFriends}
+            </span>
+          </button>
+
           <button
             onClick={() => setNotificationOpen(true)}
             aria-label="Notification settings"
@@ -431,6 +446,17 @@ export default function ChatLanding() {
               >
                 <User size={18} />
                 Profile
+              </button>
+
+              <button
+                onClick={() => { setDrawerOpen(false); navigate("/friends"); }}
+                className="flex items-center gap-3 w-full min-h-[44px] text-left text-sm text-[#9CA3AF] hover:text-white px-3 py-2.5 rounded-lg hover:bg-white/[0.06] transition-colors border-none bg-transparent cursor-pointer"
+              >
+                <Users size={18} />
+                <span className="flex-1">Friends</span>
+                <span className="min-w-5 h-5 px-1.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[0.65rem] font-semibold flex items-center justify-center">
+                  {onlineFriends}
+                </span>
               </button>
               
               {isAdmin && (

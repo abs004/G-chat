@@ -1,11 +1,13 @@
-import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet } from "react-router-dom";
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext.jsx";
 import { SocketProvider } from "./context/SocketContext.jsx";
 import ProtectedRoute from "./components/common/ProtectedRoute.jsx";
+import FriendInviteLayer from "./components/friends/FriendInviteLayer.jsx";
 import Login from "./pages/Login.jsx";
 import Signup from "./pages/Signup.jsx";
 import ChatLanding from "./pages/ChatLanding.jsx";
 import Chat from "./pages/Chat.jsx";
+import Friends from "./pages/Friends.jsx";
 import VerificationPending from "./pages/VerificationPending.jsx";
 import VerifyEmail from "./pages/VerifyEmail.jsx";
 import TermsOfUse from "./pages/TermsOfUse.jsx";
@@ -49,9 +51,21 @@ const RootLayout = () => (
   <AuthProvider>
     <SocketProvider>
       <Outlet />
+      <FriendInviteLayer />
     </SocketProvider>
   </AuthProvider>
 );
+
+/**
+ * Keying Chat by location makes an in-place navigation to /chat (used when a
+ * friend-chat-ready event arrives while Chat is already mounted) fully
+ * remount it. That fresh mount emits match-me and lets the existing rejoin
+ * path deliver match-found instead of the old conversation id swallowing it.
+ */
+const ChatRoute = () => {
+  const location = useLocation();
+  return <Chat key={location.key} />;
+};
 
 /** Guard for admin-only routes — redirects non-admins to /chat-landing. */
 const AdminRoute = ({ children }) => {
@@ -117,8 +131,16 @@ const router = createBrowserRouter(
         element={
           <NicknameRoute>
             <MaintenanceRoute>
-              <Chat />
+              <ChatRoute />
             </MaintenanceRoute>
+          </NicknameRoute>
+        }
+      />
+      <Route
+        path="/friends"
+        element={
+          <NicknameRoute>
+            <Friends />
           </NicknameRoute>
         }
       />
