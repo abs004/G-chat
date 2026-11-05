@@ -7,6 +7,7 @@ import { scheduleMessageDeletion } from "../utils/messageCleanup.js";
 import { decryptMessage } from "../utils/crypto.js";
 import { maskProfanity } from "../utils/nicknameProfanity.js";
 import { getIo } from "../sockets/socketRegistry.js";
+import { cancelInvitesForUser } from "../sockets/friendHandler.js";
 
 // ── GET /admin/stats ──────────────────────────────────────────────────────────
 
@@ -224,6 +225,10 @@ export const handleBanUser = async (req, res, next) => {
     // We do this AFTER the DB write so the ban check in socket middleware
     // blocks any instant reconnect attempt.
     try {
+      // Cancel any direct-chat invite involving the banned user even if they
+      // are offline and therefore have no disconnect event of their own.
+      cancelInvitesForUser(userId);
+
       const io = getIo();
       const sockets = await io.fetchSockets();
       for (const s of sockets) {

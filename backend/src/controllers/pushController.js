@@ -2,6 +2,13 @@ import webpush from "web-push";
 import env from "../config/env.js";
 import PushSubscription from "../models/PushSubscription.js";
 import Conversation from "../models/Conversation.js";
+import {
+  isInviteCooldownActive,
+  isPairPushThrottled,
+  recordInvitePairPush,
+  releaseInvitePush,
+  reserveInvitePush,
+} from "../services/inviteThrottle.js";
 
 // ── VAPID configuration ───────────────────────────────────────────────────────
 webpush.setVapidDetails(
@@ -147,3 +154,90 @@ export const sendMatchNotification = async (excludeUserId) => {
     console.error("[Push] sendMatchNotification error:", err.message);
   }
 };
+
+// ── Friend direct-chat invite notification ───────────────────────────────────
+
+/**
+ * Sends a targeted "wants to chat" push to ONE offline friend.
+ *
+ * This is deliberately separate from sendMatchNotification: it does not touch
+ * lastNotifiedAt and uses its own hourly cap (3 pushes per recipient). The
+ * per-pair 20-minute throttle and decline/expiry cooldown live in
+ * services/inviteThrottle.js and are also checked by the invite handler.
+ *
+ * @param {string|import("mongoose").Types.ObjectId} recipientUserId
+ * @param {string} inviterNickname
+ * @param {string|import("mongoose").Types.ObjectId} [senderUserId] - used only
+ *   for the optional per-pair throttle inside this function.
+ * @returns {Promise<boolean>} true when the push was accepted by the service.
+ */
+export const sendFriendInvitePush = async (
+  recipientUserId,
+  inviterNickname,
+  senderUserId = null
+) => {
+  try {
+    const recipientId = recipientUserId?.toString();
+    if (!recipientId) return false;
+
+    const senderId = senderUserId?.toString() || null;
+
+    // Checked here as well as in invite-friend-chat so direct callers cannot
+    // bypass the pair/cooldown limits.
+    if (
+      senderId &&
+      (isPairPushThrottled(senderId, recipientId) ||
+        isInviteCooldownActive(senderId, recipientId))
+    ) {
+      return false;
+    }
+
+    const subscriptionDoc = await PushSubscription.findOne({
+      userId: recipientId,
+    });
+    if (!subscriptionDoc) return false;
+
+    // Reserve before sending so concurrent invites cannot exceed the hourly
+    // recipient cap. Release it if the push service rejects the send.
+    const reservation = reserveInvitePush(recipientId);
+    if (!reservation) return false;
+
+    const payload = JSON.stringify({
+      title: `${inviterNickname || "A friend"} wants to chat 💬`,
+      body: "Open G-Chat to accept",
+      tag: "gchat-friend-invite",
+      url: "/chat-landing",
+      icon: "/favicon-96x96.png",
+      badge: "/favicon-96x96.png",
+    });
+
+    try {
+      await webpush.sendNotification(subscriptionDoc.subscription, payload, {
+        TTL: 120,
+        urgency: "high",
+      });
+    } catch (err) {
+      releaseInvitePush(recipientId, reservation);
+
+      if (err.statusCode === 410 || err.statusCode === 404) {
+        // Subscription is dead — remove it just like the match push does.
+        await PushSubscription.findByIdAndDelete(subscriptionDoc._id);
+        console.log(
+          `[Push] Removed dead friend-invite subscription for user ${recipientId}`
+        );
+      }
+
+      console.error(
+        `[Push] Friend invite push failed for user ${recipientId} | status=${err.statusCode} msg=${err.message}`
+      );
+      return false;
+    }
+
+    if (senderId) recordInvitePairPush(senderId, recipientId);
+    return true;
+  } catch (err) {
+    console.error("[Push] sendFriendInvitePush error:", err.message);
+    return false;
+  }
+};
+

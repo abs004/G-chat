@@ -24,7 +24,7 @@ self.addEventListener("push", (event) => {
     data: { url: data.url || "/chat" },
     vibrate: [200, 100, 200],
     requireInteraction: false,
-    tag: "gchat-match",
+    tag: data.tag || "gchat-match",
   };
 
   event.waitUntil(

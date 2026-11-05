@@ -15,8 +15,12 @@ import { getAvatarUrl } from "../utils/avatarUtils.js";
 import { getToken } from "../utils/token.js";
 
 const INVITE_SECONDS = 30;
+const OFFLINE_INVITE_SECONDS = 120;
 
 const friendErrorText = (message, code) => {
+  if (code === "FRIEND_UNREACHABLE") {
+    return message || "Couldn't reach this friend right now";
+  }
   if (code === "PARTNER_UNAVAILABLE") {
     return message || "This friend is no longer available.";
   }
@@ -107,7 +111,9 @@ function InviteWaitingModal({ waiting, remaining, onCancel }) {
             Waiting for {waiting.nickname}…
           </h2>
           <p className="text-[#6B7280] text-xs leading-relaxed mt-1.5">
-            Invite expires in {remaining}s.
+            {waiting.offline
+              ? `they're offline, so this can take up to 2 minutes. Invite expires in ${remaining}s.`
+              : `Invite expires in ${remaining}s.`}
           </p>
         </div>
         <button
@@ -206,7 +212,7 @@ export default function Friends() {
       return !current.inviteId || current.inviteId === inviteId;
     };
 
-    const handleInviteSent = ({ inviteId } = {}) => {
+    const handleInviteSent = ({ inviteId, expiresAt, offline } = {}) => {
       const current = waitingRef.current;
       if (!current || !inviteId) return;
 
@@ -216,9 +222,19 @@ export default function Friends() {
         return;
       }
 
-      const next = { ...current, inviteId };
+      const serverExpiresAt = Number(expiresAt);
+      const next = {
+        ...current,
+        inviteId,
+        offline: Boolean(offline),
+        expiresAt:
+          serverExpiresAt > Date.now() ? serverExpiresAt : current.expiresAt,
+      };
       waitingRef.current = next;
       setWaiting(next);
+      setRemaining(
+        Math.max(0, Math.ceil((next.expiresAt - Date.now()) / 1000))
+      );
     };
 
     const handleDeclined = ({ inviteId } = {}) => {
@@ -285,24 +301,27 @@ export default function Friends() {
   }, [waiting, finishWaiting, showNotice]);
 
   const startInvite = (friend) => {
-    if (!friend.online || friend.inChat || waitingRef.current) return;
+    if (friend.inChat || waitingRef.current) return;
 
     if (!socket?.connected) {
       showNotice("You are offline. Reconnect and try again.", "error");
       return;
     }
 
+    const offline = !friend.online;
+    const seconds = offline ? OFFLINE_INVITE_SECONDS : INVITE_SECONDS;
     const next = {
       nickname: friend.nickname,
       avatarSeed: friend.avatarSeed,
       inviteId: null,
-      expiresAt: Date.now() + INVITE_SECONDS * 1000,
+      offline,
+      expiresAt: Date.now() + seconds * 1000,
     };
 
     cancelRequestedRef.current = false;
     waitingRef.current = next;
     setWaiting(next);
-    setRemaining(INVITE_SECONDS);
+    setRemaining(seconds);
     setNotice(null);
 
     socket.emit("invite-friend-chat", {
@@ -461,7 +480,7 @@ export default function Friends() {
         {friends.length > 0 && (
           <ul className="flex flex-col gap-3">
             {friends.map((friend) => {
-              const unavailable = !friend.online || friend.inChat;
+              const unavailable = friend.inChat;
               return (
                 <li
                   key={friend.friendshipId}

@@ -3,9 +3,16 @@ import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Friendship from "../models/Friendship.js";
 import User from "../models/User.js";
+import PushSubscription from "../models/PushSubscription.js";
 import { checkBanStatus } from "../utils/banCheck.js";
 import { emitToUser, getUserSockets, isOnline } from "./presence.js";
 import { removeUserFromQueue } from "./matchHandler.js";
+import { sendFriendInvitePush } from "../controllers/pushController.js";
+import {
+  isInviteCooldownActive,
+  isPairPushThrottled,
+  startInviteCooldown,
+} from "../services/inviteThrottle.js";
 
 const MAX_FRIENDS = 50;
 const MAX_REQUESTS_PER_HOUR = 10;
@@ -13,6 +20,8 @@ const REQUEST_WINDOW_MS = 60 * 60 * 1000;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const MAX_INVITES_PER_HOUR = 20;
 const INVITE_TTL_MS = 30 * 1000;
+const OFFLINE_INVITE_TTL_MS = 2 * 60 * 1000;
+const FRIEND_UNREACHABLE_MESSAGE = "Couldn't reach this friend right now";
 
 /**
  * In-memory rate limit: Map<userId, timestamps[]> of friend requests sent in
@@ -42,7 +51,8 @@ const recordRequest = (userId) => {
 
 /**
  * Outstanding direct-chat invites, keyed by inviteId.
- * Entry: { inviteId, inviterId, friendId, friendshipId, timer }.
+ * Entry: { inviteId, inviterId, friendId, friendshipId, expiresAt, offline,
+ *          inviterNickname, inviterAvatarSeed, timer }.
  * Purely in-memory: server restarts drop all invites.
  */
 const invites = new Map();
@@ -95,10 +105,13 @@ const disposeInvite = (inviteId) => {
   return invite;
 };
 
-/** Called by the 30-second timer: delete the invite and notify both sides. */
+/** Called by the invite timer: delete the invite and notify both sides. */
 const expireInvite = (inviteId) => {
   const invite = disposeInvite(inviteId);
   if (!invite) return;
+
+  // An unanswered expiry blocks this sender from re-inviting for 10 minutes.
+  startInviteCooldown(invite.inviterId, invite.friendId);
 
   emitToUser(invite.inviterId, "friend-chat-invite-expired", { inviteId });
   emitToUser(invite.friendId, "friend-chat-invite-expired", { inviteId });
@@ -117,6 +130,17 @@ const clearInvitesForUser = (userId, eventName) => {
       invite.inviterId === userId ? invite.friendId : invite.inviterId;
     emitToUser(otherId, eventName, { inviteId: invite.inviteId });
   }
+};
+
+/**
+ * Cancels every invite a user is part of and notifies the other participant.
+ * Exported for admin ban handling, where the banned user may be offline and
+ * therefore has no disconnect event to trigger the normal cleanup.
+ */
+export const cancelInvitesForUser = (userId) => {
+  const id = userId?.toString();
+  if (!id) return;
+  clearInvitesForUser(id, "friend-chat-invite-cancelled");
 };
 
 /**
@@ -201,6 +225,18 @@ const ensureNickname = async (socket) => {
 
 const fail = (socket, message, code = "GENERIC") => {
   socket.emit("friend-error", { message, code });
+};
+
+/**
+ * One generic reply for every "we cannot deliver this" case (no subscription,
+ * throttled push, decline/expiry cooldown). Using the same text everywhere
+ * prevents an inviter from learning whether the friend enabled notifications.
+ */
+const failUnreachable = (socket) => {
+  socket.emit("friend-error", {
+    message: FRIEND_UNREACHABLE_MESSAGE,
+    code: "FRIEND_UNREACHABLE",
+  });
 };
 
 const emitInternalError = (socket, event, err) => {
@@ -551,9 +587,7 @@ const registerFriendHandlers = (socket, io) => {
         );
       }
 
-      if (!isOnline(friendId)) {
-        return fail(socket, "This friend is offline", "PARTNER_UNAVAILABLE");
-      }
+      const friendOnline = isOnline(friendId);
 
       const busy = await getUsersInActiveChat([me, friendId]);
       if (busy.has(friendId)) {
@@ -586,9 +620,38 @@ const registerFriendHandlers = (socket, io) => {
         );
       }
 
+      // A decline or an unanswered expiry blocks this sender for 10 minutes,
+      // for online and offline invites alike. Cancelled invites do not.
+      if (isInviteCooldownActive(me, friendId)) {
+        return failUnreachable(socket);
+      }
+
+      let offline = false;
+      if (!friendOnline) {
+        const hasSubscription = await PushSubscription.exists({
+          userId: friendId,
+        });
+        if (!hasSubscription) {
+          return failUnreachable(socket);
+        }
+
+        // One offline invite push per sender/recipient pair per 20 minutes.
+        if (isPairPushThrottled(me, friendId)) {
+          return failUnreachable(socket);
+        }
+
+        offline = true;
+      }
+
       const inviter = await User.findById(me)
         .select("nickname avatarSeed")
         .lean();
+
+      const inviterNickname =
+        inviter?.nickname ?? socket.nickname ?? null;
+      const inviterAvatarSeed = inviter?.avatarSeed || "default";
+      const ttl = offline ? OFFLINE_INVITE_TTL_MS : INVITE_TTL_MS;
+      const expiresAt = Date.now() + ttl;
 
       const inviteId = randomUUID();
       const invite = {
@@ -596,22 +659,48 @@ const registerFriendHandlers = (socket, io) => {
         inviterId: me,
         friendId,
         friendshipId: friendship._id.toString(),
+        expiresAt,
+        offline,
+        inviterNickname,
+        inviterAvatarSeed,
         timer: null,
       };
-      invite.timer = setTimeout(() => expireInvite(inviteId), INVITE_TTL_MS);
+
+      // For an offline friend there are no sockets to receive the event, so
+      // the push is the only delivery attempt. If it fails or is throttled,
+      // do not leave a dangling invite behind.
+      if (offline) {
+        const pushed = await sendFriendInvitePush(
+          friendId,
+          inviterNickname,
+          me
+        );
+        if (!pushed) return failUnreachable(socket);
+      }
+
+      invite.timer = setTimeout(() => expireInvite(inviteId), ttl);
       invites.set(inviteId, invite);
       recordInvite(me);
 
-      socket.emit("friend-chat-invite-sent", { inviteId });
-
-      // ALL of the friend's sockets see the invite (multi-tab support).
-      emitToUser(friendId, "friend-chat-invite", {
+      socket.emit("friend-chat-invite-sent", {
         inviteId,
-        friend: {
-          nickname: inviter?.nickname ?? socket.nickname ?? null,
-          avatarSeed: inviter?.avatarSeed || "default",
-        },
+        expiresAt,
+        offline,
       });
+
+      // Online friends get the invite on every open tab. Offline friends
+      // receive it through request-pending-invites once they reconnect.
+      if (!offline) {
+        emitToUser(friendId, "friend-chat-invite", {
+          inviteId,
+          expiresAt,
+          offline,
+          friend: {
+            nickname: inviterNickname,
+            avatarSeed: inviterAvatarSeed,
+          },
+        });
+      }
     } catch (err) {
       emitInternalError(socket, "invite-friend-chat", err);
     }
@@ -643,6 +732,7 @@ const registerFriendHandlers = (socket, io) => {
         disposeInvite(inviteId);
 
         if (!accept) {
+          startInviteCooldown(invite.inviterId, invite.friendId);
           emitToUser(invite.inviterId, "friend-chat-invite-declined", {
             inviteId,
           });
@@ -747,6 +837,39 @@ const registerFriendHandlers = (socket, io) => {
       });
     } catch (err) {
       emitInternalError(socket, "cancel-friend-chat-invite", err);
+    }
+  });
+
+  // ── request-pending-invites ───────────────────────────────────────────────
+  // The client emits this after attaching its friend-chat-invite listener.
+  // This covers offline invites: when the friend reconnects, they pull any
+  // still-unexpired invite with its original expiresAt. Each tab asks for
+  // itself, so multi-tab delivery and first-response-wins are preserved.
+  socket.on("request-pending-invites", () => {
+    try {
+      const userId = socket.userId;
+      if (!userId) return;
+
+      const now = Date.now();
+      for (const invite of invites.values()) {
+        if (invite.friendId !== userId) continue;
+        if (invite.expiresAt <= now) continue;
+
+        socket.emit("friend-chat-invite", {
+          inviteId: invite.inviteId,
+          expiresAt: invite.expiresAt,
+          offline: invite.offline,
+          friend: {
+            nickname: invite.inviterNickname || "A friend",
+            avatarSeed: invite.inviterAvatarSeed || "default",
+          },
+        });
+      }
+    } catch (err) {
+      console.error(
+        "[Socket] request-pending-invites error:",
+        err?.message || "Unknown error"
+      );
     }
   });
 

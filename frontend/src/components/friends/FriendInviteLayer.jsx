@@ -93,9 +93,14 @@ const FriendInviteLayer = () => {
     const matchesActiveInvite = (inviteId) =>
       activeInviteRef.current?.inviteId === inviteId;
 
-    const handleInvite = ({ inviteId, friend } = {}) => {
+    const handleInvite = ({ inviteId, friend, expiresAt: serverExpiresAt } = {}) => {
       // Never stack invites: the first one stays until it is resolved.
       if (!inviteId || activeInviteRef.current) return;
+
+      const expiresAt =
+        Number(serverExpiresAt) > Date.now()
+          ? Number(serverExpiresAt)
+          : Date.now() + 30_000;
 
       const next = {
         inviteId,
@@ -103,11 +108,13 @@ const FriendInviteLayer = () => {
           nickname: friend?.nickname || "A friend",
           avatarSeed: friend?.avatarSeed || "default",
         },
-        expiresAt: Date.now() + 30_000,
+        expiresAt,
       };
       activeInviteRef.current = next;
       setInvite(next);
-      setRemaining(30);
+      setRemaining(
+        Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
+      );
       setResponding(false);
     };
 
@@ -143,6 +150,14 @@ const FriendInviteLayer = () => {
     socket.on("friend-error", handleFriendError);
     socket.on("friend-chat-ready", handleReady);
 
+    // Ask for any invite that was created while this user was offline. Only
+    // do this after the listener above is attached, and again after reconnects.
+    const requestPendingInvites = () => {
+      socket.emit("request-pending-invites");
+    };
+    socket.on("connect", requestPendingInvites);
+    if (socket.connected) requestPendingInvites();
+
     return () => {
       socket.off("friend-chat-invite", handleInvite);
       socket.off("friend-chat-invite-declined", handleDeclined);
@@ -151,6 +166,7 @@ const FriendInviteLayer = () => {
       socket.off("friend-removed", handleFriendRemoved);
       socket.off("friend-error", handleFriendError);
       socket.off("friend-chat-ready", handleReady);
+      socket.off("connect", requestPendingInvites);
     };
   }, [allowed, socket, navigate, closeInvite]);
 
