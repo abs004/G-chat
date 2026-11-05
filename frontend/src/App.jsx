@@ -30,6 +30,17 @@ function RootRedirect() {
   return <Navigate to="/chat-landing" replace />;
 }
 
+function AuthRoute({ children }) {
+  const { token, authReady } = useAuth();
+
+  if (!authReady) return null;
+
+  // Already logged in? Don't allow access to login/signup.
+  if (token) return <Navigate to="/" replace />;
+
+  return children;
+}
+
 /**
  * Requires: authenticated + terms accepted + nickname set.
  * Covers all chat-facing routes so users can't reach the chat without
@@ -94,8 +105,22 @@ const router = createBrowserRouter(
       {/* Redirect root to login */}
       <Route path="/" element={<RootRedirect />} />
       {/* Public routes */}
-      <Route path="/login" element={<Login />} />
-      <Route path="/signup" element={<Signup />} />
+      <Route
+        path="/login"
+        element={
+          <AuthRoute>
+            <Login />
+          </AuthRoute>
+        }
+      />
+      <Route
+        path="/signup"
+        element={
+          <AuthRoute>
+            <Signup />
+          </AuthRoute>
+        }
+      />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/verify-pending" element={<VerificationPending />} />

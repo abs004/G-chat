@@ -340,7 +340,7 @@ export default function ChatLanding() {
 
   const handleLogout = () => {
     logout();
-    navigate("/login");
+    navigate("/login", { replace: true });
   };
 
   // Display the user's chosen nickname (single source of truth: AuthContext).
@@ -357,18 +357,18 @@ export default function ChatLanding() {
 
       <header className="relative z-10 flex items-center justify-between px-8 py-5 border-b border-white/5">
         <div className="relative z-10">
-            <div className="flex items-center gap-0 mb-3">
+          <div className="flex items-center gap-0 mb-3">
             <img src="/logo.png" alt="G-Chat" className="h-14 w-auto -mr-3" />
             <div className="flex flex-col">
-             <span className="text-white font-semibold text-lg tracking-tight leading-tight" style={{fontFamily: "'Sora', sans-serif"}}>
-              G-Chat
-             </span>
-             <span className="text-[#6B7280] text-xs font-normal tracking-normal" style={{fontFamily: "'Sora', sans-serif"}}>
-               GEC Chat
-             </span>
-            </div>
+              <span className="text-white font-semibold text-lg tracking-tight leading-tight" style={{ fontFamily: "'Sora', sans-serif" }}>
+                G-Chat
+              </span>
+              <span className="text-[#6B7280] text-xs font-normal tracking-normal" style={{ fontFamily: "'Sora', sans-serif" }}>
+                GEC Chat
+              </span>
             </div>
           </div>
+        </div>
 
         {/* Notification bell + Hamburger Menu */}
         <div className="flex items-center gap-1">
@@ -417,9 +417,8 @@ export default function ChatLanding() {
             onClick={() => setDrawerOpen(false)}
           />
           <div
-            className={`fixed top-0 right-0 h-full w-72 md:w-80 bg-[#111418] border-l border-white/[0.08] z-50 flex flex-col p-6 transition-transform duration-300 ${
-              drawerOpen ? "translate-x-0" : "translate-x-full"
-            }`}
+            className={`fixed top-0 right-0 h-full w-72 md:w-80 bg-[#111418] border-l border-white/[0.08] z-50 flex flex-col p-6 transition-transform duration-300 ${drawerOpen ? "translate-x-0" : "translate-x-full"
+              }`}
           >
             <button
               onClick={() => setDrawerOpen(false)}
@@ -458,7 +457,7 @@ export default function ChatLanding() {
                   {onlineFriends}
                 </span>
               </button>
-              
+
               {isAdmin && (
                 <button
                   onClick={() => { setDrawerOpen(false); navigate("/admin"); }}
@@ -492,82 +491,82 @@ export default function ChatLanding() {
       )}
 
       {/* Hero */}
-<main className="relative z-10 flex flex-col items-center justify-center text-center px-6 pt-16 pb-16">
+      <main className="relative z-10 flex flex-col items-center justify-center text-center px-6 pt-16 pb-16">
 
-  {/* Headline */}
-  <h1 className="text-5xl sm:text-6xl md:text-7xl font-bold leading-[1.1] tracking-tight mb-6 max-w-3xl">
-    Talk to someone<br />
-    <span className="text-emerald-400">you've never met.</span>
-  </h1>
+        {/* Headline */}
+        <h1 className="text-5xl sm:text-6xl md:text-7xl font-bold leading-[1.1] tracking-tight mb-6 max-w-3xl">
+          Talk to someone<br />
+          <span className="text-emerald-400">you've never met.</span>
+        </h1>
 
-  {/* Description */}
-  <p className="text-[#6B7280] text-base sm:text-lg max-w-md mb-12 leading-relaxed">
-    Random one-on-one chats with students from your campus. Anonymous, instant, and just for your college.
-  </p>
+        {/* Description */}
+        <p className="text-[#6B7280] text-base sm:text-lg max-w-md mb-12 leading-relaxed">
+          Random one-on-one chats with students from your campus. Anonymous, instant, and just for your college.
+        </p>
 
-  {/* People Online indicator */}
-  <div className="flex items-center gap-2 mb-4">
-    <span className="relative flex h-2 w-2">
-      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-    </span>
-    <span className="text-[#6B7280] text-sm">
-      {peopleOnline === null ? (
-        <span className="opacity-50">…</span>
-      ) : (
-        <>
-          <span className="text-emerald-400 font-medium">
-            {peopleOnline}
-          </span>{" "}
-          {peopleOnline === 1 ? "person" : "people"} online
-        </>
-      )}
-    </span>
-  </div>
-
-  {/* CTA */}
-  <button
-    onClick={() => navigate("/chat")}
-    className="group flex items-center gap-3 bg-emerald-500 hover:bg-emerald-400 text-white font-semibold text-base px-8 py-4 rounded-xl transition-all duration-200 shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:shadow-[0_12px_32px_rgba(16,185,129,0.5)] hover:-translate-y-0.5 active:translate-y-0 cursor-pointer border-0"
-  >
-    <svg
-      className="w-5 h-5 transition-transform duration-200 group-hover:rotate-12"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2.2}
-        d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-      />
-    </svg>
-    Start chatting
-  </button>
-
-  {/* Feature cards */}
-  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-20 max-w-3xl w-full">
-    {FEATURES.map((f) => (
-      <div
-        key={f.title}
-        className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-6 text-left hover:bg-white/[0.06] transition-colors duration-200"
-      >
-        <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center mb-4">
-          {f.icon}
+        {/* People Online indicator */}
+        <div className="flex items-center gap-2 mb-4">
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+          </span>
+          <span className="text-[#6B7280] text-sm">
+            {peopleOnline === null ? (
+              <span className="opacity-50">…</span>
+            ) : (
+              <>
+                <span className="text-emerald-400 font-medium">
+                  {peopleOnline}
+                </span>{" "}
+                {peopleOnline === 1 ? "person" : "people"} online
+              </>
+            )}
+          </span>
         </div>
-        <p className="text-sm font-semibold text-white mb-1">
-          {f.title}
-        </p>
-        <p className="text-xs text-[#6B7280] leading-relaxed">
-          {f.desc}
-        </p>
-      </div>
-    ))}
-  </div>
-</main>
 
-      
+        {/* CTA */}
+        <button
+          onClick={() => navigate("/chat")}
+          className="group flex items-center gap-3 bg-emerald-500 hover:bg-emerald-400 text-white font-semibold text-base px-8 py-4 rounded-xl transition-all duration-200 shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:shadow-[0_12px_32px_rgba(16,185,129,0.5)] hover:-translate-y-0.5 active:translate-y-0 cursor-pointer border-0"
+        >
+          <svg
+            className="w-5 h-5 transition-transform duration-200 group-hover:rotate-12"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2.2}
+              d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+            />
+          </svg>
+          Start chatting
+        </button>
+
+        {/* Feature cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-20 max-w-3xl w-full">
+          {FEATURES.map((f) => (
+            <div
+              key={f.title}
+              className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-6 text-left hover:bg-white/[0.06] transition-colors duration-200"
+            >
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center mb-4">
+                {f.icon}
+              </div>
+              <p className="text-sm font-semibold text-white mb-1">
+                {f.title}
+              </p>
+              <p className="text-xs text-[#6B7280] leading-relaxed">
+                {f.desc}
+              </p>
+            </div>
+          ))}
+        </div>
+      </main>
+
+
       {/* Instagram Footer */}
       <footer className="relative z-10 flex justify-center px-6 pb-8">
         <a

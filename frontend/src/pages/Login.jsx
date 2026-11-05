@@ -82,18 +82,16 @@ export default function Login() {
       );
 
       if (data.hasAcceptedTerms === false) {
-        // New user: must accept terms first; the terms → avatar-setup flow handles nickname.
         localStorage.setItem("termsAccepted", "false");
-        navigate("/terms");
+        navigate("/terms", { replace: true });
       } else if (!data.nickname) {
-        // Terms accepted but no nickname yet — send to avatar-setup.
         localStorage.setItem("termsAccepted", "true");
-        navigate("/avatar-setup");
+        navigate("/avatar-setup", { replace: true });
       } else {
-        // Fully set-up user.
         localStorage.setItem("termsAccepted", "true");
-        navigate("/chat-landing");
+        navigate("/chat-landing", { replace: true });
       }
+
     } catch (err) {
       setError(err.message || "Something went wrong");
     } finally {
@@ -111,21 +109,21 @@ export default function Login() {
           {/* Brand */}
           <div className="relative z-10">
             <div className="flex items-center gap-0 mb-3">
-            <img src="/logo.png" alt="G-Chat" className="h-14 w-auto -mr-3" />
-            <div className="flex flex-col">
-             <span className="text-white font-semibold text-lg tracking-tight leading-tight" style={{fontFamily: "'Sora', sans-serif"}}>
-              G-Chat
-             </span>
-             <span className="text-[#6B7280] text-xs font-normal tracking-normal" style={{fontFamily: "'Sora', sans-serif"}}>
-               GEC Chat
-             </span>
-            </div>
+              <img src="/logo.png" alt="G-Chat" className="h-14 w-auto -mr-3" />
+              <div className="flex flex-col">
+                <span className="text-white font-semibold text-lg tracking-tight leading-tight" style={{ fontFamily: "'Sora', sans-serif" }}>
+                  G-Chat
+                </span>
+                <span className="text-[#6B7280] text-xs font-normal tracking-normal" style={{ fontFamily: "'Sora', sans-serif" }}>
+                  GEC Chat
+                </span>
+              </div>
             </div>
           </div>
 
           {/* Middle copy */}
           <div className="relative z-10">
-            <p className="text-4xl font-bold text-white leading-tight mb-4" style={{fontFamily: "'Sora', sans-serif"}}>
+            <p className="text-4xl font-bold text-white leading-tight mb-4" style={{ fontFamily: "'Sora', sans-serif" }}>
               Meet someone<br />
               <span className="text-emerald-400">new today.</span>
             </p>
@@ -141,11 +139,11 @@ export default function Login() {
           {/* Mobile logo */}
           <div className="flex md:hidden items-center gap-0 mb-8">
             <img src="/logo.png" alt="G-Chat" className="h-14 w-auto -mr-3" />
-            <span className="text-gray-900 font-semibold text-base" style={{fontFamily: "'Sora', sans-serif"}}>G-Chat</span>
+            <span className="text-gray-900 font-semibold text-base" style={{ fontFamily: "'Sora', sans-serif" }}>G-Chat</span>
           </div>
 
           <p className="text-xs font-semibold text-emerald-500 tracking-widest uppercase mb-2">Welcome back</p>
-          <h2 className="text-3xl font-bold text-gray-900 mb-8" style={{fontFamily: "'Sora', sans-serif"}}>
+          <h2 className="text-3xl font-bold text-gray-900 mb-8" style={{ fontFamily: "'Sora', sans-serif" }}>
             Sign in
           </h2>
 
@@ -201,8 +199,8 @@ export default function Login() {
                 </button>
               </div>
               <div className="flex justify-end mt-1.5">
-                 <Link to="/forgot-password" className="text-xs font-medium !text-emerald-600 hover:!text-emerald-700">
-                 Forgot password?
+                <Link to="/forgot-password" className="text-xs font-medium !text-emerald-600 hover:!text-emerald-700">
+                  Forgot password?
                 </Link>
               </div>
             </div>
