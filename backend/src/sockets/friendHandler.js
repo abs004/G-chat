@@ -3,16 +3,10 @@ import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Friendship from "../models/Friendship.js";
 import User from "../models/User.js";
-import PushSubscription from "../models/PushSubscription.js";
 import { checkBanStatus } from "../utils/banCheck.js";
 import { emitToUser, getUserSockets, isOnline } from "./presence.js";
 import { removeUserFromQueue } from "./matchHandler.js";
 import { sendFriendInvitePush } from "../controllers/pushController.js";
-import {
-  isInviteCooldownActive,
-  isPairPushThrottled,
-  startInviteCooldown,
-} from "../services/inviteThrottle.js";
 
 const MAX_FRIENDS = 50;
 const MAX_REQUESTS_PER_HOUR = 10;
@@ -109,9 +103,6 @@ const disposeInvite = (inviteId) => {
 const expireInvite = (inviteId) => {
   const invite = disposeInvite(inviteId);
   if (!invite) return;
-
-  // An unanswered expiry blocks this sender from re-inviting for 10 minutes.
-  startInviteCooldown(invite.inviterId, invite.friendId);
 
   emitToUser(invite.inviterId, "friend-chat-invite-expired", { inviteId });
   emitToUser(invite.friendId, "friend-chat-invite-expired", { inviteId });
@@ -228,9 +219,9 @@ const fail = (socket, message, code = "GENERIC") => {
 };
 
 /**
- * One generic reply for every "we cannot deliver this" case (no subscription,
- * throttled push, decline/expiry cooldown). Using the same text everywhere
- * prevents an inviter from learning whether the friend enabled notifications.
+ * One generic reply for every "we cannot deliver this" case. Using the same
+ * text everywhere prevents an inviter from learning whether the friend
+ * enabled notifications. The internal reason is logged by sendFriendInvitePush.
  */
 const failUnreachable = (socket) => {
   socket.emit("friend-error", {
@@ -620,28 +611,9 @@ const registerFriendHandlers = (socket, io) => {
         );
       }
 
-      // A decline or an unanswered expiry blocks this sender for 10 minutes,
-      // for online and offline invites alike. Cancelled invites do not.
-      if (isInviteCooldownActive(me, friendId)) {
-        return failUnreachable(socket);
-      }
-
-      let offline = false;
-      if (!friendOnline) {
-        const hasSubscription = await PushSubscription.exists({
-          userId: friendId,
-        });
-        if (!hasSubscription) {
-          return failUnreachable(socket);
-        }
-
-        // One offline invite push per sender/recipient pair per 20 minutes.
-        if (isPairPushThrottled(me, friendId)) {
-          return failUnreachable(socket);
-        }
-
-        offline = true;
-      }
+      // A decline no longer blocks re-inviting; only the recipient's hourly
+      // push cap can reject an offline invite below.
+      const offline = !friendOnline;
 
       const inviter = await User.findById(me)
         .select("nickname avatarSeed")
@@ -732,7 +704,6 @@ const registerFriendHandlers = (socket, io) => {
         disposeInvite(inviteId);
 
         if (!accept) {
-          startInviteCooldown(invite.inviterId, invite.friendId);
           emitToUser(invite.inviterId, "friend-chat-invite-declined", {
             inviteId,
           });

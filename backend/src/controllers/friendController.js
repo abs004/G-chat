@@ -5,7 +5,6 @@ import Conversation from "../models/Conversation.js";
 import { sendSuccess, sendError } from "../utils/response.js";
 import { isOnline, emitToUser } from "../sockets/presence.js";
 import { cancelInvitesBetween } from "../sockets/friendHandler.js";
-import { clearInviteThrottlesBetween } from "../services/inviteThrottle.js";
 
 /**
  * GET /friends
@@ -144,8 +143,6 @@ export const handleRemoveFriend = async (req, res, next) => {
 
     // Drop any invite that was still ringing between these two users.
     cancelInvitesBetween(userId, otherId);
-    // Forget any invite-push throttle/cooldown for the deleted relationship.
-    clearInviteThrottlesBetween(userId, otherId);
 
     emitToUser(otherId, "friend-removed", { friendshipId: friendship._id });
 

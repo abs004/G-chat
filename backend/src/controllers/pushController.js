@@ -3,9 +3,6 @@ import env from "../config/env.js";
 import PushSubscription from "../models/PushSubscription.js";
 import Conversation from "../models/Conversation.js";
 import {
-  isInviteCooldownActive,
-  isPairPushThrottled,
-  recordInvitePairPush,
   releaseInvitePush,
   reserveInvitePush,
 } from "../services/inviteThrottle.js";
@@ -158,17 +155,34 @@ export const sendMatchNotification = async (excludeUserId) => {
 // ── Friend direct-chat invite notification ───────────────────────────────────
 
 /**
+ * Logs the internal reason for a FRIEND_UNREACHABLE invite rejection.
+ * Only the tag, sender/recipient IDs and (when available) the web-push status
+ * code/message are included — never subscription endpoints or keys.
+ */
+const warnUnreachable = (tag, senderId, recipientId, statusCode, message) => {
+  const details = [
+    `tag=${tag}`,
+    `senderId=${senderId || "unknown"}`,
+    `recipientId=${recipientId || "unknown"}`,
+  ];
+  if (statusCode !== undefined && statusCode !== null) {
+    details.push(`statusCode=${statusCode}`);
+  }
+  if (message) details.push(`message=${message}`);
+  console.warn(`[FriendInvite] FRIEND_UNREACHABLE ${details.join(" ")}`);
+};
+
+/**
  * Sends a targeted "wants to chat" push to ONE offline friend.
  *
  * This is deliberately separate from sendMatchNotification: it does not touch
- * lastNotifiedAt and uses its own hourly cap (3 pushes per recipient). The
- * per-pair 20-minute throttle and decline/expiry cooldown live in
- * services/inviteThrottle.js and are also checked by the invite handler.
+ * lastNotifiedAt and uses its own hourly cap (3 pushes per recipient), which is
+ * enforced once in services/inviteThrottle.js.
  *
  * @param {string|import("mongoose").Types.ObjectId} recipientUserId
  * @param {string} inviterNickname
  * @param {string|import("mongoose").Types.ObjectId} [senderUserId] - used only
- *   for the optional per-pair throttle inside this function.
+ *   for server-side rejection logging.
  * @returns {Promise<boolean>} true when the push was accepted by the service.
  */
 export const sendFriendInvitePush = async (
@@ -176,31 +190,26 @@ export const sendFriendInvitePush = async (
   inviterNickname,
   senderUserId = null
 ) => {
+  const recipientId = recipientUserId?.toString() || null;
+  const senderId = senderUserId?.toString() || null;
+  if (!recipientId) return false;
+
   try {
-    const recipientId = recipientUserId?.toString();
-    if (!recipientId) return false;
-
-    const senderId = senderUserId?.toString() || null;
-
-    // Checked here as well as in invite-friend-chat so direct callers cannot
-    // bypass the pair/cooldown limits.
-    if (
-      senderId &&
-      (isPairPushThrottled(senderId, recipientId) ||
-        isInviteCooldownActive(senderId, recipientId))
-    ) {
-      return false;
-    }
-
     const subscriptionDoc = await PushSubscription.findOne({
       userId: recipientId,
     });
-    if (!subscriptionDoc) return false;
+    if (!subscriptionDoc) {
+      warnUnreachable("NO_SUBSCRIPTION", senderId, recipientId);
+      return false;
+    }
 
     // Reserve before sending so concurrent invites cannot exceed the hourly
     // recipient cap. Release it if the push service rejects the send.
     const reservation = reserveInvitePush(recipientId);
-    if (!reservation) return false;
+    if (!reservation) {
+      warnUnreachable("RECIPIENT_CAP_REACHED", senderId, recipientId);
+      return false;
+    }
 
     const payload = JSON.stringify({
       title: `${inviterNickname || "A friend"} wants to chat 💬`,
@@ -227,16 +236,26 @@ export const sendFriendInvitePush = async (
         );
       }
 
-      console.error(
-        `[Push] Friend invite push failed for user ${recipientId} | status=${err.statusCode} msg=${err.message}`
+      warnUnreachable(
+        "PUSH_SEND_FAILED",
+        senderId,
+        recipientId,
+        err.statusCode,
+        err.message
       );
       return false;
     }
 
-    if (senderId) recordInvitePairPush(senderId, recipientId);
     return true;
   } catch (err) {
     console.error("[Push] sendFriendInvitePush error:", err.message);
+    warnUnreachable(
+      "PUSH_SEND_FAILED",
+      senderId,
+      recipientId,
+      err.statusCode,
+      err.message
+    );
     return false;
   }
 };
