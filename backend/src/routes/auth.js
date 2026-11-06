@@ -41,7 +41,7 @@ const signupLimiter = rateLimit({
 // Rate limiter for Google sign-in: max 20 attempts per IP per 15 minutes
 const googleLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 20,
+  max: 10,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: "Too many Google sign-in attempts, please try again later" },
