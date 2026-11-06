@@ -118,7 +118,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
           src={getAvatarUrl(avatarSeed || message.sender, avatarOptions)}
           alt="me"
         />
-        <div className="flex flex-col gap-1 max-w-[80%] sm:max-w-[58%] items-end relative"
+        <div className="flex flex-col gap-1 w-full min-w-0 max-w-[80%] sm:max-w-[58%] items-end relative"
           style={{ transform: `translateX(${swipeX}px)`, transition: isSwiping ? "none" : "transform 0.2s ease" }}
         >
           {/* Reply icon that appears during swipe (left side for own messages) */}
@@ -146,9 +146,9 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
             </button>
           </div>
 
-          <div className="flex flex-col">
+          <div className="flex flex-col w-full min-w-0">
             <ReplyQuote />
-            <div className="min-w-0 max-w-full px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
+            <div className="w-fit min-w-0 max-w-full px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
               {message.content}
             </div>
           </div>
@@ -158,24 +158,24 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
         {/* Mobile Action Sheet for OWN messages */}
         {showActionSheet && isOwn && (
           <>
-            <div 
+            <div
               className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
               onClick={() => setShowActionSheet(false)}
             />
             <div className="fixed bottom-0 left-0 right-0 z-50 bg-[#111418] border-t border-white/[0.08] rounded-t-2xl p-4 flex flex-col gap-2 shadow-2xl animate-in slide-in-from-bottom-full duration-200">
-              <button 
+              <button
                 onClick={() => { setShowActionSheet(false); onReply?.(message); }}
                 className="w-full bg-white/[0.05] hover:bg-white/[0.08] text-white py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer"
               >
                 Reply
               </button>
-              <button 
+              <button
                 onClick={() => { setShowActionSheet(false); unsendMessage?.(message._id); }}
                 className="w-full bg-red-500/10 hover:bg-red-500/20 text-red-400 py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer"
               >
                 Delete
               </button>
-              <button 
+              <button
                 onClick={() => setShowActionSheet(false)}
                 className="w-full bg-transparent text-[#6B7280] hover:text-white mt-2 py-2 rounded-xl text-sm font-medium transition-colors border-none cursor-pointer"
               >
