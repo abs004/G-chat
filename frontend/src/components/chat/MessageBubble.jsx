@@ -118,7 +118,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
           src={getAvatarUrl(avatarSeed || message.sender, avatarOptions)}
           alt="me"
         />
-        <div className="flex flex-col gap-1 w-full min-w-0 max-w-[80%] sm:max-w-[58%] items-end relative"
+        <div className="flex flex-col gap-1 max-w-[80%] sm:max-w-[58%] items-end relative"
           style={{ transform: `translateX(${swipeX}px)`, transition: isSwiping ? "none" : "transform 0.2s ease" }}
         >
           {/* Reply icon that appears during swipe (left side for own messages) */}
@@ -146,9 +146,9 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
             </button>
           </div>
 
-          <div className="flex flex-col w-full min-w-0">
+          <div className="flex flex-col">
             <ReplyQuote />
-            <div className="w-fit min-w-0 max-w-full px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
+            <div className="max-w-full min-w-0 px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
               {message.content}
             </div>
           </div>
