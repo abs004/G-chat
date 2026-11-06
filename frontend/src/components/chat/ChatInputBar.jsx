@@ -11,6 +11,7 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
 
   const pickerRef = useRef(null);
   const emojiButtonRef = useRef(null);
+  const inputRef = useRef(null);
 
   // Close picker on outside click
   useEffect(() => {
@@ -27,11 +28,21 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
     return () => document.removeEventListener("mousedown", handleClick);
   }, [showPicker]);
 
+  useEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+    textarea.style.overflowY =
+      textarea.scrollHeight > 120 ? "auto" : "hidden";
+  }, [input]);
+
   // Auto-close picker on outside click (kept existing logic)
 
   const handleEmojiSelect = useCallback((emoji) => {
-  insertEmoji?.(emoji);
-}, [insertEmoji]);
+    insertEmoji?.(emoji);
+  }, [insertEmoji]);
 
   return (
     <div
@@ -111,16 +122,18 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
           😊
         </button>
 
-        {/* Input */}
-        <input
-          type="text"
+        {/* Auto-expanding Input */}
+        <textarea
+          ref={inputRef}
+          rows={1}
           placeholder={isActive && !localEnded ? "Type a message…" : "Chat ended"}
           disabled={!isActive || localEnded}
           value={input}
           onChange={onInputChange}
           onKeyDown={onKeyDown}
           autoComplete="off"
-          className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded-xl px-4 py-2.5 text-[#E5E7EB] text-sm outline-none transition-all duration-200 placeholder-[#4B5563] focus:border-emerald-500/50 focus:bg-white/[0.06] disabled:opacity-40"
+          maxLength={1000}
+          className="flex-1 min-w-0 min-h-[40px] max-h-[120px] bg-white/[0.04] border border-white/[0.08] rounded-xl px-4 py-2.5 text-[#E5E7EB] text-sm outline-none transition-all duration-200 placeholder-[#4B5563] focus:border-emerald-500/50 focus:bg-white/[0.06] disabled:opacity-40 resize-none overflow-y-hidden"
         />
 
         {/* Send */}
