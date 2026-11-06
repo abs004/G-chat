@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useCallback, useRef, useEffect } from "react";
 import { API_BASE_URL } from "../constants/config.js";
 import { normalizeAvatarOptions } from "../constants/avatarOptions.js";
+import { disableGoogleAutoSelect } from "../services/google/googleIdentity.js";
 import {
   getToken,
   setToken,
@@ -139,6 +140,9 @@ export const AuthProvider = ({ children }) => {
     localStorage.removeItem("avatarOptions");
     localStorage.removeItem("refreshToken");
     localStorage.removeItem("nickname");
+    // Shared lab PCs: clear Google's auto-select state when GIS is available.
+    // Safe no-op when the script was never loaded.
+    disableGoogleAutoSelect();
     // Best-effort: notify the server (reserved for future token revocation).
     fetch(`${API_BASE_URL}/logout`, { method: "POST" }).catch(() => {});
   }, []);

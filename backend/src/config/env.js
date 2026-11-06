@@ -35,6 +35,19 @@ const env = {
   VAPID_PUBLIC_KEY: required("VAPID_PUBLIC_KEY"),
   VAPID_PRIVATE_KEY: required("VAPID_PRIVATE_KEY"),
   VAPID_EMAIL: required("VAPID_EMAIL"),
+
+  // ── Google Sign-In ───────────────────────────────────────────────────────
+  // Deliberately OPTIONAL: a missing client id must never crash the server.
+  // POST /google returns 503 until it is configured.
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID?.trim() || "",
+  GOOGLE_REQUIRE_HD:
+    (process.env.GOOGLE_REQUIRE_HD || "false").trim().toLowerCase() === "true",
 };
+
+if (!env.GOOGLE_CLIENT_ID) {
+  console.warn(
+    "[Startup] GOOGLE_CLIENT_ID is not set — Google sign-in is disabled (POST /google will return 503)."
+  );
+}
 
 export default env;

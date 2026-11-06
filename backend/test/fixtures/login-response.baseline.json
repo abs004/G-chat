@@ -1,0 +1,42 @@
+{
+  "capturedFrom": "pre-Google-signin implementation",
+  "status": 200,
+  "bodyKeys": [
+    "success",
+    "data"
+  ],
+  "dataKeys": [
+    "token",
+    "nickname",
+    "hasAcceptedTerms",
+    "isAdmin",
+    "avatarSeed",
+    "avatarOptions",
+    "refreshToken"
+  ],
+  "data": {
+    "token": "<JWT>",
+    "nickname": null,
+    "hasAcceptedTerms": false,
+    "isAdmin": false,
+    "avatarSeed": "baseline-seed",
+    "avatarOptions": {},
+    "refreshToken": "<JWT>"
+  },
+  "accessTokenPayloadKeys": [
+    "userId",
+    "email",
+    "iat",
+    "exp"
+  ],
+  "refreshTokenPayloadKeys": [
+    "userId",
+    "iat",
+    "exp"
+  ],
+  "accessTokenLifetimeSeconds": 900,
+  "refreshTokenLifetimeSeconds": 604800,
+  "hasToken": true,
+  "hasRefreshToken": true,
+  "hasAcceptedTermsIsAbsent": false
+}

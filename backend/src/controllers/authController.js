@@ -1,5 +1,5 @@
 import jwt from "jsonwebtoken";
-import { signup, login, verifyEmail, resendVerification, forgotPassword, resetPassword } from "../services/authService.js";
+import { signup, login, loginWithGoogle, verifyEmail, resendVerification, forgotPassword, resetPassword } from "../services/authService.js";
 import { sendSuccess } from "../utils/response.js";
 import env from "../config/env.js";
 import Report from "../models/Report.js";
@@ -12,8 +12,7 @@ import Feedback from "../models/Feedback.js";
 import { checkBanStatus } from "../utils/banCheck.js";
 import { validateNickname } from "../utils/nicknameValidation.js";
 import { buildAvatarUpdate } from "../utils/avatarOptions.js";
-
-const ALLOWED_DOMAIN = "@gecskp.ac.in";
+import { isCollegeEmail } from "../utils/email.js";
 
 
 
@@ -31,7 +30,7 @@ export const handleSignup = async (req, res, next) => {
         .json({ success: false, message: "Email and password are required" });
     }
 
-    if (!email.toLowerCase().endsWith(ALLOWED_DOMAIN)) {
+    if (!isCollegeEmail(email)) {
       return res
         .status(403)
         .json({ success: false, message: "Registration is only open to @gecskp.ac.in email addresses" });
@@ -46,7 +45,7 @@ export const handleSignup = async (req, res, next) => {
 
 /**
  * POST /login
- * Validates input, delegates to authService.login, then issues:
+ * Validates input, delegates to authService.login, then returns:
  *   - A short-lived access token (15 min) in the response body.
  *   - A long-lived refresh token (7 days) in the response body (stored by client).
  */
@@ -60,30 +59,51 @@ export const handleLogin = async (req, res, next) => {
         .json({ success: false, message: "Email and password are required" });
     }
 
-    // authService.login validates credentials and returns { token }
-    // (the access token already signed via signToken / env.JWT_EXPIRES_IN = "15m")
+    // Non-college addresses get the same generic 401 as a wrong password.
+    if (!isCollegeEmail(email)) {
+      return res
+        .status(401)
+        .json({ success: false, message: "Invalid credentials" });
+    }
+
+    // authService.login validates credentials, checks verification/bans and
+    // returns the complete session payload (same builder as Google login).
     const result = await login(email, password);
 
-    // Extract the userId from the freshly minted access token
-    const { userId } = jwt.decode(result.token);
+    return sendSuccess(res, result);
+  } catch (err) {
+    next(err);
+  }
+};
 
-    const user = await User.findById(userId);
-    if (!user.hasAcceptedTerms) {
-      result.hasAcceptedTerms = false;
+/**
+ * POST /google
+ * Verifies a Google Identity Services ID token server-side and returns the
+ * exact same session payload as POST /login.
+ */
+export const handleGoogleLogin = async (req, res, next) => {
+  try {
+    if (!env.GOOGLE_CLIENT_ID) {
+      return res
+        .status(503)
+        .json({ success: false, message: "Google sign-in is not configured" });
     }
-    result.isAdmin = user.isAdmin;
-    result.avatarSeed = user.avatarSeed;
-    result.avatarOptions = user.avatarOptions || {};
 
-    // Issue a separate, longer-lived refresh token and include it in the response body.
-    // The client stores it in localStorage and sends it back via request body on refresh.
-    const refreshToken = jwt.sign(
-      { userId },
-      env.REFRESH_TOKEN_SECRET,
-      { expiresIn: "7d" }
-    );
+    if (!req.is("application/json")) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Request body must be JSON" });
+    }
 
-    return sendSuccess(res, { ...result, refreshToken });
+    const { idToken } = req.body || {};
+    if (typeof idToken !== "string" || idToken.length === 0) {
+      return res
+        .status(400)
+        .json({ success: false, message: "A Google ID token is required" });
+    }
+
+    const result = await loginWithGoogle(idToken);
+    return sendSuccess(res, result);
   } catch (err) {
     next(err);
   }

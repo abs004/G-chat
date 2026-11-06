@@ -11,7 +11,17 @@ const userSchema = new mongoose.Schema(
     },
     password: {
       type: String,
-      required: [true, "Password is required"],
+      // Google-only accounts have no password. The field stays required for
+      // every account that does not have a Google identity linked.
+      required: function () {
+        return !this.googleId;
+      },
+    },
+    // Google's stable subject ("sub") claim. No default/null: accounts without
+    // Google Sign-In must not store the field at all so the partial unique
+    // index below only covers real links.
+    googleId: {
+      type: String,
     },
     isVerified: {
       type: Boolean,
@@ -106,6 +116,17 @@ userSchema.index(
     unique: true,
     partialFilterExpression: { nicknameNormalized: { $type: "string" } },
     name: "nicknameNormalized_partial_unique",
+  }
+);
+
+// Only documents that actually have a string googleId participate. Accounts
+// without Google Sign-In have no googleId field at all, so they never collide.
+userSchema.index(
+  { googleId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { googleId: { $type: "string" } },
+    name: "googleId_partial_unique",
   }
 );
 

@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import { useAuth } from "../context/AuthContext.jsx";
+import { Link } from "react-router-dom";
 import { login } from "../services/api/authApi.js";
+import { usePostLogin } from "../hooks/usePostLogin.js";
+import GoogleSignInButton from "../components/auth/GoogleSignInButton.jsx";
+import { GOOGLE_CLIENT_ID } from "../services/google/googleIdentity.js";
 import { Eye, EyeOff } from "lucide-react";
 
 // Floating ambient dots for the left panel
@@ -58,8 +60,7 @@ function AmbientDots() {
 }
 
 export default function Login() {
-  const navigate = useNavigate();
-  const { login: storeAuth } = useAuth();
+  const postLogin = usePostLogin();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -72,26 +73,7 @@ export default function Login() {
     setLoading(true);
     try {
       const data = await login(email, password);
-      storeAuth(
-        data.token,
-        data.isAdmin ?? false,
-        data.avatarSeed ?? "default",
-        data.refreshToken ?? null,
-        data.nickname ?? null,
-        data.avatarOptions ?? {}
-      );
-
-      if (data.hasAcceptedTerms === false) {
-        localStorage.setItem("termsAccepted", "false");
-        navigate("/terms", { replace: true });
-      } else if (!data.nickname) {
-        localStorage.setItem("termsAccepted", "true");
-        navigate("/avatar-setup", { replace: true });
-      } else {
-        localStorage.setItem("termsAccepted", "true");
-        navigate("/chat-landing", { replace: true });
-      }
-
+      postLogin(data);
     } catch (err) {
       setError(err.message || "Something went wrong");
     } finally {
@@ -221,6 +203,26 @@ export default function Login() {
               ) : "Sign in"}
             </button>
           </form>
+
+          {GOOGLE_CLIENT_ID && (
+            <>
+              <div className="flex items-center gap-3 mt-6" aria-hidden="true">
+                <div className="h-px flex-1 bg-gray-200" />
+                <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-widest">
+                  or
+                </span>
+                <div className="h-px flex-1 bg-gray-200" />
+              </div>
+
+              <div className="mt-4">
+                <GoogleSignInButton onError={setError} />
+              </div>
+
+              <p className="text-center text-xs text-gray-400 mt-3">
+                Signed up with Google? Use the Google button.
+              </p>
+            </>
+          )}
 
           <p className="text-center text-sm text-gray-400 mt-8">
             No account?{" "}

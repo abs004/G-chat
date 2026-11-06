@@ -59,6 +59,16 @@ export const login = (email, password) =>
   });
 
 /**
+ * Signs in or signs up with a Google Identity Services ID token.
+ * @param {string} idToken - the "credential" returned by Google
+ */
+export const googleLogin = (idToken) =>
+  request("/google", {
+    method: "POST",
+    body: JSON.stringify({ idToken }),
+  });
+
+/**
  * Verifies an email address using the token from the verification link.
  * @param {string} token - raw hex token from URL query param
  * @returns {Promise<{ success: boolean, data: { message: string } }>}

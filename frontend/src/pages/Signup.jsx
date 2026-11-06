@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { signup } from "../services/api/authApi.js";
+import GoogleSignInButton from "../components/auth/GoogleSignInButton.jsx";
+import { GOOGLE_CLIENT_ID } from "../services/google/googleIdentity.js";
 import { Eye, EyeOff } from "lucide-react";
 
 function AmbientDots() {
@@ -281,6 +283,26 @@ export default function Signup() {
               ) : "Create account"}
             </button>
           </form>
+
+          {GOOGLE_CLIENT_ID && (
+            <>
+              <div className="flex items-center gap-3 mt-6" aria-hidden="true">
+                <div className="h-px flex-1 bg-gray-200" />
+                <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-widest">
+                  or
+                </span>
+                <div className="h-px flex-1 bg-gray-200" />
+              </div>
+
+              <div className="mt-4">
+                <GoogleSignInButton onError={setError} />
+              </div>
+
+              <p className="text-center text-xs text-gray-400 mt-3">
+                Google sign-up skips email verification.
+              </p>
+            </>
+          )}
 
           <p className="text-center text-sm text-gray-400 mt-6">
             Already have one?{" "}

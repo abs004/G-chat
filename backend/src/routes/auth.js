@@ -3,6 +3,7 @@ import rateLimit from "express-rate-limit";
 import {
   handleSignup,
   handleLogin,
+  handleGoogleLogin,
   handleVerifyEmail,
   handleResendVerification,
   handleRefresh,
@@ -37,8 +38,18 @@ const signupLimiter = rateLimit({
   message: { message: "Too many accounts created from this IP, please try again later" },
 });
 
+// Rate limiter for Google sign-in: max 20 attempts per IP per 15 minutes
+const googleLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many Google sign-in attempts, please try again later" },
+});
+
 router.post("/signup", signupLimiter, handleSignup);
 router.post("/login", loginLimiter, handleLogin);
+router.post("/google", googleLimiter, handleGoogleLogin);
 router.post("/refresh", handleRefresh);
 router.post("/logout", handleLogout);
 router.get("/verify-email", handleVerifyEmail);
