@@ -148,7 +148,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
 
           <div className="flex flex-col">
             <ReplyQuote />
-            <div className="px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed break-words shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
+            <div className="min-w-0 max-w-full px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
               {message.content}
             </div>
           </div>
@@ -225,7 +225,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
             </span>
           )}
           <ReplyQuote />
-          <div className="px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.07] text-[#E5E7EB] text-sm leading-relaxed break-words">
+          <div className="min-w-0 max-w-full px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.07] text-[#E5E7EB] text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
             {message.content}
           </div>
         </div>
