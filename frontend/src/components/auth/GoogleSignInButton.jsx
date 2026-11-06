@@ -91,7 +91,7 @@ export default function GoogleSignInButton({ onError }) {
           theme: "outline",
           size: "large",
           text: "continue_with",
-          shape: "rectangular",
+          shape: "pill",
           logo_alignment: "left",
           width,
         });
