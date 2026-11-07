@@ -12,6 +12,7 @@ import {
   handleGetUserReports,
   handleGetFeedback,
 } from "../controllers/adminController.js";
+import { handlePrimeTimeTest } from "../controllers/pushController.js";
 
 const router = Router();
 
@@ -34,5 +35,16 @@ router.get("/users/:userId/reports", handleGetUserReports);
 
 // ── Feedback ─────────────────────────────────────────────────────────────────
 router.get("/feedback", handleGetFeedback);
+
+// ── Push notifications ───────────────────────────────────────────────────────
+// Sends only to the calling admin's own subscription. `router.use` above
+// already applies both guards; they are repeated here to make the requirement
+// explicit for this endpoint.
+router.post(
+  "/push/prime-time/test",
+  authenticateToken,
+  requireAdmin,
+  handlePrimeTimeTest
+);
 
 export default router;

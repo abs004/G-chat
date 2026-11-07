@@ -5,6 +5,7 @@ import User from "./models/User.js";
 import createApp from "./app.js";
 import initSocket from "./sockets/index.js";
 import env from "./config/env.js";
+import { startPrimeTimeNotifier } from "./jobs/primeTimeNotifier.js";
 
 // ── Startup diagnostic ─────────────────────────────────────────────────────
 // Log which required vars are present so Render logs confirm the correct
@@ -55,6 +56,17 @@ mongoose
     server.listen(env.PORT, () => {
       console.log(`[Server] Listening on port ${env.PORT}`);
     });
+
+    // ── Daily prime-time notification ───────────────────────────────────────
+    // Optional config; never crashes the server when vars are absent.
+    try {
+      await startPrimeTimeNotifier();
+    } catch (err) {
+      console.error(
+        "[PrimeTime] Failed to start scheduler:",
+        err?.message || "unknown error"
+      );
+    }
   })
   .catch((err) => {
     console.error("[DB] Connection failed:", err.message);

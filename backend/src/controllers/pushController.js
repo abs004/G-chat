@@ -13,6 +13,7 @@ import {
   now,
   TIMED_PAUSE_DURATIONS_MS,
 } from "../services/pushPause.js";
+import { sendPrimeTimeToUser } from "../jobs/primeTimeNotifier.js";
 
 // ── VAPID configuration ───────────────────────────────────────────────────────
 webpush.setVapidDetails(
@@ -369,6 +370,27 @@ export const sendFriendInvitePush = async (
       err.message
     );
     return false;
+  }
+};
+
+// ── Prime-time admin test ─────────────────────────────────────────────────────
+
+/**
+ * POST /admin/push/prime-time/test
+ *
+ * Sends the prime-time notification only to the calling admin's own
+ * subscription, ignoring the daily claim and the run window. Still respects
+ * the pause rule: a paused admin receives nothing.
+ */
+export const handlePrimeTimeTest = async (req, res) => {
+  try {
+    const result = await sendPrimeTimeToUser(req.user.userId);
+    return res.status(200).json({ sent: result.sent });
+  } catch (err) {
+    console.error("[Push] handlePrimeTimeTest error:", err.message);
+    return res
+      .status(500)
+      .json({ message: "Failed to send test notification" });
   }
 };
 
