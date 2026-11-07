@@ -42,6 +42,10 @@ const pushSubscriptionSchema = new mongoose.Schema({
 // Fast lookup by userId (unique index already handles this, but explicit for clarity)
 pushSubscriptionSchema.index({ userId: 1 });
 
+// Non-unique: several saves may briefly reference the same browser endpoint and
+// handleSaveSubscription removes stale documents owned by another user.
+pushSubscriptionSchema.index({ "subscription.endpoint": 1 });
+
 const PushSubscription = mongoose.model("PushSubscription", pushSubscriptionSchema);
 
 export default PushSubscription;

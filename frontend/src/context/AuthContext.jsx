@@ -85,6 +85,9 @@ export const AuthProvider = ({ children }) => {
 
   // Ref so the refresh logic always reads the latest logout without stale closure.
   const logoutRef = useRef(null);
+  // Ref so logout can use the authenticated fetch wrapper defined below without
+  // a use-before-define dependency cycle.
+  const authFetchRef = useRef(null);
 
   /** Stores the token, updates userId, isAdmin, avatarSeed, avatarOptions, refreshToken, and nickname from the login response. */
   const login = useCallback((newToken, adminFlag = false, seed = "default", refreshToken = null, nick = null, options = {}) => {
@@ -127,6 +130,19 @@ export const AuthProvider = ({ children }) => {
 
   /** Clears auth state and removes all auth tokens from storage. */
   const logout = useCallback(() => {
+    const authToken = getToken();
+
+    // Best-effort: remove this browser's push subscription while the token is
+    // still valid. Fire-and-forget with _isRetry so a 401 during teardown never
+    // starts a refresh or another logout. Failures are ignored on purpose.
+    if (authToken && authFetchRef.current) {
+      authFetchRef.current(`${API_BASE_URL}/push/subscribe`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${authToken}` },
+        _isRetry: true,
+      }).catch(() => {});
+    }
+
     removeToken();
     setTokenState(null);
     setUserId(null);
@@ -269,6 +285,9 @@ export const AuthProvider = ({ children }) => {
 
     return response;
   }, []);
+
+  // Keep the ref in sync so logout can call the authenticated wrapper.
+  authFetchRef.current = authFetch;
 
   return (
     <AuthContext.Provider value={{ token, userId, isAdmin, avatarSeed, avatarOptions, nickname, authReady, login, logout, updateAvatarSeed, updateAvatarOptions, updateNickname, authenticatedFetch: authFetch }}>

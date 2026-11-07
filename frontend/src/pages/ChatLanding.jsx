@@ -204,6 +204,9 @@ function NotificationModal({
   permission,
   supported,
   enabling,
+  subscribed,
+  syncing,
+  syncFailed,
   pauseStatus,
   loading,
   error,
@@ -211,6 +214,7 @@ function NotificationModal({
   onEnable,
   onPause,
   onResume,
+  onRetrySync,
   onClose,
 }) {
   useEffect(() => {
@@ -294,66 +298,102 @@ function NotificationModal({
             </div>
           </div>
         ) : permission === "granted" ? (
-          <>
-            <div
-              className={`flex items-start gap-3 rounded-xl border p-3.5 ${
-                paused
-                  ? "bg-white/[0.03] border-white/[0.07]"
-                  : "bg-emerald-500/[0.07] border-emerald-500/20"
-              }`}
-            >
-              <div
-                className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
-                  paused
-                    ? "bg-white/[0.06] text-[#9CA3AF]"
-                    : "bg-emerald-500/15 text-emerald-400"
-                }`}
-              >
-                {paused ? <BellOff size={13} /> : <Check size={13} strokeWidth={3} />}
+          syncing || (!subscribed && !syncFailed) ? (
+            <div className="flex items-start gap-3 rounded-xl bg-white/[0.03] border border-white/[0.07] p-3.5">
+              <div className="w-5 h-5 flex items-center justify-center shrink-0 mt-0.5 text-emerald-400">
+                <Spinner />
               </div>
               <div className="flex flex-col gap-1">
-                <p className="text-sm font-semibold text-white">
-                  {paused ? pausedMessage : "Notifications are on"}
-                </p>
+                <p className="text-sm font-semibold text-white">Finishing setup…</p>
                 <p className="text-xs text-[#6B7280] leading-relaxed">
-                  {paused
-                    ? "You won't receive push notifications until you resume."
-                    : "G-Chat will let you know when someone is waiting to chat, even when this tab isn't open."}
+                  Saving this browser for push notifications.
                 </p>
               </div>
             </div>
-
-            {paused ? (
+          ) : syncFailed ? (
+            <>
+              <div className="flex items-start gap-3 rounded-xl bg-white/[0.03] border border-white/[0.07] p-3.5">
+                <BellOff size={16} className="text-[#9CA3AF] shrink-0 mt-0.5" />
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm font-semibold text-white">
+                    Couldn't finish enabling notifications
+                  </p>
+                  <p className="text-xs text-[#6B7280] leading-relaxed">
+                    Your browser is allowed, but G-Chat couldn't save this device for push notifications.
+                  </p>
+                </div>
+              </div>
               <button
-                onClick={onResume}
-                disabled={loading}
+                onClick={onRetrySync}
+                disabled={syncing}
                 className="flex items-center justify-center gap-2 w-full min-h-[44px] bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm px-3 rounded-xl transition-all border-none cursor-pointer shadow-[0_4px_14px_rgba(16,185,129,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
               >
-                {pendingAction === "resume" ? <Spinner /> : null}
-                {pendingAction === "resume" ? "Resuming…" : "Resume notifications"}
+                {syncing ? <Spinner /> : null}
+                Retry
               </button>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {pauseButtons.map((button) => (
-                  <button
-                    key={button.duration}
-                    onClick={() => onPause(button.duration)}
-                    disabled={loading}
-                    className="flex items-center justify-center gap-2 w-full min-h-[44px] bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm px-3 rounded-xl transition-colors border border-white/[0.08] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
-                  >
-                    {pendingAction === button.duration ? <Spinner /> : null}
-                    {pendingAction === button.duration ? button.pendingLabel : button.label}
-                  </button>
-                ))}
+            </>
+          ) : (
+            <>
+              <div
+                className={`flex items-start gap-3 rounded-xl border p-3.5 ${
+                  paused
+                    ? "bg-white/[0.03] border-white/[0.07]"
+                    : "bg-emerald-500/[0.07] border-emerald-500/20"
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                    paused
+                      ? "bg-white/[0.06] text-[#9CA3AF]"
+                      : "bg-emerald-500/15 text-emerald-400"
+                  }`}
+                >
+                  {paused ? <BellOff size={13} /> : <Check size={13} strokeWidth={3} />}
+                </div>
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm font-semibold text-white">
+                    {paused ? pausedMessage : "Notifications are on"}
+                  </p>
+                  <p className="text-xs text-[#6B7280] leading-relaxed">
+                    {paused
+                      ? "You won't receive push notifications until you resume."
+                      : "G-Chat will let you know when someone is waiting to chat, even when this tab isn't open."}
+                  </p>
+                </div>
               </div>
-            )}
 
-            {error && (
-              <p role="alert" className="text-red-400 text-xs leading-relaxed">
-                {error}
-              </p>
-            )}
-          </>
+              {paused ? (
+                <button
+                  onClick={onResume}
+                  disabled={loading}
+                  className="flex items-center justify-center gap-2 w-full min-h-[44px] bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm px-3 rounded-xl transition-all border-none cursor-pointer shadow-[0_4px_14px_rgba(16,185,129,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+                >
+                  {pendingAction === "resume" ? <Spinner /> : null}
+                  {pendingAction === "resume" ? "Resuming…" : "Resume notifications"}
+                </button>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {pauseButtons.map((button) => (
+                    <button
+                      key={button.duration}
+                      onClick={() => onPause(button.duration)}
+                      disabled={loading}
+                      className="flex items-center justify-center gap-2 w-full min-h-[44px] bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm px-3 rounded-xl transition-colors border border-white/[0.08] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+                    >
+                      {pendingAction === button.duration ? <Spinner /> : null}
+                      {pendingAction === button.duration ? button.pendingLabel : button.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {error && (
+                <p role="alert" className="text-red-400 text-xs leading-relaxed">
+                  {error}
+                </p>
+              )}
+            </>
+          )
         ) : permission === "denied" ? (
           <>
             <div className="flex items-start gap-3 rounded-xl bg-white/[0.03] border border-white/[0.07] p-3.5">
@@ -394,7 +434,7 @@ function NotificationModal({
 
 export default function ChatLanding() {
   const navigate = useNavigate();
-  const { logout, isAdmin, avatarSeed, avatarOptions, nickname, authenticatedFetch } = useAuth();
+  const { logout, isAdmin, avatarSeed, avatarOptions, nickname, authenticatedFetch, token } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
@@ -405,14 +445,22 @@ export default function ChatLanding() {
   const onlineFriends = friends.filter((friend) => friend.online).length;
   const {
     permission,
+    isSubscribed,
     pauseStatus,
     loading: pushLoading,
     error: pushError,
+    syncing,
+    syncFailed,
     requestPermission,
     refreshStatus,
+    syncIfNeeded,
+    retrySync,
     pause,
     resume,
-  } = usePushNotifications(authenticatedFetch);
+  } = usePushNotifications(authenticatedFetch, {
+    authenticated: Boolean(token),
+    hasNickname: Boolean(nickname),
+  });
 
   const notificationsSupported =
     typeof window !== "undefined" &&
@@ -425,12 +473,15 @@ export default function ChatLanding() {
   // Load the server-side pause state on page load so the bell can show
   // BellOff without opening the modal. Refresh again every time it opens.
   useEffect(() => {
-    refreshStatus();
-  }, [refreshStatus]);
+    if (token) refreshStatus();
+  }, [token, refreshStatus]);
 
   useEffect(() => {
-    if (notificationOpen) refreshStatus();
-  }, [notificationOpen, refreshStatus]);
+    if (notificationOpen && token) {
+      refreshStatus();
+      syncIfNeeded();
+    }
+  }, [notificationOpen, token, refreshStatus, syncIfNeeded]);
 
   const closeNotificationModal = useCallback(() => setNotificationOpen(false), []);
 
@@ -746,6 +797,9 @@ export default function ChatLanding() {
           permission={permission}
           supported={notificationsSupported}
           enabling={enablingNotifications}
+          subscribed={isSubscribed}
+          syncing={syncing}
+          syncFailed={syncFailed}
           pauseStatus={pauseStatus}
           loading={pushLoading}
           error={pushError}
@@ -753,6 +807,7 @@ export default function ChatLanding() {
           onEnable={handleEnableNotifications}
           onPause={handlePause}
           onResume={handleResume}
+          onRetrySync={retrySync}
           onClose={closeNotificationModal}
         />
       )}

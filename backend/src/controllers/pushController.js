@@ -37,6 +37,19 @@ export const handleSaveSubscription = async (req, res) => {
       return res.status(400).json({ message: "subscription is required" });
     }
 
+    // A browser endpoint identifies one browser, not one account. If the same
+    // endpoint is still stored under another user (shared lab PC, account
+    // switch), remove that stale document so pushes never go to the wrong
+    // account. Only the subscription field is replaced below, so an existing
+    // pause (pausedUntil / pausedForever) is preserved.
+    const endpoint = subscription?.endpoint;
+    if (endpoint) {
+      await PushSubscription.deleteMany({
+        "subscription.endpoint": endpoint,
+        userId: { $ne: req.user.userId },
+      });
+    }
+
     // Use $set so Mongoose performs a field-level update rather than a full
     // document replacement. A replacement upsert on a unique-indexed field
     // throws E11000 when the document already exists (e.g. page reload),

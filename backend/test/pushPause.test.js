@@ -402,6 +402,43 @@ test("re-subscribing keeps an existing pause", async () => {
   assert.equal(status.body.pausedForever, true);
 });
 
+test("saving the same endpoint under a second user removes the first user's document", async () => {
+  const first = await createUser("endpoint-first");
+  const second = await createUser("endpoint-second");
+  const sharedEndpoint = fakeSubscription("shared-browser").endpoint;
+
+  const firstSave = await subscribe(first, "shared-browser");
+  assert.equal(firstSave.status, 201);
+  assert.equal(await PushSubscription.countDocuments({}), 1);
+
+  const secondSave = await subscribe(second, "shared-browser");
+  assert.equal(secondSave.status, 201);
+
+  const documents = await PushSubscription.find({}).lean();
+  assert.equal(documents.length, 1);
+  assert.equal(documents[0].userId.toString(), second._id.toString());
+  assert.equal(documents[0].subscription.endpoint, sharedEndpoint);
+  assert.equal(await PushSubscription.countDocuments({ userId: first._id }), 0);
+});
+
+test("re-saving the same endpoint keeps the existing pause fields", async () => {
+  const user = await createUser("endpoint-resave");
+  await subscribe(user, "same-endpoint");
+  await pauseFor(user, "7d");
+
+  const before = await storedSubscription(user);
+  const pausedUntil = before.pausedUntil.getTime();
+
+  const reSaved = await subscribe(user, "same-endpoint");
+  assert.equal(reSaved.status, 201);
+
+  const after = await storedSubscription(user);
+  assert.equal(after.pausedUntil.getTime(), pausedUntil);
+  assert.equal(after.pausedForever, false);
+  assert.equal(after.subscription.endpoint, fakeSubscription("same-endpoint").endpoint);
+  assert.equal(await PushSubscription.countDocuments({}), 1);
+});
+
 test("legacy documents without pause fields count as active", async () => {
   const user = await createUser("legacy");
 
