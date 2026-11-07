@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
 
-// ── Helper ────────────────────────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 /**
  * Converts a URL-safe base64 VAPID public key to a Uint8Array, as required
@@ -19,6 +19,30 @@ const urlBase64ToUint8Array = (base64String) => {
   return outputArray;
 };
 
+export const EMPTY_PUSH_STATUS = Object.freeze({
+  subscribed: false,
+  paused: false,
+  pausedUntil: null,
+  pausedForever: false,
+});
+
+/** Accepts either the bare status object or a { data: ... } wrapper. */
+const normalizeStatus = (payload) => {
+  const data = payload?.data ?? payload ?? {};
+
+  return {
+    subscribed: Boolean(data.subscribed),
+    paused: Boolean(data.paused),
+    pausedUntil: data.pausedUntil ?? null,
+    pausedForever: Boolean(data.pausedForever),
+  };
+};
+
+const authHeaders = (extra = {}) => ({
+  Authorization: `Bearer ${getToken()}`,
+  ...extra,
+});
+
 // ── Hook ──────────────────────────────────────────────────────────────────────
 
 /**
@@ -26,14 +50,62 @@ const urlBase64ToUint8Array = (base64String) => {
  *   - Requests permission from the user
  *   - Subscribes via the Push API and saves the endpoint to the backend
  *   - Provides an unsubscribe path
+ *   - Reads/pauses/resumes notification delivery from the server
  *
- * Returns { permission, isSubscribed, requestPermission, unsubscribe }
+ * `authenticatedFetch` comes from AuthContext. It performs the 401 refresh
+ * retry but does NOT add an Authorization header, so every request below sets
+ * `Authorization: Bearer ${getToken()}` explicitly.
+ *
+ * Returns {
+ *   permission, isSubscribed, pauseStatus, loading, error,
+ *   requestPermission, unsubscribe, refreshStatus, pause, resume
+ * }
  */
-const usePushNotifications = () => {
+const usePushNotifications = (authenticatedFetch) => {
   const [permission, setPermission] = useState(
     () => (typeof Notification !== "undefined" ? Notification.permission : "default")
   );
   const [isSubscribed, setIsSubscribed] = useState(false);
+  const [pauseStatus, setPauseStatus] = useState(EMPTY_PUSH_STATUS);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  // Synchronous guard so two fast clicks cannot both start a pause/resume.
+  const actionLock = useRef(false);
+
+  const request = useCallback(
+    (url, init) => {
+      if (typeof authenticatedFetch !== "function") {
+        throw new Error("usePushNotifications requires authenticatedFetch");
+      }
+      return authenticatedFetch(url, init);
+    },
+    [authenticatedFetch]
+  );
+
+  // ── Status ─────────────────────────────────────────────────────────────────
+  const refreshStatus = useCallback(async () => {
+    setError("");
+    try {
+      const res = await request(`${API_BASE_URL}/push/status`, {
+        method: "GET",
+        headers: authHeaders(),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to load notification status");
+      }
+
+      const status = normalizeStatus(data);
+      setPauseStatus(status);
+      setIsSubscribed(status.subscribed);
+      return status;
+    } catch (err) {
+      setError(err.message || "Failed to load notification status");
+      return null;
+    }
+  }, [request]);
 
   // ── Request & subscribe ────────────────────────────────────────────────────
   const requestPermission = async () => {
@@ -65,28 +137,77 @@ const usePushNotifications = () => {
       });
 
       // Persist the subscription on the backend
-      const res = await fetch(`${API_BASE_URL}/push/subscribe`, {
+      const res = await request(`${API_BASE_URL}/push/subscribe`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ subscription }),
       });
 
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         console.error(`[Push] Failed to save subscription | status=${res.status}`, body);
+        setError(body.message || "Failed to enable notifications");
         return false;
       }
 
       setIsSubscribed(true);
+
+      // Pause state always comes from the server, never from local storage.
+      await refreshStatus();
       return true;
     } catch (err) {
       console.error("[Push] Subscription error:", err);
+      setError(err.message || "Failed to enable notifications");
       return false;
     }
   };
+
+  // ── Pause / resume ─────────────────────────────────────────────────────────
+  const runAction = useCallback(
+    async (path, body, fallbackMessage) => {
+      if (actionLock.current) return null;
+
+      actionLock.current = true;
+      setLoading(true);
+      setError("");
+
+      try {
+        const res = await request(`${API_BASE_URL}${path}`, {
+          method: "POST",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.message || fallbackMessage);
+        }
+
+        const status = normalizeStatus(data);
+        setPauseStatus(status);
+        setIsSubscribed(status.subscribed);
+        return status;
+      } catch (err) {
+        setError(err.message || fallbackMessage);
+        return null;
+      } finally {
+        actionLock.current = false;
+        setLoading(false);
+      }
+    },
+    [request]
+  );
+
+  const pause = useCallback(
+    (duration) =>
+      runAction("/push/pause", { duration }, "Failed to pause notifications"),
+    [runAction]
+  );
+
+  const resume = useCallback(
+    () => runAction("/push/resume", undefined, "Failed to resume notifications"),
+    [runAction]
+  );
 
   // ── Unsubscribe ───────────────────────────────────────────────────────────
   const unsubscribe = async () => {
@@ -97,20 +218,31 @@ const usePushNotifications = () => {
         await subscription.unsubscribe();
       }
 
-      await fetch(`${API_BASE_URL}/push/subscribe`, {
+      await request(`${API_BASE_URL}/push/subscribe`, {
         method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${getToken()}`,
-        },
+        headers: authHeaders(),
       });
 
       setIsSubscribed(false);
+      setPauseStatus(EMPTY_PUSH_STATUS);
     } catch (err) {
       console.error("[Push] Unsubscribe error:", err);
+      setError(err.message || "Failed to disable notifications");
     }
   };
 
-  return { permission, isSubscribed, requestPermission, unsubscribe };
+  return {
+    permission,
+    isSubscribed,
+    pauseStatus,
+    loading,
+    error,
+    requestPermission,
+    unsubscribe,
+    refreshStatus,
+    pause,
+    resume,
+  };
 };
 
 export default usePushNotifications;

@@ -21,6 +21,18 @@ const pushSubscriptionSchema = new mongoose.Schema({
     type: Date,
     default: null,
   },
+  // ── Notification pause ────────────────────────────────────────────────────
+  // A user is paused when pausedForever is true OR pausedUntil is in the
+  // future. Existing documents that predate these fields have neither value
+  // and are treated as active; no migration is needed.
+  pausedUntil: {
+    type: Date,
+    default: null,
+  },
+  pausedForever: {
+    type: Boolean,
+    default: false,
+  },
   createdAt: {
     type: Date,
     default: Date.now,

@@ -6,6 +6,13 @@ import {
   releaseInvitePush,
   reserveInvitePush,
 } from "../services/inviteThrottle.js";
+import {
+  activeSubscriptionFilter,
+  buildPauseStatus,
+  isPaused,
+  now,
+  TIMED_PAUSE_DURATIONS_MS,
+} from "../services/pushPause.js";
 
 // ── VAPID configuration ───────────────────────────────────────────────────────
 webpush.setVapidDetails(
@@ -61,6 +68,99 @@ export const handleDeleteSubscription = async (req, res) => {
   }
 };
 
+// ── Pause / resume ────────────────────────────────────────────────────────────
+
+/**
+ * GET /push/status
+ * Returns the current subscription + pause state for the authenticated user.
+ */
+export const handleGetPushStatus = async (req, res) => {
+  try {
+    const subscription = await PushSubscription.findOne({
+      userId: req.user.userId,
+    }).lean();
+
+    return res.status(200).json(buildPauseStatus(subscription));
+  } catch (err) {
+    console.error("[Push] handleGetPushStatus error:", err.message);
+    return res
+      .status(500)
+      .json({ message: "Failed to load notification settings" });
+  }
+};
+
+/**
+ * POST /push/pause
+ * Body: { duration: "1d" | "7d" | "forever" }
+ *
+ * pausedUntil is always computed from the server clock; the client cannot
+ * choose it. Timed pauses clear pausedForever and vice-versa.
+ */
+export const handlePausePush = async (req, res) => {
+  try {
+    const { duration } = req.body ?? {};
+    const isTimed = Object.prototype.hasOwnProperty.call(
+      TIMED_PAUSE_DURATIONS_MS,
+      duration
+    );
+
+    if (!isTimed && duration !== "forever") {
+      return res.status(400).json({ message: "Invalid pause duration" });
+    }
+
+    const subscription = await PushSubscription.findOne({
+      userId: req.user.userId,
+    });
+
+    if (!subscription) {
+      return res.status(404).json({ message: "Notifications aren't enabled" });
+    }
+
+    const at = now();
+
+    if (duration === "forever") {
+      subscription.pausedForever = true;
+      subscription.pausedUntil = null;
+    } else {
+      subscription.pausedForever = false;
+      subscription.pausedUntil = new Date(
+        at.getTime() + TIMED_PAUSE_DURATIONS_MS[duration]
+      );
+    }
+
+    await subscription.save();
+
+    return res.status(200).json(buildPauseStatus(subscription, at));
+  } catch (err) {
+    console.error("[Push] handlePausePush error:", err.message);
+    return res
+      .status(500)
+      .json({ message: "Failed to pause notifications" });
+  }
+};
+
+/**
+ * POST /push/resume
+ * Clears both pause fields. Idempotent: a user with no subscription simply
+ * receives the same unsubscribed status shape as GET /push/status.
+ */
+export const handleResumePush = async (req, res) => {
+  try {
+    const subscription = await PushSubscription.findOneAndUpdate(
+      { userId: req.user.userId },
+      { $set: { pausedUntil: null, pausedForever: false } },
+      { new: true }
+    );
+
+    return res.status(200).json(buildPauseStatus(subscription));
+  } catch (err) {
+    console.error("[Push] handleResumePush error:", err.message);
+    return res
+      .status(500)
+      .json({ message: "Failed to resume notifications" });
+  }
+};
+
 // ── Match notification utility ────────────────────────────────────────────────
 
 /**
@@ -79,11 +179,15 @@ export const sendMatchNotification = async (excludeUserId) => {
   try {
     console.log(`[PUSH-DBG] sendMatchNotification started | excludeUserId=${excludeUserId}`);
 
-    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+    const at = now();
+    const fifteenMinutesAgo = new Date(at.getTime() - 15 * 60 * 1000);
 
-    // Exclude the waiting user and anyone notified within the last hour
+    // Exclude the waiting user, paused users, and anyone notified within the
+    // last hour. activeSubscriptionFilter() keeps its own $nor so it can sit
+    // next to the cooldown $or.
     const candidates = await PushSubscription.find({
       userId: { $ne: excludeUserId },
+      ...activeSubscriptionFilter(at),
       $or: [
         { lastNotifiedAt: null },
         { lastNotifiedAt: { $lt: fifteenMinutesAgo } },
@@ -140,7 +244,7 @@ export const sendMatchNotification = async (excludeUserId) => {
     if (successfulIds.length > 0) {
       await PushSubscription.updateMany(
         { _id: { $in: successfulIds } },
-        { lastNotifiedAt: new Date() }
+        { lastNotifiedAt: at }
       );
     }
 
@@ -200,6 +304,14 @@ export const sendFriendInvitePush = async (
     });
     if (!subscriptionDoc) {
       warnUnreachable("NO_SUBSCRIPTION", senderId, recipientId);
+      return false;
+    }
+
+    // A paused friend is unreachable, exactly like an unsubscribed one. Do
+    // this before reserving a throttle slot so paused users do not consume the
+    // recipient's hourly invite budget.
+    if (isPaused(subscriptionDoc, now())) {
+      warnUnreachable("PAUSED", senderId, recipientId);
       return false;
     }
 

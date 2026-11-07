@@ -183,7 +183,36 @@ function FeedbackModal({ authenticatedFetch, onClose }) {
 
 // ── Notification Modal ────────────────────────────────────────────────────────
 
-function NotificationModal({ permission, supported, enabling, onEnable, onClose }) {
+const Spinner = () => (
+  <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+  </svg>
+);
+
+const formatPausedUntil = (value) => {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+};
+
+function NotificationModal({
+  permission,
+  supported,
+  enabling,
+  pauseStatus,
+  loading,
+  error,
+  pendingAction,
+  onEnable,
+  onPause,
+  onResume,
+  onClose,
+}) {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === "Escape") onClose();
@@ -199,6 +228,25 @@ function NotificationModal({ permission, supported, enabling, onEnable, onClose 
     };
   }, [onClose]);
 
+  const paused = pauseStatus?.paused === true;
+  const pausedUntilLabel =
+    !pauseStatus?.pausedForever && pauseStatus?.pausedUntil
+      ? formatPausedUntil(pauseStatus.pausedUntil)
+      : null;
+  const pausedMessage = pausedUntilLabel
+    ? `Notifications paused until ${pausedUntilLabel}`
+    : "Notifications paused until you resume";
+
+  const pauseButtons = [
+    { duration: "1d", label: "Pause for 1 day", pendingLabel: "Pausing…" },
+    { duration: "7d", label: "Pause for 1 week", pendingLabel: "Pausing…" },
+    {
+      duration: "forever",
+      label: "Pause until I resume",
+      pendingLabel: "Pausing…",
+    },
+  ];
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4 py-6"
@@ -210,17 +258,17 @@ function NotificationModal({ permission, supported, enabling, onEnable, onClose 
         aria-labelledby="notification-modal-title"
         aria-describedby="notification-modal-description"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm bg-[#111418]/95 border border-white/[0.08] rounded-2xl p-6 shadow-2xl backdrop-blur-xl flex flex-col gap-5"
+        className="w-full max-w-sm max-h-[calc(100dvh-3rem)] overflow-y-auto bg-[#111418]/95 border border-white/[0.08] rounded-2xl p-5 sm:p-6 shadow-2xl backdrop-blur-xl flex flex-col gap-5"
         style={{ fontFamily: "'Sora', sans-serif" }}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="w-11 h-11 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
-            <Bell size={20} />
+            {paused ? <BellOff size={20} /> : <Bell size={20} />}
           </div>
           <button
             onClick={onClose}
             aria-label="Close notification settings"
-            className="text-[#6B7280] hover:text-white p-1.5 rounded-lg hover:bg-white/[0.05] border-none bg-transparent cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            className="w-11 h-11 flex items-center justify-center text-[#6B7280] hover:text-white rounded-lg hover:bg-white/[0.05] border-none bg-transparent cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
           >
             <X size={16} />
           </button>
@@ -247,23 +295,64 @@ function NotificationModal({ permission, supported, enabling, onEnable, onClose 
           </div>
         ) : permission === "granted" ? (
           <>
-            <div className="flex items-start gap-3 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/20 p-3.5">
-              <div className="w-5 h-5 rounded-full bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
-                <Check size={13} strokeWidth={3} />
+            <div
+              className={`flex items-start gap-3 rounded-xl border p-3.5 ${
+                paused
+                  ? "bg-white/[0.03] border-white/[0.07]"
+                  : "bg-emerald-500/[0.07] border-emerald-500/20"
+              }`}
+            >
+              <div
+                className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                  paused
+                    ? "bg-white/[0.06] text-[#9CA3AF]"
+                    : "bg-emerald-500/15 text-emerald-400"
+                }`}
+              >
+                {paused ? <BellOff size={13} /> : <Check size={13} strokeWidth={3} />}
               </div>
               <div className="flex flex-col gap-1">
-                <p className="text-sm font-semibold text-white">Notifications are enabled</p>
+                <p className="text-sm font-semibold text-white">
+                  {paused ? pausedMessage : "Notifications are on"}
+                </p>
                 <p className="text-xs text-[#6B7280] leading-relaxed">
-                  G-Chat will let you know when someone is waiting to chat, even when this tab isn't open.
+                  {paused
+                    ? "You won't receive push notifications until you resume."
+                    : "G-Chat will let you know when someone is waiting to chat, even when this tab isn't open."}
                 </p>
               </div>
             </div>
-            <button
-              onClick={onClose}
-              className="w-full bg-white/[0.05] hover:bg-white/[0.09] text-white font-semibold text-sm py-2.5 rounded-xl transition-colors border border-white/[0.08] cursor-pointer"
-            >
-              Close
-            </button>
+
+            {paused ? (
+              <button
+                onClick={onResume}
+                disabled={loading}
+                className="flex items-center justify-center gap-2 w-full min-h-[44px] bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm px-3 rounded-xl transition-all border-none cursor-pointer shadow-[0_4px_14px_rgba(16,185,129,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+              >
+                {pendingAction === "resume" ? <Spinner /> : null}
+                {pendingAction === "resume" ? "Resuming…" : "Resume notifications"}
+              </button>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {pauseButtons.map((button) => (
+                  <button
+                    key={button.duration}
+                    onClick={() => onPause(button.duration)}
+                    disabled={loading}
+                    className="flex items-center justify-center gap-2 w-full min-h-[44px] bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm px-3 rounded-xl transition-colors border border-white/[0.08] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+                  >
+                    {pendingAction === button.duration ? <Spinner /> : null}
+                    {pendingAction === button.duration ? button.pendingLabel : button.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {error && (
+              <p role="alert" className="text-red-400 text-xs leading-relaxed">
+                {error}
+              </p>
+            )}
           </>
         ) : permission === "denied" ? (
           <>
@@ -278,7 +367,7 @@ function NotificationModal({ permission, supported, enabling, onEnable, onClose 
             </div>
             <button
               onClick={onClose}
-              className="w-full bg-white/[0.05] hover:bg-white/[0.09] text-white font-semibold text-sm py-2.5 rounded-xl transition-colors border border-white/[0.08] cursor-pointer"
+              className="w-full min-h-[44px] bg-white/[0.05] hover:bg-white/[0.09] text-white font-semibold text-sm rounded-xl transition-colors border border-white/[0.08] cursor-pointer"
             >
               Close
             </button>
@@ -288,14 +377,9 @@ function NotificationModal({ permission, supported, enabling, onEnable, onClose 
             <button
               onClick={onEnable}
               disabled={enabling}
-              className="flex items-center justify-center gap-2 w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-white font-semibold text-sm py-2.5 rounded-xl transition-all border-none cursor-pointer shadow-[0_4px_14px_rgba(16,185,129,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+              className="flex items-center justify-center gap-2 w-full min-h-[44px] bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-wait text-white font-semibold text-sm py-2.5 rounded-xl transition-all border-none cursor-pointer shadow-[0_4px_14px_rgba(16,185,129,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
             >
-              {enabling ? (
-                <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                </svg>
-              ) : null}
+              {enabling ? <Spinner /> : null}
               {enabling ? "Enabling..." : "Enable notifications"}
             </button>
             <p className="text-[#4B5563] text-[0.65rem] text-center leading-relaxed -mt-2">
@@ -315,16 +399,38 @@ export default function ChatLanding() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [enablingNotifications, setEnablingNotifications] = useState(false);
+  const [pauseAction, setPauseAction] = useState(null);
   const peopleOnline = usePeopleOnline();
   const { friends } = useFriends();
   const onlineFriends = friends.filter((friend) => friend.online).length;
-  const { permission, requestPermission } = usePushNotifications();
+  const {
+    permission,
+    pauseStatus,
+    loading: pushLoading,
+    error: pushError,
+    requestPermission,
+    refreshStatus,
+    pause,
+    resume,
+  } = usePushNotifications(authenticatedFetch);
 
   const notificationsSupported =
     typeof window !== "undefined" &&
     "Notification" in window &&
     "serviceWorker" in navigator &&
     "PushManager" in window;
+
+  const notificationsPaused = pauseStatus?.paused === true;
+
+  // Load the server-side pause state on page load so the bell can show
+  // BellOff without opening the modal. Refresh again every time it opens.
+  useEffect(() => {
+    refreshStatus();
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    if (notificationOpen) refreshStatus();
+  }, [notificationOpen, refreshStatus]);
 
   const closeNotificationModal = useCallback(() => setNotificationOpen(false), []);
 
@@ -335,6 +441,26 @@ export default function ChatLanding() {
       await requestPermission();
     } finally {
       setEnablingNotifications(false);
+    }
+  };
+
+  const handlePause = async (duration) => {
+    if (pushLoading) return;
+    setPauseAction(duration);
+    try {
+      await pause(duration);
+    } finally {
+      setPauseAction(null);
+    }
+  };
+
+  const handleResume = async () => {
+    if (pushLoading) return;
+    setPauseAction("resume");
+    try {
+      await resume();
+    } finally {
+      setPauseAction(null);
     }
   };
 
@@ -386,10 +512,14 @@ export default function ChatLanding() {
 
           <button
             onClick={() => setNotificationOpen(true)}
-            aria-label="Notification settings"
+            aria-label={
+              notificationsPaused
+                ? "Notification settings (paused)"
+                : "Notification settings"
+            }
             className="relative flex items-center justify-center p-2 rounded-lg text-white bg-transparent border-none cursor-pointer transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
           >
-            <Bell size={24} />
+            {notificationsPaused ? <BellOff size={24} /> : <Bell size={24} />}
             {notificationsSupported && permission !== "granted" && (
               <span
                 aria-hidden="true"
@@ -616,7 +746,13 @@ export default function ChatLanding() {
           permission={permission}
           supported={notificationsSupported}
           enabling={enablingNotifications}
+          pauseStatus={pauseStatus}
+          loading={pushLoading}
+          error={pushError}
+          pendingAction={pauseAction}
           onEnable={handleEnableNotifications}
+          onPause={handlePause}
+          onResume={handleResume}
           onClose={closeNotificationModal}
         />
       )}
