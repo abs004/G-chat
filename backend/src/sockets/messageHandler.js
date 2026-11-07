@@ -24,7 +24,7 @@ const registerMessageHandlers = (socket, io) => {
     if (!conversationId) return;
 
     // 1-3. Strip MongoDB operator keys, trim, and reject empty/oversized
-    //      content. The 500-character limit applies to the plaintext *before*
+    //      content. The 1000-character limit applies to the plaintext *before*
     //      encryption, so encryption overhead can never reject a valid message.
     let trimmed;
     try {

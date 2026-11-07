@@ -1,7 +1,7 @@
 import sanitize from "mongo-sanitize";
 
-// The user-visible limit: 500 characters of *plaintext*.
-export const MAX_CONTENT_LENGTH = 500;
+// The user-visible limit: 1000 characters of *plaintext*.
+export const MAX_CONTENT_LENGTH = 1000;
 
 // Encrypted payload format produced by utils/crypto.js:
 //   iv (12 bytes = 24 hex) : authTag (16 bytes = 32 hex) : ciphertext (hex)
@@ -38,7 +38,7 @@ export function validatePlaintextContent(content) {
  *
  * Plaintext content (direct service calls / future REST routes) is normalized
  * and size-checked. Encrypted content is passed through unchanged: the send
- * path already enforced the 500-character plaintext limit *before* encryption,
+ * path already enforced the 1000-character plaintext limit *before* encryption,
  * and applying that limit to ciphertext (IV + auth tag + hex overhead) would
  * reject otherwise valid messages.
  *
