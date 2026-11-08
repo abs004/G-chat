@@ -17,6 +17,13 @@ const pushSubscriptionSchema = new mongoose.Schema({
     required: true,
     // Stores the full browser PushSubscription: { endpoint, keys: { p256dh, auth } }
   },
+  // True when this browser is no longer subscribed (logout or the same browser
+  // endpoint was claimed by another account). The document is kept so pause
+  // settings survive; a later save reattaches it. Missing/legacy = false.
+  detached: {
+    type: Boolean,
+    default: false,
+  },
   lastNotifiedAt: {
     type: Date,
     default: null,

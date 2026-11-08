@@ -333,6 +333,32 @@ test("paused, banned, in-chat and online users are excluded", async () => {
   }
 });
 
+test("detached subscriptions are excluded from prime time", async () => {
+  const active = await createUser("prime-attached");
+  const detached = await createUser("prime-detached");
+
+  await Promise.all([
+    subscribe(active, "prime-attached"),
+    subscribe(detached, "prime-detached"),
+  ]);
+  await PushSubscription.updateOne(
+    { userId: detached._id },
+    { $set: { detached: true } }
+  );
+
+  setNow(AT_2000_IST);
+  const result = await job.runPrimeTimeOnce();
+
+  assert.equal(result.ran, true);
+  assert.equal(sentPushes.length, 1);
+  assert.equal(
+    sentPushes[0].subscription.endpoint,
+    fakeSubscription("prime-attached").endpoint
+  );
+  // Detached documents are not counted as paused.
+  assert.equal(result.skipped.paused, 0);
+});
+
 test("dead subscriptions are deleted on 410 and 404", async () => {
   const gone = await createUser("gone");
   const missing = await createUser("missing");
@@ -442,6 +468,19 @@ test("the admin test endpoint requires admin and only sends to the caller", asyn
     { method: "POST", headers: authHeaders(admin) }
   );
   assert.deepEqual(paused.body, { sent: false });
+  assert.equal(sentPushes.length, 1);
+
+  // A detached subscription is treated exactly like no subscription.
+  await PushSubscription.updateOne(
+    { userId: admin._id },
+    { $set: { pausedForever: false, detached: true } }
+  );
+  const detached = await requestJson(
+    ctx.baseUrl,
+    "/admin/push/prime-time/test",
+    { method: "POST", headers: authHeaders(admin) }
+  );
+  assert.deepEqual(detached.body, { sent: false });
   assert.equal(sentPushes.length, 1);
 });
 

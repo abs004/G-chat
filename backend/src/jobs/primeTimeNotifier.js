@@ -4,7 +4,7 @@ import PushSubscription from "../models/PushSubscription.js";
 import User from "../models/User.js";
 import Conversation from "../models/Conversation.js";
 import JobRun from "../models/JobRun.js";
-import { activeSubscriptionFilter, isPaused, now as sharedNow } from "../services/pushPause.js";
+import { activeSubscriptionFilter, isAttached, isPaused, now as sharedNow } from "../services/pushPause.js";
 import { isOnline } from "../sockets/presence.js";
 
 /**
@@ -240,7 +240,11 @@ const sendOne = async (subscriptionDoc, payload) => {
 };
 
 const deliverPrimeTime = async (at, dateKey) => {
-  const totalSubscriptions = await PushSubscription.countDocuments({});
+  // Detached documents are not live subscriptions, so they must not inflate
+  // the paused count in the run summary.
+  const totalSubscriptions = await PushSubscription.countDocuments({
+    detached: { $ne: true },
+  });
 
   const candidates = await PushSubscription.find(
     PRIME_TIME_EXCLUSIONS.PAUSED ? activeSubscriptionFilter(at) : {}
@@ -367,7 +371,7 @@ export const sendPrimeTimeToUser = async (
 
   try {
     const subscriptionDoc = await PushSubscription.findOne({ userId }).lean();
-    if (!subscriptionDoc) {
+    if (!isAttached(subscriptionDoc)) {
       return { sent: false, reason: "no-subscription" };
     }
 

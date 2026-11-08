@@ -9,6 +9,7 @@ import {
 import {
   activeSubscriptionFilter,
   buildPauseStatus,
+  isAttached,
   isPaused,
   now,
   TIMED_PAUSE_DURATIONS_MS,
@@ -39,15 +40,18 @@ export const handleSaveSubscription = async (req, res) => {
 
     // A browser endpoint identifies one browser, not one account. If the same
     // endpoint is still stored under another user (shared lab PC, account
-    // switch), remove that stale document so pushes never go to the wrong
-    // account. Only the subscription field is replaced below, so an existing
-    // pause (pausedUntil / pausedForever) is preserved.
+    // switch), detach that stale document instead of deleting it so the other
+    // user's pause settings survive. Only the subscription field is replaced
+    // below, so this user's pause is preserved too.
     const endpoint = subscription?.endpoint;
     if (endpoint) {
-      await PushSubscription.deleteMany({
-        "subscription.endpoint": endpoint,
-        userId: { $ne: req.user.userId },
-      });
+      await PushSubscription.updateMany(
+        {
+          "subscription.endpoint": endpoint,
+          userId: { $ne: req.user.userId },
+        },
+        { $set: { detached: true } }
+      );
     }
 
     // Use $set so Mongoose performs a field-level update rather than a full
@@ -56,7 +60,7 @@ export const handleSaveSubscription = async (req, res) => {
     // because the replacement gets a new _id that conflicts with the stored one.
     const saved = await PushSubscription.findOneAndUpdate(
       { userId: req.user.userId },
-      { $set: { subscription } },
+      { $set: { subscription, detached: false } },
       { upsert: true, new: true }
     );
 
@@ -70,14 +74,56 @@ export const handleSaveSubscription = async (req, res) => {
 
 /**
  * DELETE /push/subscribe
- * Removes the push subscription for the authenticated user.
+ * Detaches the push subscription for the authenticated user.
+ *
+ * The document is kept (not deleted) so pause settings survive logout. It is
+ * reattached by the next POST /push/subscribe.
  */
 export const handleDeleteSubscription = async (req, res) => {
   try {
-    await PushSubscription.findOneAndDelete({ userId: req.user.userId });
+    await PushSubscription.findOneAndUpdate(
+      { userId: req.user.userId },
+      { $set: { detached: true } }
+    );
     return res.status(200).json({ message: "Subscription removed" });
   } catch (err) {
     console.error("[Push] handleDeleteSubscription error:", err.message);
+    return res.status(500).json({ message: "Failed to remove subscription" });
+  }
+};
+
+/**
+ * POST /push/detach
+ * Body: { endpoint }
+ *
+ * Detaches the authenticated user's subscription only when the stored
+ * endpoint matches the browser that is logging out. The response is the same
+ * whether or not anything matched, so a caller cannot probe which endpoint the
+ * server has stored.
+ */
+export const handleDetachSubscription = async (req, res) => {
+  try {
+    const { endpoint } = req.body ?? {};
+
+    if (
+      typeof endpoint !== "string" ||
+      endpoint.length === 0 ||
+      endpoint.length > 2048
+    ) {
+      return res.status(400).json({ message: "Invalid endpoint" });
+    }
+
+    await PushSubscription.updateOne(
+      {
+        userId: req.user.userId,
+        "subscription.endpoint": endpoint,
+      },
+      { $set: { detached: true } }
+    );
+
+    return res.status(200).json({ message: "Subscription removed" });
+  } catch (err) {
+    console.error("[Push] handleDetachSubscription error:", err.message);
     return res.status(500).json({ message: "Failed to remove subscription" });
   }
 };
@@ -126,7 +172,9 @@ export const handlePausePush = async (req, res) => {
       userId: req.user.userId,
     });
 
-    if (!subscription) {
+    // A detached document is not attached to a browser. Treat it exactly like
+    // a missing subscription so the frontend runs its repair-and-retry flow.
+    if (!isAttached(subscription)) {
       return res.status(404).json({ message: "Notifications aren't enabled" });
     }
 
@@ -157,16 +205,29 @@ export const handlePausePush = async (req, res) => {
  * POST /push/resume
  * Clears both pause fields. Idempotent: a user with no subscription simply
  * receives the same unsubscribed status shape as GET /push/status.
+ *
+ * A detached document is treated as not subscribed so the frontend repairs the
+ * browser subscription and retries, exactly like pause.
  */
 export const handleResumePush = async (req, res) => {
   try {
-    const subscription = await PushSubscription.findOneAndUpdate(
-      { userId: req.user.userId },
-      { $set: { pausedUntil: null, pausedForever: false } },
-      { new: true }
-    );
+    const existing = await PushSubscription.findOne({
+      userId: req.user.userId,
+    });
 
-    return res.status(200).json(buildPauseStatus(subscription));
+    if (existing && existing.detached === true) {
+      return res.status(404).json({ message: "Notifications aren't enabled" });
+    }
+
+    if (!existing) {
+      return res.status(200).json(buildPauseStatus(null));
+    }
+
+    existing.pausedUntil = null;
+    existing.pausedForever = false;
+    await existing.save();
+
+    return res.status(200).json(buildPauseStatus(existing));
   } catch (err) {
     console.error("[Push] handleResumePush error:", err.message);
     return res
@@ -316,7 +377,7 @@ export const sendFriendInvitePush = async (
     const subscriptionDoc = await PushSubscription.findOne({
       userId: recipientId,
     });
-    if (!subscriptionDoc) {
+    if (!isAttached(subscriptionDoc)) {
       warnUnreachable("NO_SUBSCRIPTION", senderId, recipientId);
       return false;
     }

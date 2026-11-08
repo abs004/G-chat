@@ -46,6 +46,15 @@ const toDate = (value) => {
 };
 
 /**
+ * Returns true when the document represents a live browser subscription.
+ * `detached` is set by DELETE /push/subscribe and by cross-account endpoint
+ * cleanup, so the pause fields survive a logout or device switch. Legacy
+ * documents without the field are attached.
+ */
+export const isAttached = (subscription) =>
+  Boolean(subscription) && subscription.detached !== true;
+
+/**
  * Returns true when the given subscription document is paused at `at`.
  * Missing fields (legacy documents) mean "not paused".
  */
@@ -61,12 +70,20 @@ export const isPaused = (subscription, at = now()) => {
 };
 
 /**
+ * Single-document check: a subscription may receive a push only when it is
+ * still attached to a browser and is not paused at `at`.
+ */
+export const isActiveSubscription = (subscription, at = now()) =>
+  isAttached(subscription) && !isPaused(subscription, at);
+
+/**
  * MongoDB filter matching only subscriptions that may receive a push at `at`.
  *
  * Uses $nor instead of $or so callers can still supply their own top-level
  * $or (sendMatchNotification already uses one for its cooldown filter).
  */
 export const activeSubscriptionFilter = (at = now()) => ({
+  detached: { $ne: true },
   pausedForever: { $ne: true },
   $nor: [{ pausedUntil: { $gt: at } }],
 });
@@ -91,7 +108,7 @@ export const buildPauseStatus = (subscription, at = now()) => {
   const pausedUntil = toDate(subscription.pausedUntil);
 
   return {
-    subscribed: true,
+    subscribed: subscription.detached !== true,
     paused: isPaused(subscription, at),
     pausedUntil: pausedUntil ? pausedUntil.toISOString() : null,
     pausedForever: subscription.pausedForever === true,
@@ -102,7 +119,9 @@ export default {
   now,
   setNowProvider,
   resetNowProvider,
+  isAttached,
   isPaused,
+  isActiveSubscription,
   activeSubscriptionFilter,
   buildPauseStatus,
   TIMED_PAUSE_DURATIONS_MS,

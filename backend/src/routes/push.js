@@ -4,6 +4,7 @@ import authenticateToken from "../middleware/auth.js";
 import {
   handleSaveSubscription,
   handleDeleteSubscription,
+  handleDetachSubscription,
   handleGetPushStatus,
   handlePausePush,
   handleResumePush,
@@ -36,6 +37,7 @@ const actionLimiter = rateLimit({
 // All routes require a valid auth token
 router.post("/subscribe", authenticateToken, handleSaveSubscription);
 router.delete("/subscribe", authenticateToken, handleDeleteSubscription);
+router.post("/detach", authenticateToken, actionLimiter, handleDetachSubscription);
 
 router.get("/status", authenticateToken, statusLimiter, handleGetPushStatus);
 router.post("/pause", authenticateToken, actionLimiter, handlePausePush);
