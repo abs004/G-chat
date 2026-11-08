@@ -68,6 +68,43 @@ export const silentRefresh = async () => {
   return payload;
 };
 
+/**
+ * Best-effort: detach only this browser's push subscription on logout.
+ *
+ * A user may be logged in on several devices. The server stores one document
+ * per user, so sending DELETE would detach the account everywhere. Instead we
+ * read this browser's current PushSubscription endpoint and ask the server to
+ * detach only when it matches. No browser subscription means no request.
+ */
+const detachThisBrowserSubscription = async (authToken, authenticatedFetch) => {
+  if (!authToken || typeof authenticatedFetch !== "function") return;
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return;
+  }
+
+  try {
+    const registration = navigator.serviceWorker.getRegistration
+      ? await navigator.serviceWorker.getRegistration()
+      : null;
+    const subscription = await registration?.pushManager?.getSubscription?.();
+    const endpoint = subscription?.endpoint;
+    if (!endpoint) return;
+
+    await authenticatedFetch(`${API_BASE_URL}/push/detach`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ endpoint }),
+      // Teardown must never trigger a refresh or a second logout.
+      _isRetry: true,
+    });
+  } catch {
+    // Best effort: logout must proceed regardless.
+  }
+};
+
 export const AuthProvider = ({ children }) => {
   const [token, setTokenState] = useState(() => getToken());
   const [userId, setUserId] = useState(() => getStoredUserId());
@@ -85,6 +122,9 @@ export const AuthProvider = ({ children }) => {
 
   // Ref so the refresh logic always reads the latest logout without stale closure.
   const logoutRef = useRef(null);
+  // Ref so logout can use the authenticated fetch wrapper defined below without
+  // a use-before-define dependency cycle.
+  const authFetchRef = useRef(null);
 
   /** Stores the token, updates userId, isAdmin, avatarSeed, avatarOptions, refreshToken, and nickname from the login response. */
   const login = useCallback((newToken, adminFlag = false, seed = "default", refreshToken = null, nick = null, options = {}) => {
@@ -127,6 +167,14 @@ export const AuthProvider = ({ children }) => {
 
   /** Clears auth state and removes all auth tokens from storage. */
   const logout = useCallback(() => {
+    const authToken = getToken();
+
+    // Best-effort: detach only this browser's push subscription while the
+    // token is still valid. Fire-and-forget with _isRetry so a 401 during
+    // teardown never starts a refresh or another logout. Failures are ignored
+    // and logout never waits for the request.
+    detachThisBrowserSubscription(authToken, authFetchRef.current);
+
     removeToken();
     setTokenState(null);
     setUserId(null);
@@ -269,6 +317,9 @@ export const AuthProvider = ({ children }) => {
 
     return response;
   }, []);
+
+  // Keep the ref in sync so logout can call the authenticated wrapper.
+  authFetchRef.current = authFetch;
 
   return (
     <AuthContext.Provider value={{ token, userId, isAdmin, avatarSeed, avatarOptions, nickname, authReady, login, logout, updateAvatarSeed, updateAvatarOptions, updateNickname, authenticatedFetch: authFetch }}>
