@@ -257,7 +257,16 @@ export default function Chat() {
     }
   };
 
-  if (isMatching) return <MatchingScreen onCancel={handleCancelMatch} />;
+  if (isMatching || holdMatched) {
+    return (
+      <MatchingScreen
+        onCancel={handleCancelMatch}
+        matched={holdMatched && !isMatching}
+        gameOpen={gameOpen}
+        onGameOpenChange={setGameOpen}
+      />
+    );
+  }
   if (!isMatching && !conversationId && !localEnded) return null;
   return (
     <div className="fixed inset-0 flex flex-col bg-[#0D0F12] text-white" style={{ fontFamily: "'Sora', sans-serif" }}>
@@ -319,10 +328,10 @@ export default function Chat() {
                         : "Send friend request"
                   }
                   className={`flex items-center justify-center gap-1 p-3 rounded-xl transition-colors duration-200 ${!canFriendAction || friendStatus === "friends"
-                      ? "text-[#4B5563] cursor-not-allowed"
-                      : friendStatus === "sent"
-                        ? "text-[#9CA3AF] hover:bg-white/[0.05]"
-                        : "text-emerald-400 hover:bg-white/[0.05]"
+                    ? "text-[#4B5563] cursor-not-allowed"
+                    : friendStatus === "sent"
+                      ? "text-[#9CA3AF] hover:bg-white/[0.05]"
+                      : "text-emerald-400 hover:bg-white/[0.05]"
                     }`}
                 >
                   {friendStatus === "none" && <UserPlus size={20} />}
@@ -422,10 +431,10 @@ export default function Chat() {
                 role="status"
                 title={friendNotice}
                 className={`max-w-full truncate rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors duration-200 ${friendNoticeType === "error"
-                    ? "bg-red-500/10 border-red-500/20 text-red-400"
-                    : friendNoticeType === "success"
-                      ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-                      : "bg-white/[0.04] border-white/[0.08] text-[#9CA3AF]"
+                  ? "bg-red-500/10 border-red-500/20 text-red-400"
+                  : friendNoticeType === "success"
+                    ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+                    : "bg-white/[0.04] border-white/[0.08] text-[#9CA3AF]"
                   }`}
               >
                 {friendNotice}
