@@ -12,6 +12,8 @@ const BRICK_H = 14;
 const BRICK_TOP = 28;
 const BRICK_W = (W - BRICK_SIDE * 2 - BRICK_GAP * (COLS - 1)) / COLS;
 
+const MAX_SCALE = 1.4; // keeps the board from getting huge on big monitors
+
 const PADDLE_W = 76;
 const PADDLE_H = 12;
 const PADDLE_Y = H - 34;
@@ -103,6 +105,7 @@ export default function BrickBreaker({ frozen = false }) {
   const canvasRef = useRef(null);
   const wrapRef = useRef(null);
   const frozenRef = useRef(frozen);
+  const [boxW, setBoxW] = useState(null);
   const [hud, setHud] = useState(() => ({
     level: 1,
     score: 0,
@@ -498,7 +501,7 @@ export default function BrickBreaker({ frozen = false }) {
     const fit = () => {
       const box = wrap.getBoundingClientRect();
       if (box.width < 10 || box.height < 10) return;
-      const scale = Math.min(box.width / W, box.height / H);
+      const scale = Math.min(box.width / W, box.height / H, MAX_SCALE);
       const cssW = Math.floor(W * scale);
       const cssH = Math.floor(H * scale);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -507,6 +510,7 @@ export default function BrickBreaker({ frozen = false }) {
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
       g.view = { scale: cssW / W, dpr };
+      setBoxW(cssW);
     };
 
     /* ---------- input ---------- */
@@ -618,7 +622,10 @@ export default function BrickBreaker({ frozen = false }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between px-1 pb-2 text-[11px] font-semibold tracking-wider text-[#6B7280]">
+      <div
+        className="flex shrink-0 items-center justify-between self-center px-1 pb-2 text-[11px] font-semibold tracking-wider text-[#6B7280]"
+        style={{ width: boxW ?? "100%" }}
+      >
         <span>
           LEVEL <b className="text-white">{hud.level}</b>
         </span>
@@ -639,14 +646,7 @@ export default function BrickBreaker({ frozen = false }) {
         </span>
       </div>
 
-      <div
-        ref={wrapRef}
-        className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.08]"
-        style={{
-          background:
-            "radial-gradient(circle at 50% 0%, rgba(16,185,129,0.10), transparent 60%), #0B0D10",
-        }}
-      >
+      <div ref={wrapRef} className="relative min-h-0 flex-1">
         <canvas
           ref={canvasRef}
           aria-label="Brick breaker mini game"
@@ -658,6 +658,10 @@ export default function BrickBreaker({ frozen = false }) {
             touchAction: "none",
             userSelect: "none",
             WebkitTapHighlightColor: "transparent",
+            borderRadius: 16,
+            background:
+              "radial-gradient(circle at 50% 0%, rgba(16,185,129,0.10), transparent 60%), #0B0D10",
+            boxShadow: "0 0 0 1px rgba(16,185,129,0.35), 0 0 28px rgba(16,185,129,0.10)",
           }}
         />
       </div>
