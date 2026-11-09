@@ -178,15 +178,39 @@ export default function Chat() {
 
   const navigate = useNavigate();
   const { authenticatedFetch } = useAuth();
+  // Matching-screen mini game
+  const [gameOpen, setGameOpen] = useState(false);
+  const [holdMatched, setHoldMatched] = useState(false);
+  const [prevIsMatching, setPrevIsMatching] = useState(isMatching);
 
-useEffect(() => {
-  if (!isMatching && !conversationId && !localEnded) {
-    const timer = setTimeout(() => {
-      navigate("/chat-landing");
-    }, 500);
-    return () => clearTimeout(timer);
+  // Runs during render on purpose: the match-found render must NOT unmount
+  // the matching screen while someone is playing.
+  if (isMatching !== prevIsMatching) {
+    setPrevIsMatching(isMatching);
+    if (isMatching) {
+      setGameOpen(false); // every new search starts with the game closed
+    } else if (gameOpen && conversationId) {
+      setHoldMatched(true); // matched while playing: show "Match found" first
+    }
   }
-}, [isMatching, conversationId, localEnded, navigate]);
+
+  useEffect(() => {
+    if (!holdMatched) return undefined;
+    const t = setTimeout(() => {
+      setHoldMatched(false);
+      setGameOpen(false);
+    }, 1800);
+    return () => clearTimeout(t);
+  }, [holdMatched]);
+
+  useEffect(() => {
+    if (!isMatching && !conversationId && !localEnded) {
+      const timer = setTimeout(() => {
+        navigate("/chat-landing");
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [isMatching, conversationId, localEnded, navigate]);
 
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isEndModalOpen, setIsEndModalOpen] = useState(false);
@@ -233,210 +257,216 @@ useEffect(() => {
     }
   };
 
-  if (isMatching) return <MatchingScreen onCancel={handleCancelMatch} />;
+  if (isMatching || holdMatched) {
+    return (
+      <MatchingScreen
+        onCancel={handleCancelMatch}
+        matched={holdMatched && !isMatching}
+        gameOpen={gameOpen}
+        onGameOpenChange={setGameOpen}
+      />
+    );
+  }
   if (!isMatching && !conversationId && !localEnded) return null;
   return (
     <div className="fixed inset-0 flex flex-col bg-[#0D0F12] text-white" style={{ fontFamily: "'Sora', sans-serif" }}>
       {/* Desktop sidebar + main content row */}
       <div className="flex flex-1 min-h-0">
-      <ChatSidebar
-        userId={userId}
-        canReport={conversationId !== null}
-        friendStatus={friendStatus}
-        canFriendAction={canFriendAction}
-        onFriendClick={handleFriendAction}
-        onReportClick={() => {
-          setReportError("");
-          setReportSuccess("");
-          setIsReportModalOpen(true);
-        }}
-      />
+        <ChatSidebar
+          userId={userId}
+          canReport={conversationId !== null}
+          friendStatus={friendStatus}
+          canFriendAction={canFriendAction}
+          onFriendClick={handleFriendAction}
+          onReportClick={() => {
+            setReportError("");
+            setReportSuccess("");
+            setIsReportModalOpen(true);
+          }}
+        />
 
-      <main className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-        {/* Desktop Back Button (absolute) */}
-        <button
-          onClick={() => navigate("/chat-landing")}
-          className="hidden md:flex absolute top-3 left-4 items-center gap-1 bg-transparent text-[#6B7280] hover:text-white border-none transition-colors duration-200 z-10 text-sm font-medium"
-        >
-          <ChevronLeft size={18} />
-          Back
-        </button>
-
-        {/* Mobile top bar */}
-        <div className="shrink-0 flex md:hidden items-center justify-between bg-[#111418] border-b border-white/[0.06] px-4 py-3">
+        <main className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
+          {/* Desktop Back Button (absolute) */}
           <button
             onClick={() => navigate("/chat-landing")}
-            className="flex items-center gap-1 bg-transparent text-[#6B7280] hover:text-white border-none transition-colors duration-200 text-sm font-medium"
+            className="hidden md:flex absolute top-3 left-4 items-center gap-1 bg-transparent text-[#6B7280] hover:text-white border-none transition-colors duration-200 z-10 text-sm font-medium"
           >
             <ChevronLeft size={18} />
             Back
           </button>
-         <div className="flex md:hidden items-center gap-0">
-            <img src="/logo.png" alt="G-Chat" className="h-14 w-auto -mr-3" />
-            <span className="text-white font-semibold text-lg tracking-tight leading-tight" style={{fontFamily: "'Sora', sans-serif"}}>G-Chat</span>
-          </div>
-          <div className="flex items-center gap-0">
-            {friendStatus !== "received" && (
-              <button
-                onClick={handleFriendAction}
-                disabled={!canFriendAction || friendStatus === "friends"}
-                aria-label={
-                  friendStatus === "sent"
-                    ? "Request sent — tap to cancel"
-                    : friendStatus === "friends"
-                      ? "Already friends"
-                      : "Send friend request"
-                }
-                title={
-                  friendStatus === "sent"
-                    ? "Request sent — tap to cancel"
-                    : friendStatus === "friends"
-                      ? "Already friends"
-                      : "Send friend request"
-                }
-                className={`flex items-center justify-center gap-1 p-3 rounded-xl transition-colors duration-200 ${
-                  !canFriendAction || friendStatus === "friends"
+
+          {/* Mobile top bar */}
+          <div className="shrink-0 flex md:hidden items-center justify-between bg-[#111418] border-b border-white/[0.06] px-4 py-3">
+            <button
+              onClick={() => navigate("/chat-landing")}
+              className="flex items-center gap-1 bg-transparent text-[#6B7280] hover:text-white border-none transition-colors duration-200 text-sm font-medium"
+            >
+              <ChevronLeft size={18} />
+              Back
+            </button>
+            <div className="flex md:hidden items-center gap-0">
+              <img src="/logo.png" alt="G-Chat" className="h-14 w-auto -mr-3" />
+              <span className="text-white font-semibold text-lg tracking-tight leading-tight" style={{ fontFamily: "'Sora', sans-serif" }}>G-Chat</span>
+            </div>
+            <div className="flex items-center gap-0">
+              {friendStatus !== "received" && (
+                <button
+                  onClick={handleFriendAction}
+                  disabled={!canFriendAction || friendStatus === "friends"}
+                  aria-label={
+                    friendStatus === "sent"
+                      ? "Request sent — tap to cancel"
+                      : friendStatus === "friends"
+                        ? "Already friends"
+                        : "Send friend request"
+                  }
+                  title={
+                    friendStatus === "sent"
+                      ? "Request sent — tap to cancel"
+                      : friendStatus === "friends"
+                        ? "Already friends"
+                        : "Send friend request"
+                  }
+                  className={`flex items-center justify-center gap-1 p-3 rounded-xl transition-colors duration-200 ${!canFriendAction || friendStatus === "friends"
                     ? "text-[#4B5563] cursor-not-allowed"
                     : friendStatus === "sent"
                       ? "text-[#9CA3AF] hover:bg-white/[0.05]"
                       : "text-emerald-400 hover:bg-white/[0.05]"
-                }`}
-              >
-                {friendStatus === "none" && <UserPlus size={20} />}
-                {friendStatus === "sent" && (
-                  <>
-                    <Clock size={17} />
-                    <span className="text-[10px] font-semibold">Sent</span>
-                  </>
-                )}
-                {friendStatus === "friends" && (
-                  <>
-                    <Check size={17} />
-                    <span className="text-[10px] font-semibold">Friends</span>
-                  </>
-                )}
-              </button>
-            )}
-            <button
-              onClick={() => {
-                setReportError("");
-                setReportSuccess("");
-                setIsReportModalOpen(true);
-              }}
-              disabled={conversationId === null}
-              className={`flex items-center justify-center p-3 rounded-xl transition-colors duration-200 ${
-                conversationId !== null ? "text-red-400 hover:bg-white/[0.05]" : "text-[#4B5563] cursor-not-allowed"
-              }`}
-            >
-              <svg fill="currentColor" viewBox="0 0 20 20" className="w-5 h-5">
-                <path fillRule="evenodd" d="M3 6a3 3 0 013-3h10a1 1 0 01.8 1.6L14.25 8l2.55 3.4A1 1 0 0116 13H6a1 1 0 00-1 1v3a1 1 0 11-2 0V6z" clipRule="evenodd" />
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        {/* Network Status Banners */}
-        {connectionStatus === "reconnecting" && (
-          <div className="shrink-0 bg-yellow-500/10 border-b border-yellow-500/20 text-yellow-400 text-xs text-center py-2 flex items-center justify-center gap-2">
-            <svg className="animate-spin h-3.5 w-3.5 text-yellow-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-            </svg>
-            Reconnecting...
-          </div>
-        )}
-        {connectionStatus === "disconnected" && (
-          <div className="shrink-0 bg-red-500/10 border-b border-red-500/20 text-red-400 text-xs text-center py-2 flex items-center justify-center gap-2">
-            Connection lost.
-            <button
-              onClick={() => {
-                setConnectionStatus("reconnecting");
-                socketRef.current?.connect();
-              }}
-              className="ml-1 underline font-semibold hover:text-red-300"
-            >
-              Retry
-            </button>
-          </div>
-        )}
-
-        <div className={`shrink-0 flex items-center justify-center gap-2 px-6 py-2.5 border-b text-xs font-semibold tracking-widest uppercase transition-colors duration-300 min-h-[36px]
-          ${!localEnded && isActive
-            ? "bg-emerald-500/5 border-emerald-500/10 text-emerald-500"
-            : "bg-red-500/5 border-red-500/10 text-red-400"}`}>
-          <span className={`w-1.5 h-1.5 rounded-full inline-block ${!localEnded && isActive ? "bg-emerald-500 animate-pulse" : "bg-red-400"}`} />
-          {localEnded ? "You ended the chat" : (isActive ? `Connected to ${partnerNickname || "a stranger"}` : "Partner disconnected")}
-        </div>
-
-        {/* Incoming friend request */}
-        {friendStatus === "received" && isActive && !localEnded && (
-          <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 bg-emerald-500/[0.06] border-b border-emerald-500/15">
-            <p className="flex-1 text-xs text-[#9CA3AF] leading-snug">
-              <span className="font-semibold text-white">{partnerNickname || "Your partner"}</span> wants to be friends
-            </p>
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+                    }`}
+                >
+                  {friendStatus === "none" && <UserPlus size={20} />}
+                  {friendStatus === "sent" && (
+                    <>
+                      <Clock size={17} />
+                      <span className="text-[10px] font-semibold">Sent</span>
+                    </>
+                  )}
+                  {friendStatus === "friends" && (
+                    <>
+                      <Check size={17} />
+                      <span className="text-[10px] font-semibold">Friends</span>
+                    </>
+                  )}
+                </button>
+              )}
               <button
-                onClick={() => respondFriendRequest(false)}
-                className="flex-1 sm:flex-none min-h-[44px] px-4 py-3 rounded-xl bg-white/[0.05] border border-white/[0.08] text-[#D1D5DB] text-xs font-semibold hover:bg-white/[0.09] transition-colors duration-200"
+                onClick={() => {
+                  setReportError("");
+                  setReportSuccess("");
+                  setIsReportModalOpen(true);
+                }}
+                disabled={conversationId === null}
+                className={`flex items-center justify-center p-3 rounded-xl transition-colors duration-200 ${conversationId !== null ? "text-red-400 hover:bg-white/[0.05]" : "text-[#4B5563] cursor-not-allowed"
+                  }`}
               >
-                Decline
-              </button>
-              <button
-                onClick={() => respondFriendRequest(true)}
-                className="flex-1 sm:flex-none min-h-[44px] px-4 py-3 rounded-xl bg-emerald-500 text-[#04110C] text-xs font-semibold hover:bg-emerald-400 transition-colors duration-200"
-              >
-                Accept
+                <svg fill="currentColor" viewBox="0 0 20 20" className="w-5 h-5">
+                  <path fillRule="evenodd" d="M3 6a3 3 0 013-3h10a1 1 0 01.8 1.6L14.25 8l2.55 3.4A1 1 0 0116 13H6a1 1 0 00-1 1v3a1 1 0 11-2 0V6z" clipRule="evenodd" />
+                </svg>
               </button>
             </div>
           </div>
-        )}
 
-        <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} />
+          {/* Network Status Banners */}
+          {connectionStatus === "reconnecting" && (
+            <div className="shrink-0 bg-yellow-500/10 border-b border-yellow-500/20 text-yellow-400 text-xs text-center py-2 flex items-center justify-center gap-2">
+              <svg className="animate-spin h-3.5 w-3.5 text-yellow-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              Reconnecting...
+            </div>
+          )}
+          {connectionStatus === "disconnected" && (
+            <div className="shrink-0 bg-red-500/10 border-b border-red-500/20 text-red-400 text-xs text-center py-2 flex items-center justify-center gap-2">
+              Connection lost.
+              <button
+                onClick={() => {
+                  setConnectionStatus("reconnecting");
+                  socketRef.current?.connect();
+                }}
+                className="ml-1 underline font-semibold hover:text-red-300"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
-        {/* Typing indicator / friend notice (fixed-height slot, no layout jump) */}
-        <div className="shrink-0 px-3 sm:px-6 pb-2 min-h-[32px] flex items-center">
-          {friendNotice ? (
-            <div
-              role="status"
-              title={friendNotice}
-              className={`max-w-full truncate rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors duration-200 ${
-                friendNoticeType === "error"
+          <div className={`shrink-0 flex items-center justify-center gap-2 px-6 py-2.5 border-b text-xs font-semibold tracking-widest uppercase transition-colors duration-300 min-h-[36px]
+          ${!localEnded && isActive
+              ? "bg-emerald-500/5 border-emerald-500/10 text-emerald-500"
+              : "bg-red-500/5 border-red-500/10 text-red-400"}`}>
+            <span className={`w-1.5 h-1.5 rounded-full inline-block ${!localEnded && isActive ? "bg-emerald-500 animate-pulse" : "bg-red-400"}`} />
+            {localEnded ? "You ended the chat" : (isActive ? `Connected to ${partnerNickname || "a stranger"}` : "Partner disconnected")}
+          </div>
+
+          {/* Incoming friend request */}
+          {friendStatus === "received" && isActive && !localEnded && (
+            <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 bg-emerald-500/[0.06] border-b border-emerald-500/15">
+              <p className="flex-1 text-xs text-[#9CA3AF] leading-snug">
+                <span className="font-semibold text-white">{partnerNickname || "Your partner"}</span> wants to be friends
+              </p>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  onClick={() => respondFriendRequest(false)}
+                  className="flex-1 sm:flex-none min-h-[44px] px-4 py-3 rounded-xl bg-white/[0.05] border border-white/[0.08] text-[#D1D5DB] text-xs font-semibold hover:bg-white/[0.09] transition-colors duration-200"
+                >
+                  Decline
+                </button>
+                <button
+                  onClick={() => respondFriendRequest(true)}
+                  className="flex-1 sm:flex-none min-h-[44px] px-4 py-3 rounded-xl bg-emerald-500 text-[#04110C] text-xs font-semibold hover:bg-emerald-400 transition-colors duration-200"
+                >
+                  Accept
+                </button>
+              </div>
+            </div>
+          )}
+
+          <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} />
+
+          {/* Typing indicator / friend notice (fixed-height slot, no layout jump) */}
+          <div className="shrink-0 px-3 sm:px-6 pb-2 min-h-[32px] flex items-center">
+            {friendNotice ? (
+              <div
+                role="status"
+                title={friendNotice}
+                className={`max-w-full truncate rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors duration-200 ${friendNoticeType === "error"
                   ? "bg-red-500/10 border-red-500/20 text-red-400"
                   : friendNoticeType === "success"
                     ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
                     : "bg-white/[0.04] border-white/[0.08] text-[#9CA3AF]"
-              }`}
-            >
-              {friendNotice}
-            </div>
-          ) : (
-            isTyping && isActive && (
-              <div className="flex items-center gap-2 text-emerald-500/80 text-sm font-medium transition-all duration-300">
-                <span>Partner is typing</span>
-                <div className="flex gap-1">
-                  <span className="w-1.5 h-1.5 bg-emerald-500/80 rounded-full animate-bounce" style={{ animationDelay: "0ms" }}></span>
-                  <span className="w-1.5 h-1.5 bg-emerald-500/80 rounded-full animate-bounce" style={{ animationDelay: "150ms" }}></span>
-                  <span className="w-1.5 h-1.5 bg-emerald-500/80 rounded-full animate-bounce" style={{ animationDelay: "300ms" }}></span>
-                </div>
+                  }`}
+              >
+                {friendNotice}
               </div>
-            )
-          )}
-        </div>
+            ) : (
+              isTyping && isActive && (
+                <div className="flex items-center gap-2 text-emerald-500/80 text-sm font-medium transition-all duration-300">
+                  <span>Partner is typing</span>
+                  <div className="flex gap-1">
+                    <span className="w-1.5 h-1.5 bg-emerald-500/80 rounded-full animate-bounce" style={{ animationDelay: "0ms" }}></span>
+                    <span className="w-1.5 h-1.5 bg-emerald-500/80 rounded-full animate-bounce" style={{ animationDelay: "150ms" }}></span>
+                    <span className="w-1.5 h-1.5 bg-emerald-500/80 rounded-full animate-bounce" style={{ animationDelay: "300ms" }}></span>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
 
-        <ChatInputBar
-          input={input}
-          onInputChange={handleInputChange}
-          onKeyDown={handleKeyDown}
-          onSend={sendMessage}
-          onEnd={() => setIsEndModalOpen(true)}
-          onNext={handleNext}
-          isActive={isActive}
-          localEnded={localEnded}
-          insertEmoji={insertEmoji}
-          replyingTo={replyingTo}
-          cancelReply={cancelReply}
-        />
-      </main>
+          <ChatInputBar
+            input={input}
+            onInputChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            onSend={sendMessage}
+            onEnd={() => setIsEndModalOpen(true)}
+            onNext={handleNext}
+            isActive={isActive}
+            localEnded={localEnded}
+            insertEmoji={insertEmoji}
+            replyingTo={replyingTo}
+            cancelReply={cancelReply}
+          />
+        </main>
       </div>{/* end flex row */}
 
       {/* Blocker confirmation modal (for navigation via Back button) */}
@@ -446,12 +476,12 @@ useEffect(() => {
 
       {/* End button confirmation modal */}
       {isEndModalOpen && (
-        <LeaveConfirmModal 
+        <LeaveConfirmModal
           onConfirm={() => {
             setIsEndModalOpen(false);
             handleEnd();
-          }} 
-          onCancel={() => setIsEndModalOpen(false)} 
+          }}
+          onCancel={() => setIsEndModalOpen(false)}
         />
       )}
 
