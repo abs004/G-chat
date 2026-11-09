@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { Heart } from "lucide-react";
 
 // Logical playfield (portrait). The canvas is scaled to fit its container.
+const LOGO_SRC = "/logo.png";
+const LOGO_H = 140;      // logo height in game units (the board is 540 tall)
+const LOGO_ALPHA = 0.28; // 0 = invisible, 1 = fully solid
+
 const W = 360;
 const H = 540;
 
@@ -124,6 +128,13 @@ export default function BrickBreaker({ frozen = false }) {
     if (!canvas || !wrap || !ctx) return undefined;
 
     const coarse = window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
+
+    const logo = new Image();
+    let logoReady = false;
+    logo.onload = () => {
+      logoReady = true;
+    };
+    logo.src = LOGO_SRC;
 
     const g = {
       state: "ready", // ready | playing | paused | cleared | over | won
@@ -452,6 +463,14 @@ export default function BrickBreaker({ frozen = false }) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(s, 0, 0, s, 0, 0);
 
+      if (logoReady && logo.naturalHeight) {
+        const lw = (logo.naturalWidth / logo.naturalHeight) * LOGO_H;
+        ctx.save();
+        ctx.globalAlpha = LOGO_ALPHA;
+        ctx.drawImage(logo, (W - lw) / 2, (H - LOGO_H) / 2, lw, LOGO_H);
+        ctx.restore();
+      }
+
       for (const br of g.bricks) {
         if (br.alive) drawBrick(br);
       }
@@ -660,7 +679,7 @@ export default function BrickBreaker({ frozen = false }) {
             WebkitTapHighlightColor: "transparent",
             borderRadius: 16,
             background:
-              "radial-gradient(circle at 50% 0%, rgba(16,185,129,0.10), transparent 60%), #0B0D10",
+              "radial-gradient(circle at 50% 0%, rgba(16,185,129,0.10), transparent 60%), radial-gradient(circle at 50% 50%, rgba(16,185,129,0.08), transparent 42%), #0B0D10",
             boxShadow: "0 0 0 1px rgba(16,185,129,0.35), 0 0 28px rgba(16,185,129,0.10)",
           }}
         />
