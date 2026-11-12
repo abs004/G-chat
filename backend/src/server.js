@@ -6,6 +6,7 @@ import createApp from "./app.js";
 import initSocket from "./sockets/index.js";
 import env from "./config/env.js";
 import { startPrimeTimeNotifier } from "./jobs/primeTimeNotifier.js";
+import { startRsvpReminderScheduler } from "./jobs/rsvpReminder.js";
 
 // ── Startup diagnostic ─────────────────────────────────────────────────────
 // Log which required vars are present so Render logs confirm the correct
@@ -64,6 +65,18 @@ mongoose
     } catch (err) {
       console.error(
         "[PrimeTime] Failed to start scheduler:",
+        err?.message || "unknown error"
+      );
+    }
+
+    // ── Nightly RSVP reminder (10 minutes before 8 PM IST) ──────────────────
+    // Database-backed idempotency, so restarts and overlapping deploys cannot
+    // send the same reminder twice.
+    try {
+      await startRsvpReminderScheduler();
+    } catch (err) {
+      console.error(
+        "[RsvpReminder] Failed to start scheduler:",
         err?.message || "unknown error"
       );
     }
