@@ -10,6 +10,9 @@ import useFriends from "../hooks/useFriends.js";
 import usePushNotifications from "../hooks/usePushNotifications.js";
 import useRsvpStatus from "../hooks/useRsvpStatus.js";
 
+// Mirrors RSVP_PUSH_MIN_COUNT in the backend session config.
+const RSVP_JOINING_MIN_COUNT = 3;
+
 function AmbientDots() {
 
   const dots = [
@@ -525,7 +528,7 @@ function SessionStatusPanel({
           {showTonight ? (
             <>
               Tonight 8 PM
-              {rsvpCount > 0 && (
+              {rsvpCount >= RSVP_JOINING_MIN_COUNT && (
                 <>
                   {" · "}
                   <span className="text-emerald-400 font-medium">
