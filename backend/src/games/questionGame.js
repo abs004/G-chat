@@ -101,6 +101,13 @@ const emitQuestion = (state) => {
     serverTime: Date.now(),
   };
 
+  // Only the round that transitioned out of the chosen topic carries this,
+  // so clients show the notice once instead of on every following question.
+  if (state.current.topicExhausted) {
+    payload.topicExhausted = true;
+    payload.exhaustedTopicLabel = state.current.exhaustedTopicLabel;
+  }
+
   for (const playerId of state.players) {
     emitToUser(playerId, eventName("question"), payload);
   }
@@ -161,7 +168,7 @@ const allowedTiersFor = (state) => {
 const startRound = (state) => {
   const askedToUserId = state.players[state.roundsPlayed % 2];
 
-  const question = pickQuestion({
+  const { question, fellBack, fromTopicLabel } = pickQuestion({
     topic: state.topic,
     allowedTiers: allowedTiersFor(state),
     excludeIds: state.askedIds,
@@ -172,6 +179,11 @@ const startRound = (state) => {
     return false;
   }
 
+  // Once the chosen topic runs dry the rest of the game stays on random
+  // topics (state.topic === null), so later rounds cannot silently switch back.
+  const topicExhausted = fellBack && state.topic !== null;
+  if (topicExhausted) state.topic = null;
+
   state.askedIds.add(question.id);
   state.roundsPlayed += 1;
   state.current = {
@@ -180,6 +192,9 @@ const startRound = (state) => {
     text: question.text,
     topicLabel: topicLabel(question.topic),
     askedToUserId,
+    ...(topicExhausted
+      ? { topicExhausted: true, exhaustedTopicLabel: fromTopicLabel }
+      : {}),
   };
 
   emitState(state);

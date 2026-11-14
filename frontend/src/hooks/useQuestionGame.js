@@ -10,6 +10,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const questionCardKey = (roomId, questionId) => `question:${roomId}:${questionId}`;
 
 /**
+ * Builds the one-off line shown when the chosen topic runs out. Keyed by round
+ * so a snapshot + question event for the same round never duplicates it.
+ */
+const fallbackNoticeCard = (roomId, question) => {
+  if (!question?.topicExhausted || !question.exhaustedTopicLabel) return null;
+
+  return {
+    key: `topic-exhausted:${roomId}:${question.round}`,
+    type: "system",
+    text: `You've covered all ${question.exhaustedTopicLabel} questions. Moving on to random topics.`,
+    createdAt: Date.now(),
+  };
+};
+
+/**
  * Adds (or refreshes) the current question card and makes it the only active
  * one. Any pending invite card becomes "accepted" once the first question is
  * served. Reconnects reuse the same key so the card is not duplicated.
@@ -41,13 +56,28 @@ const upsertQuestionCard = (cards, roomId, question, includeDeep) => {
     createdAt: Date.now(),
   };
 
+  const notice = fallbackNoticeCard(roomId, question);
+  const hasNotice = notice
+    ? settled.some((card) => card.key === notice.key)
+    : true;
+
   if (existing) {
-    return settled.map((card) =>
-      card.key === key ? { ...card, ...nextCard, createdAt: card.createdAt } : card
+    if (hasNotice) {
+      return settled.map((card) =>
+        card.key === key ? { ...card, ...nextCard, createdAt: card.createdAt } : card
+      );
+    }
+
+    // Recovered from a snapshot that arrived without the notice: keep the
+    // system line immediately before the question card it belongs to.
+    return settled.flatMap((card) =>
+      card.key === key
+        ? [notice, { ...card, ...nextCard, createdAt: card.createdAt }]
+        : [card]
     );
   }
 
-  return [...settled, nextCard];
+  return [...settled, ...(hasNotice ? [] : [notice]), nextCard];
 };
 
 const useQuestionGame = ({ conversationId, isActive, localEnded, socket, socketRef }) => {

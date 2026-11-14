@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Gamepad2, Sparkles, X } from "lucide-react";
+import { QUESTION_GAME_RULES } from "../../constants/questionGame.js";
 
 const formatSeconds = (seconds) => {
   if (seconds == null) return "";
@@ -14,7 +15,7 @@ function TopicChip({ active, onClick, children }) {
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold border transition-colors duration-200 ${active
+      className={`min-h-[44px] shrink-0 px-3.5 rounded-full text-xs font-semibold border transition-colors duration-200 ${active
         ? "bg-emerald-500 text-[#04110C] border-emerald-500"
         : "bg-white/[0.04] text-[#D1D5DB] border-white/[0.08] hover:bg-white/[0.08] hover:border-white/[0.14]"
         }`}
@@ -30,6 +31,29 @@ function SystemLine({ text }) {
       <div className="flex-1 h-px bg-white/[0.06]" />
       <span className="text-[0.7rem] text-[#6B7280] font-medium text-center">{text}</span>
       <div className="flex-1 h-px bg-white/[0.06]" />
+    </div>
+  );
+}
+
+function RulesBlock({ includeDeep = false }) {
+  return (
+    <div className="rounded-xl border-l-2 border-emerald-500/50 bg-white/[0.03] px-3 py-2 flex flex-col gap-1.5">
+      <p className="text-xs font-semibold text-emerald-400/90">
+        {QUESTION_GAME_RULES.title}
+      </p>
+      <ol className="flex flex-col gap-0.5 text-xs leading-snug text-[#9CA3AF]">
+        {QUESTION_GAME_RULES.steps.map((step, index) => (
+          <li key={step} className="flex gap-1.5">
+            <span className="tabular-nums text-[#6B7280] shrink-0">{index + 1}.</span>
+            <span className="min-w-0">{step}</span>
+          </li>
+        ))}
+      </ol>
+      {includeDeep && (
+        <p className="text-xs leading-snug text-[#6B7280]">
+          {QUESTION_GAME_RULES.deepNote}
+        </p>
+      )}
     </div>
   );
 }
@@ -80,6 +104,8 @@ function InviteCard({ card, partnerNickname, secondsLeft, onAccept, onDecline, o
           <span className="text-white font-medium">{card.includeDeep ? "on" : "off"}</span>
         </span>
       </div>
+
+      <RulesBlock includeDeep={!!card.includeDeep} />
 
       {isInvitee && pending ? (
         <div className="flex items-center gap-2">
@@ -294,7 +320,7 @@ export function QuestionGameSheet({ open, onClose, topics = [], onSend, partnerN
 
         <div className="flex flex-col gap-2">
           <p className="text-xs font-semibold text-[#9CA3AF]">Topic</p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 sm:flex-wrap sm:overflow-visible sm:mx-0 sm:px-0 sm:pb-0">
             <TopicChip active={selectedTopic === null} onClick={() => setSelectedTopic(null)}>
               Surprise me
             </TopicChip>
@@ -333,6 +359,8 @@ export function QuestionGameSheet({ open, onClose, topics = [], onSend, partnerN
             />
           </span>
         </button>
+
+        <RulesBlock includeDeep={includeDeep} />
 
         <button
           type="button"

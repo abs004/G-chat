@@ -105,6 +105,8 @@ function loadBank() {
 
 const bank = loadBank();
 
+const TOPIC_LABELS = new Map(bank.topics.map((topic) => [topic.id, topic.label]));
+
 /** Public topic list. Returned as copies so callers cannot mutate the bank. */
 export const getTopics = () => bank.topics.map((topic) => ({ ...topic }));
 
@@ -122,7 +124,11 @@ export const isValidTopic = (topicId) =>
  * @param {string|null} options.topic
  * @param {string[]} options.allowedTiers
  * @param {Set<string>} options.excludeIds
- * @returns {{id:string, topic:string, tier:string, text:string}|null}
+ * @returns {{
+ *   question: {id:string, topic:string, tier:string, text:string}|null,
+ *   fellBack: boolean,
+ *   fromTopicLabel: string|null,
+ * }}
  */
 export const pickQuestion = ({ topic = null, allowedTiers = [], excludeIds } = {}) => {
   const tiers = new Set(allowedTiers);
@@ -130,17 +136,27 @@ export const pickQuestion = ({ topic = null, allowedTiers = [], excludeIds } = {
   const eligible = (question) =>
     tiers.has(question.tier) && !excluded.has(question.id);
 
-  let pool = topic ? bank.byTopic.get(topic) || [] : bank.questions;
-  let candidates = pool.filter(eligible);
+  const hasTopic = typeof topic === "string" && topic.length > 0;
+  let candidates = (hasTopic ? bank.byTopic.get(topic) || [] : bank.questions).filter(
+    eligible
+  );
+  let fellBack = false;
 
-  if (candidates.length === 0 && topic) {
+  if (candidates.length === 0 && hasTopic) {
     candidates = bank.questions.filter(eligible);
+    fellBack = true;
   }
 
-  if (candidates.length === 0) return null;
+  if (candidates.length === 0) {
+    return { question: null, fellBack: false, fromTopicLabel: null };
+  }
 
   const picked = candidates[Math.floor(Math.random() * candidates.length)];
-  return { ...picked };
+  return {
+    question: { ...picked },
+    fellBack,
+    fromTopicLabel: fellBack ? TOPIC_LABELS.get(topic) || topic : null,
+  };
 };
 
 export default bank;
