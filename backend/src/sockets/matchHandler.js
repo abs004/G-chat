@@ -5,6 +5,7 @@ import {
   scheduleMessageDeletion,
 } from "../utils/messageCleanup.js";
 import { sendMatchNotification } from "../controllers/pushController.js";
+import { closeRoomGames } from "../games/index.js";
 
 /**
  * In-memory queue of users waiting to be matched.
@@ -355,6 +356,13 @@ const registerMatchHandlers = async (socket, io) => {
     socket.matchEpoch = (socket.matchEpoch || 0) + 1;
     
     if (conversationId) {
+      // In-chat games are ephemeral and must die with the room.
+      closeRoomGames(conversationId, {
+        reason: "partner-left",
+        message: "Your partner left",
+        excludeUserId: socket.userId,
+      });
+
       const conv = await Conversation.findByIdAndUpdate(conversationId, { isActive: false }, { returnDocument: 'after' });
       socket.to(conversationId).emit("partner-disconnected");
 
@@ -447,6 +455,16 @@ const registerMatchHandlers = async (socket, io) => {
 
         if (activeConversation) {
           const roomId = activeConversation._id.toString();
+
+          // Safety net: the game handler already closes on last-socket
+          // disconnect, but this keeps games tied to the conversation's
+          // existing disconnect lifecycle too.
+          closeRoomGames(roomId, {
+            reason: "partner-left",
+            message: "Your partner left",
+            excludeUserId: userId,
+          });
+
           // Notify the partner that the user has truly left
           socket.to(roomId).emit("partner-disconnected");
           console.log(`[Socket] Closed conversation ${roomId} after grace period for ${userId}`);

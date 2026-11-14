@@ -2,10 +2,12 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, UserPlus, Clock, Check } from "lucide-react";
 import useChat from "../hooks/useChat.js";
+import useQuestionGame from "../hooks/useQuestionGame.js";
 import MatchingScreen from "../components/chat/MatchingScreen.jsx";
 import ChatSidebar from "../components/chat/ChatSidebar.jsx";
 import MessageList from "../components/chat/MessageList.jsx";
 import ChatInputBar from "../components/chat/ChatInputBar.jsx";
+import QuestionGameSheet from "../components/chat/QuestionGame.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
@@ -165,12 +167,12 @@ function LeaveConfirmModal({ onConfirm, onCancel }) {
 
 export default function Chat() {
   const {
-    messages, input, setInput, handleInputChange,
+    messages, input, handleInputChange,
     isMatching, isActive, localEnded, isTyping,
     userId, partnerUserId, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, conversationId, sendMessage, handleEnd, handleNext, handleCancelMatch, handleKeyDown,
     insertEmoji, isBlocking, confirmBlocker, cancelBlocker,
     replyingTo, handleReply, cancelReply,
-    connectionStatus, setConnectionStatus, socketRef,
+    connectionStatus, setConnectionStatus, socket, socketRef,
     unsendMessage,
     friendStatus, friendNotice, friendNoticeType, canFriendAction,
     sendFriendRequest, respondFriendRequest, cancelFriendRequest,
@@ -178,6 +180,23 @@ export default function Chat() {
 
   const navigate = useNavigate();
   const { authenticatedFetch } = useAuth();
+
+  const questionGame = useQuestionGame({
+    conversationId,
+    isActive,
+    localEnded,
+    socket,
+    socketRef,
+  });
+
+  const [gameSheetOpen, setGameSheetOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isActive || localEnded) setGameSheetOpen(false);
+  }, [isActive, localEnded]);
+
+  const canPlayGame = isActive && !localEnded && !questionGame.game;
+
   // Matching-screen mini game
   const [gameOpen, setGameOpen] = useState(false);
   const [holdMatched, setHoldMatched] = useState(false);
@@ -422,7 +441,7 @@ export default function Chat() {
             </div>
           )}
 
-          <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} />
+          <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} gameCards={questionGame.cards} gameSecondsLeft={questionGame.secondsLeft} onAcceptInvite={questionGame.acceptInvite} onDeclineInvite={questionGame.declineInvite} onNextQuestion={questionGame.nextQuestion} onEndGame={questionGame.endGame} />
 
           {/* Typing indicator / friend notice (fixed-height slot, no layout jump) */}
           <div className="shrink-0 px-3 sm:px-6 pb-2 min-h-[32px] flex items-center">
@@ -453,6 +472,18 @@ export default function Chat() {
             )}
           </div>
 
+          {questionGame.notice && (
+            <div className="shrink-0 px-3 sm:px-5 pb-1">
+              <button
+                type="button"
+                onClick={questionGame.dismissNotice}
+                className="w-full min-h-[44px] rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-left text-xs font-medium text-red-400 transition-colors hover:bg-red-500/15"
+              >
+                {questionGame.notice.message}
+              </button>
+            </div>
+          )}
+
           <ChatInputBar
             input={input}
             onInputChange={handleInputChange}
@@ -460,6 +491,8 @@ export default function Chat() {
             onSend={sendMessage}
             onEnd={() => setIsEndModalOpen(true)}
             onNext={handleNext}
+            onOpenGame={() => setGameSheetOpen(true)}
+            canPlayGame={canPlayGame}
             isActive={isActive}
             localEnded={localEnded}
             insertEmoji={insertEmoji}
@@ -468,6 +501,14 @@ export default function Chat() {
           />
         </main>
       </div>{/* end flex row */}
+
+      <QuestionGameSheet
+        open={gameSheetOpen && isActive && !localEnded}
+        onClose={() => setGameSheetOpen(false)}
+        topics={questionGame.topics}
+        onSend={questionGame.play}
+        partnerNickname={partnerNickname}
+      />
 
       {/* Blocker confirmation modal (for navigation via Back button) */}
       {isBlocking && (

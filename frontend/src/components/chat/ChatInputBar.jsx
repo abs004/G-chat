@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import Picker from "@emoji-mart/react";
 import data from "@emoji-mart/data";
-import { CornerDownLeft, X } from "lucide-react";
+import { CornerDownLeft, Gamepad2, X } from "lucide-react";
 
 /**
- * The bottom input bar with End, message input, Send, Skip, and Emoji controls.
+ * The bottom input bar with Play, End, message input, Send, and Emoji controls.
  */
-const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, isActive, localEnded, insertEmoji, replyingTo, cancelReply }) => {
+const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, onOpenGame, canPlayGame, isActive, localEnded, insertEmoji, replyingTo, cancelReply }) => {
   const [showPicker, setShowPicker] = useState(false);
 
   const pickerRef = useRef(null);
@@ -88,6 +88,20 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
 
       {/* Button row */}
       <div className="flex items-center gap-2">
+        {/* Question game */}
+        {isActive && !localEnded && canPlayGame && (
+          <button
+            type="button"
+            onClick={onOpenGame}
+            aria-label="Play question game"
+            title="Question game"
+            className="flex items-center justify-center gap-1.5 bg-transparent border border-emerald-500/40 text-emerald-400 rounded-xl px-2.5 sm:px-3.5 min-h-[44px] min-w-[44px] text-xs font-semibold cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0 hover:bg-emerald-500/10 hover:border-emerald-500/70"
+          >
+            <Gamepad2 size={16} />
+            <span className="hidden sm:inline">Play</span>
+          </button>
+        )}
+
         {/* End / Next Toggle */}
         {!localEnded && isActive ? (
           <button
