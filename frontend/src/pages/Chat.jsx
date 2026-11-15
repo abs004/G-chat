@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, UserPlus, Clock, Check } from "lucide-react";
 import useChat from "../hooks/useChat.js";
@@ -11,6 +11,7 @@ import QuestionGameSheet from "../components/chat/QuestionGame.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
+import { markChatCompleted } from "../services/install/pwaInstall.js";
 
 /**
  * Report modal for submitting user reports.
@@ -180,6 +181,26 @@ export default function Chat() {
 
   const navigate = useNavigate();
   const { authenticatedFetch } = useAuth();
+
+  // Install-prompt eligibility only: remember that the user completed a chat.
+  // This is a write-only side effect and does not alter chat behaviour.
+  const hadConversationRef = useRef(false);
+  useEffect(() => {
+    if (conversationId) {
+      hadConversationRef.current = true;
+      return;
+    }
+    if (hadConversationRef.current) {
+      hadConversationRef.current = false;
+      markChatCompleted();
+    }
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (conversationId && (localEnded || !isActive)) {
+      markChatCompleted();
+    }
+  }, [conversationId, localEnded, isActive]);
 
   const questionGame = useQuestionGame({
     conversationId,
