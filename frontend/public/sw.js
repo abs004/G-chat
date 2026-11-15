@@ -1,6 +1,16 @@
 
 /* G-Chat Service Worker */
 
+// Take over as soon as possible: the fetch handler below is network-only and
+// caches nothing, so activating promptly cannot serve stale app code.
+self.addEventListener("install", () => {
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener("push", (event) => {
   let data = {};
 
@@ -71,3 +81,39 @@ self.addEventListener("notificationclick", (event) => {
     })()
   );
 });
+
+// ── Fetch handler ────────────────────────────────────────────────────────────
+// Chrome requires a fetch handler for installability. This one is a pure
+// network pass-through: nothing is cached, and API + realtime socket traffic
+// is explicitly left alone so auth, chats and games behave exactly as before.
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+
+  // Only GET requests can be served from a fetch handler.
+  if (request.method !== "GET") return;
+
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+
+  // Never intercept third-party requests (fonts, CDNs, …).
+  if (url.origin !== self.location.origin) return;
+
+  // Never intercept API or Socket.IO traffic.
+  if (
+    url.pathname === "/api" ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/socket.io" ||
+    url.pathname.startsWith("/socket.io/") ||
+    url.pathname.startsWith("/socket")
+  ) {
+    return;
+  }
+
+  // Network-only. No precache, no runtime cache, no offline fallback.
+  event.respondWith(fetch(request));
+});
+

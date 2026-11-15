@@ -1,6 +1,9 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/global.css'
+// Imported for its side effect: captures `beforeinstallprompt` as early as
+// possible, before the landing page mounts.
+import './services/install/pwaInstall.js'
 import App from './App.jsx'
 
 

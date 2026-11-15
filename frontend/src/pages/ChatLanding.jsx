@@ -2,13 +2,17 @@ import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Menu, X, User, Users, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check } from "lucide-react";
+import { Menu, X, User, Users, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check, Download } from "lucide-react";
 import { getToken } from "../utils/token.js";
 import { API_BASE_URL } from "../constants/config.js";
 import { usePeopleOnline } from "../hooks/usePeopleOnline.js";
 import useFriends from "../hooks/useFriends.js";
 import usePushNotifications from "../hooks/usePushNotifications.js";
 import useRsvpStatus from "../hooks/useRsvpStatus.js";
+import useInstallPrompt from "../hooks/useInstallPrompt.js";
+import InstallBanner from "../components/install/InstallBanner.jsx";
+import InstallInstructionsSheet from "../components/install/InstallInstructionsSheet.jsx";
+import StandaloneNotifyNotice from "../components/install/StandaloneNotifyNotice.jsx";
 
 // Mirrors RSVP_PUSH_MIN_COUNT in the backend session config.
 const RSVP_JOINING_MIN_COUNT = 3;
@@ -599,8 +603,14 @@ export default function ChatLanding() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [installSheetOpen, setInstallSheetOpen] = useState(false);
   const [enablingNotifications, setEnablingNotifications] = useState(false);
   const [pauseAction, setPauseAction] = useState(null);
+  const {
+    menuVisible: installMenuVisible,
+    mode: installMode,
+    promptInstall,
+  } = useInstallPrompt();
   const peopleOnline = usePeopleOnline();
   const { friends } = useFriends();
   const onlineFriends = friends.filter((friend) => friend.online).length;
@@ -720,6 +730,15 @@ export default function ChatLanding() {
     navigate("/login", { replace: true });
   };
 
+  const handleInstallMenu = async () => {
+    setDrawerOpen(false);
+    if (installMode === "ios") {
+      setInstallSheetOpen(true);
+      return;
+    }
+    await promptInstall();
+  };
+
   // Display the user's chosen nickname (single source of truth: AuthContext).
   // Never derive a name from the email. Fall back to a neutral label only when
   // the nickname is not yet available, so we never render undefined/null.
@@ -793,6 +812,15 @@ export default function ChatLanding() {
         </div>
       </header>
 
+      <InstallBanner onIosInstall={() => setInstallSheetOpen(true)} />
+
+      <StandaloneNotifyNotice
+        permission={permission}
+        supported={notificationsSupported}
+        enabling={enablingNotifications}
+        onEnable={handleEnableNotifications}
+      />
+
       {/* Mobile & Desktop Drawer */}
       {drawerOpen && (
         <>
@@ -830,6 +858,16 @@ export default function ChatLanding() {
                 <User size={18} />
                 Profile
               </button>
+
+              {installMenuVisible && (
+                <button
+                  onClick={handleInstallMenu}
+                  className="flex items-center gap-3 w-full min-h-[44px] text-left text-sm text-[#9CA3AF] hover:text-white px-3 py-2.5 rounded-lg hover:bg-white/[0.06] transition-colors border-none bg-transparent cursor-pointer"
+                >
+                  <Download size={18} />
+                  Install app
+                </button>
+              )}
 
               <button
                 onClick={() => { setDrawerOpen(false); navigate("/friends"); }}
@@ -1013,6 +1051,11 @@ export default function ChatLanding() {
           onClose={closeNotificationModal}
         />
       )}
+
+      <InstallInstructionsSheet
+        open={installSheetOpen}
+        onClose={() => setInstallSheetOpen(false)}
+      />
     </div>
   );
 }

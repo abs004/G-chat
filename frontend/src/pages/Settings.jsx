@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Download } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
@@ -8,6 +9,8 @@ import {
   normalizeAvatarOptions,
 } from "../constants/avatarOptions.js";
 import AvatarCreator from "../components/avatar/AvatarCreator.jsx";
+import useInstallPrompt from "../hooks/useInstallPrompt.js";
+import InstallInstructionsSheet from "../components/install/InstallInstructionsSheet.jsx";
 
 function Toast({ message, type }) {
   if (!message) return null;
@@ -43,6 +46,12 @@ export default function Settings() {
   );
   const [isSaving, setIsSaving] = useState(false);
   const [toast, setToast] = useState({ message: "", type: "" });
+  const [installSheetOpen, setInstallSheetOpen] = useState(false);
+  const {
+    menuVisible: installMenuVisible,
+    mode: installMode,
+    promptInstall,
+  } = useInstallPrompt();
 
   const isAvatarDirty =
     draftSeed !== avatarSeed || !areAvatarOptionsEqual(draftOptions, avatarOptions);
@@ -134,6 +143,14 @@ export default function Settings() {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleInstall = async () => {
+    if (installMode === "ios") {
+      setInstallSheetOpen(true);
+      return;
+    }
+    await promptInstall();
   };
 
   return (
@@ -249,7 +266,33 @@ export default function Settings() {
             }
           />
         </section>
+
+        {/* ── Install app ───────────────────────────────────────────────── */}
+        {installMenuVisible && (
+          <section className="flex flex-col gap-4">
+            <div>
+              <h2 className="text-white font-semibold text-base">Install app</h2>
+              <p className="text-[#6B7280] text-xs mt-0.5">
+                Add G-Chat to your home screen for quick access and notifications
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleInstall}
+              className="flex w-full sm:w-auto items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-white font-semibold text-sm px-5 py-3 rounded-xl transition-all duration-200 border-none cursor-pointer shadow-[0_4px_14px_rgba(16,185,129,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+            >
+              <Download size={18} aria-hidden="true" />
+              Install app
+            </button>
+          </section>
+        )}
       </main>
+
+      <InstallInstructionsSheet
+        open={installSheetOpen}
+        onClose={() => setInstallSheetOpen(false)}
+      />
 
       <Toast message={toast.message} type={toast.type} />
       <link rel="preconnect" href="https://fonts.googleapis.com" />
