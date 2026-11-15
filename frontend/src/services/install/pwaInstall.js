@@ -10,17 +10,16 @@
  */
 
 const STORAGE_KEYS = {
-  visits: "gchat_install_visits",
-  visitCountedThisSession: "gchat_install_visit_counted",
   dismissedUntil: "gchat_install_dismissed_until",
   hintDismissedUntil: "gchat_install_hint_dismissed_until",
   bannerShownThisSession: "gchat_install_banner_shown",
-  chatCompleted: "gchat_install_chat_completed",
   standaloneNoticeSeen: "gchat_standalone_notify_notice_seen",
 };
 
-const DISMISS_DAYS = 14;
-const DISMISS_MS = DISMISS_DAYS * 24 * 60 * 60 * 1000;
+// A dismissed banner stays hidden for 24 hours, then may appear again daily
+// until the app is actually installed.
+const DISMISS_HOURS = 24;
+const DISMISS_MS = DISMISS_HOURS * 60 * 60 * 1000;
 
 // The deferred beforeinstallprompt event. It can only be used once.
 let deferredPrompt = null;
@@ -130,21 +129,7 @@ const IN_APP_BROWSER_PATTERN =
 
 const isInAppBrowser = () => IN_APP_BROWSER_PATTERN.test(getUserAgent());
 
-// ── Visit / eligibility tracking ──────────────────────────────────────────────
-
-const readVisitCount = () => {
-  const value = Number.parseInt(readLocal(STORAGE_KEYS.visits) || "0", 10);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-};
-
-/** Counts at most one visit per browser session (tab), never per route. */
-const recordVisitOnce = () => {
-  if (!canUseStorage()) return;
-  if (readSession(STORAGE_KEYS.visitCountedThisSession) === "1") return;
-
-  writeSession(STORAGE_KEYS.visitCountedThisSession, "1");
-  writeLocal(STORAGE_KEYS.visits, String(readVisitCount() + 1));
-};
+// ── Dismissal / session tracking ──────────────────────────────────────────────
 
 const readDismissedUntil = (key) => {
   const raw = Number.parseInt(readLocal(key) || "0", 10);
@@ -157,13 +142,6 @@ export const hasShownInstallBannerThisSession = () =>
 export const markInstallBannerShown = () => {
   bannerShownInMemory = true;
   writeSession(STORAGE_KEYS.bannerShownThisSession, "1");
-};
-
-export const markChatCompleted = () => {
-  if (!canUseStorage()) return;
-  if (readLocal(STORAGE_KEYS.chatCompleted) === "1") return;
-  writeLocal(STORAGE_KEYS.chatCompleted, "1");
-  refresh();
 };
 
 export const hasSeenStandaloneNotifyNotice = () =>
@@ -211,20 +189,15 @@ const buildSnapshot = () => {
     : 0;
   const hintDismissed = hintDismissedUntil > Date.now();
 
-  // Usage gate: show only after a completed chat or on the 2nd visit.
-  // If storage is unavailable, default to not showing anything.
-  const visits = storageOk ? readVisitCount() : 0;
-  const completedChat =
-    storageOk && readLocal(STORAGE_KEYS.chatCompleted) === "1";
-  const usageEligible = completedChat || visits >= 2;
-
-  // The in-app hint is shown immediately (the link usually opens as a first
-  // visit and the user may never come back). Everything else waits for usage.
+  // Eligible from the first visit: as soon as the browser allows installing
+  // (native prompt, iOS Safari, or the in-app hint) and the app is not already
+  // installed. A dismissal only pauses the banner for 24 hours. If storage is
+  // unavailable, default to not showing anything.
   const shouldOfferBanner =
     storageOk &&
     (mode === "inapp"
       ? !hintDismissed
-      : dismissedUntil <= Date.now() && canInstall && usageEligible);
+      : dismissedUntil <= Date.now() && canInstall);
 
   return {
     installed,
@@ -282,7 +255,7 @@ export const promptInstall = async () => {
   }
 };
 
-/** Dismisses the banner for 14 days. The menu item is intentionally kept. */
+/** Dismisses the banner for 24 hours. The menu item is intentionally kept. */
 export const dismissInstallBanner = (mode) => {
   markInstallBannerShown();
   if (canUseStorage()) {
@@ -298,8 +271,6 @@ export const dismissInstallBanner = (mode) => {
 // ── Early event wiring ────────────────────────────────────────────────────────
 
 if (typeof window !== "undefined") {
-  recordVisitOnce();
-
   window.addEventListener("beforeinstallprompt", (event) => {
     // Keep the event so our own Install button can call prompt() instead of
     // letting Chrome show its default mini-infobar.

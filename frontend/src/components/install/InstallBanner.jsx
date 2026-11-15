@@ -11,7 +11,7 @@ import {
  *
  * It lives in normal document flow (never fixed), so it cannot cover the Play
  * button or a chat input. The banner is shown at most once per browser
- * session; dismissing it suppresses it for 14 days but keeps the menu item.
+ * session; dismissing it suppresses it for 24 hours but keeps the menu item.
  */
 export default function InstallBanner({ onIosInstall }) {
   const { shouldOfferBanner, mode, promptInstall, dismissBanner } =

@@ -11,7 +11,7 @@ import {
  *
  * Returns the current install snapshot plus the two actions that make sense
  * for a UI surface: promptInstall() (native Chromium prompt) and
- * dismissBanner() (14-day banner suppression; the menu item stays available).
+ * dismissBanner() (24-hour banner suppression; the menu item stays available).
  */
 export default function useInstallPrompt() {
   const snapshot = useSyncExternalStore(
