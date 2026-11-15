@@ -6,6 +6,7 @@ import { checkBanStatus } from "../utils/banCheck.js";
 import registerMatchHandlers from "./matchHandler.js";
 import registerMessageHandlers from "./messageHandler.js";
 import registerFriendHandlers from "./friendHandler.js";
+import registerGameHandlers from "./gameHandler.js";
 import {
   addUserSocket,
   removeUserSocket,
@@ -155,6 +156,7 @@ const initSocket = (httpServer) => {
     registerMatchHandlers(socket, io);
     registerMessageHandlers(socket, io);
     registerFriendHandlers(socket, io);
+    registerGameHandlers(socket, io);
 
     socket.on("disconnect", () => {
       // ── Remove this socket from the presence tracker ────────────────────

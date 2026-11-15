@@ -548,6 +548,7 @@ const useChat = () => {
     cancelReply,
     connectionStatus,
     setConnectionStatus,
+    socket,
     socketRef,
     // Blocker state for the confirmation modal in Chat.jsx
     isBlocking: blocker.state === "blocked",

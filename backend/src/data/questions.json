@@ -1,0 +1,1102 @@
+{
+  "version": 1,
+  "tiers": [
+    "light",
+    "medium",
+    "deep"
+  ],
+  "topics": [
+    {
+      "id": "beliefs",
+      "label": "Beliefs & Spooky Stuff"
+    },
+    {
+      "id": "college",
+      "label": "College Life"
+    },
+    {
+      "id": "campus",
+      "label": "Campus & Hostel"
+    },
+    {
+      "id": "tech-career",
+      "label": "Tech & Career"
+    },
+    {
+      "id": "food",
+      "label": "Food & Drinks"
+    },
+    {
+      "id": "movies-music",
+      "label": "Movies & Music"
+    },
+    {
+      "id": "quirks",
+      "label": "Habits & Quirks"
+    },
+    {
+      "id": "hypotheticals",
+      "label": "Would You... / What If"
+    },
+    {
+      "id": "feelings",
+      "label": "Feelings & Memories"
+    },
+    {
+      "id": "future",
+      "label": "Dreams & Future"
+    }
+  ],
+  "questions": [
+    {
+      "id": "bel-001",
+      "topic": "beliefs",
+      "tier": "light",
+      "text": "Do you believe in ghosts?"
+    },
+    {
+      "id": "bel-002",
+      "topic": "beliefs",
+      "tier": "light",
+      "text": "Have you ever had a \"that can't be a coincidence\" moment?"
+    },
+    {
+      "id": "bel-003",
+      "topic": "beliefs",
+      "tier": "light",
+      "text": "Which superstition do you secretly follow?"
+    },
+    {
+      "id": "bel-004",
+      "topic": "beliefs",
+      "tier": "medium",
+      "text": "Do you believe in luck, or is it all effort?"
+    },
+    {
+      "id": "bel-005",
+      "topic": "beliefs",
+      "tier": "deep",
+      "text": "Do you think things happen for a reason?"
+    },
+    {
+      "id": "bel-006",
+      "topic": "beliefs",
+      "tier": "light",
+      "text": "Do you believe in horoscopes?"
+    },
+    {
+      "id": "bel-007",
+      "topic": "beliefs",
+      "tier": "light",
+      "text": "Have you ever been to a place that felt haunted?"
+    },
+    {
+      "id": "bel-008",
+      "topic": "beliefs",
+      "tier": "light",
+      "text": "What's the scariest story you've heard from a relative or neighbour?"
+    },
+    {
+      "id": "bel-009",
+      "topic": "beliefs",
+      "tier": "light",
+      "text": "Do you believe in aliens?"
+    },
+    {
+      "id": "bel-010",
+      "topic": "beliefs",
+      "tier": "light",
+      "text": "Do you have a lucky number or lucky colour?"
+    },
+    {
+      "id": "bel-011",
+      "topic": "beliefs",
+      "tier": "medium",
+      "text": "Do you believe in love at first sight?"
+    },
+    {
+      "id": "bel-012",
+      "topic": "beliefs",
+      "tier": "medium",
+      "text": "Do you believe people can really change?"
+    },
+    {
+      "id": "bel-013",
+      "topic": "beliefs",
+      "tier": "medium",
+      "text": "Do you believe in destiny, or do we make our own?"
+    },
+    {
+      "id": "bel-014",
+      "topic": "beliefs",
+      "tier": "medium",
+      "text": "Have you ever had a gut feeling that turned out to be right?"
+    },
+    {
+      "id": "bel-015",
+      "topic": "beliefs",
+      "tier": "medium",
+      "text": "Do you think dreams mean anything?"
+    },
+    {
+      "id": "bel-016",
+      "topic": "beliefs",
+      "tier": "deep",
+      "text": "Do you believe in life after death?"
+    },
+    {
+      "id": "bel-017",
+      "topic": "beliefs",
+      "tier": "deep",
+      "text": "What's something you believe that most of your friends would disagree with?"
+    },
+    {
+      "id": "col-001",
+      "topic": "college",
+      "tier": "light",
+      "text": "What's the most useless thing you've learned in college?"
+    },
+    {
+      "id": "col-002",
+      "topic": "college",
+      "tier": "light",
+      "text": "What's your most embarrassing moment in class?"
+    },
+    {
+      "id": "col-003",
+      "topic": "college",
+      "tier": "medium",
+      "text": "Which subject would you happily never see again?"
+    },
+    {
+      "id": "col-004",
+      "topic": "college",
+      "tier": "medium",
+      "text": "What's something you pretended to understand in a lecture?"
+    },
+    {
+      "id": "col-005",
+      "topic": "college",
+      "tier": "deep",
+      "text": "What's one thing you wish someone had told you before joining college?"
+    },
+    {
+      "id": "col-006",
+      "topic": "college",
+      "tier": "light",
+      "text": "What's the worst excuse you've given for missing a class?"
+    },
+    {
+      "id": "col-007",
+      "topic": "college",
+      "tier": "light",
+      "text": "Have you ever slept through a lecture? Be honest."
+    },
+    {
+      "id": "col-008",
+      "topic": "college",
+      "tier": "light",
+      "text": "What's your survival strategy the night before an exam?"
+    },
+    {
+      "id": "col-009",
+      "topic": "college",
+      "tier": "light",
+      "text": "What's the most random thing you've googled during a lecture?"
+    },
+    {
+      "id": "col-010",
+      "topic": "college",
+      "tier": "light",
+      "text": "Who's the most memorable teacher you've ever had, and why?"
+    },
+    {
+      "id": "col-011",
+      "topic": "college",
+      "tier": "medium",
+      "text": "What's something you studied for hours and forgot immediately?"
+    },
+    {
+      "id": "col-012",
+      "topic": "college",
+      "tier": "medium",
+      "text": "Have you ever bunked a class for something that was totally worth it?"
+    },
+    {
+      "id": "col-013",
+      "topic": "college",
+      "tier": "medium",
+      "text": "What's the biggest difference between what you expected from college and what it's really like?"
+    },
+    {
+      "id": "col-014",
+      "topic": "college",
+      "tier": "medium",
+      "text": "How did you meet your closest friend in college?"
+    },
+    {
+      "id": "col-015",
+      "topic": "college",
+      "tier": "medium",
+      "text": "What's a skill you learned outside class that mattered more than any subject?"
+    },
+    {
+      "id": "col-016",
+      "topic": "college",
+      "tier": "deep",
+      "text": "Do you think your degree is preparing you for what you actually want to do?"
+    },
+    {
+      "id": "col-017",
+      "topic": "college",
+      "tier": "deep",
+      "text": "Have you ever wondered if you chose the wrong branch?"
+    },
+    {
+      "id": "cam-001",
+      "topic": "campus",
+      "tier": "light",
+      "text": "Mess food or canteen food: which side are you on?"
+    },
+    {
+      "id": "cam-002",
+      "topic": "campus",
+      "tier": "light",
+      "text": "What's the best spot on campus that nobody talks about?"
+    },
+    {
+      "id": "cam-003",
+      "topic": "campus",
+      "tier": "light",
+      "text": "What's the weirdest campus rumour you've ever heard?"
+    },
+    {
+      "id": "cam-004",
+      "topic": "campus",
+      "tier": "medium",
+      "text": "What's the funniest thing you've seen happen during an exam?"
+    },
+    {
+      "id": "cam-005",
+      "topic": "campus",
+      "tier": "deep",
+      "text": "Do you feel like you belong here?"
+    },
+    {
+      "id": "cam-006",
+      "topic": "campus",
+      "tier": "light",
+      "text": "What's your favourite place to eat near campus?"
+    },
+    {
+      "id": "cam-007",
+      "topic": "campus",
+      "tier": "light",
+      "text": "What's the most overrated thing about campus life?"
+    },
+    {
+      "id": "cam-008",
+      "topic": "campus",
+      "tier": "light",
+      "text": "What's the funniest notice or circular you've ever seen?"
+    },
+    {
+      "id": "cam-009",
+      "topic": "campus",
+      "tier": "light",
+      "text": "What's your go-to excuse for being late to class?"
+    },
+    {
+      "id": "cam-010",
+      "topic": "campus",
+      "tier": "light",
+      "text": "Which part of campus would you happily move into?"
+    },
+    {
+      "id": "cam-011",
+      "topic": "campus",
+      "tier": "light",
+      "text": "What's the best time of day on campus?"
+    },
+    {
+      "id": "cam-012",
+      "topic": "campus",
+      "tier": "medium",
+      "text": "What's the best thing about your friend circle here?"
+    },
+    {
+      "id": "cam-013",
+      "topic": "campus",
+      "tier": "medium",
+      "text": "What's one rule on campus you think should change?"
+    },
+    {
+      "id": "cam-014",
+      "topic": "campus",
+      "tier": "medium",
+      "text": "What's something you've done here that you'd never have done at home?"
+    },
+    {
+      "id": "cam-015",
+      "topic": "campus",
+      "tier": "medium",
+      "text": "What's your funniest memory from a campus event or fest?"
+    },
+    {
+      "id": "cam-016",
+      "topic": "campus",
+      "tier": "medium",
+      "text": "What's something campus has taught you that classes didn't?"
+    },
+    {
+      "id": "cam-017",
+      "topic": "campus",
+      "tier": "deep",
+      "text": "Have you ever felt lonely even when surrounded by people on campus?"
+    },
+    {
+      "id": "cam-018",
+      "topic": "campus",
+      "tier": "deep",
+      "text": "What would you tell yourself on your first day here?"
+    },
+    {
+      "id": "tec-001",
+      "topic": "tech-career",
+      "tier": "light",
+      "text": "What's the first thing you ever built or coded, even if it was terrible?"
+    },
+    {
+      "id": "tec-002",
+      "topic": "tech-career",
+      "tier": "light",
+      "text": "Dark mode or light mode? Defend your choice."
+    },
+    {
+      "id": "tec-003",
+      "topic": "tech-career",
+      "tier": "medium",
+      "text": "What do you actually want to do after graduating, not what you're expected to do?"
+    },
+    {
+      "id": "tec-004",
+      "topic": "tech-career",
+      "tier": "medium",
+      "text": "Does CGPA matter as much as everyone says?"
+    },
+    {
+      "id": "tec-005",
+      "topic": "tech-career",
+      "tier": "deep",
+      "text": "What scares you most about life after college?"
+    },
+    {
+      "id": "tec-006",
+      "topic": "tech-career",
+      "tier": "light",
+      "text": "What's the most annoying bug you've ever spent hours on?"
+    },
+    {
+      "id": "tec-007",
+      "topic": "tech-career",
+      "tier": "light",
+      "text": "What's the app you use every single day?"
+    },
+    {
+      "id": "tec-008",
+      "topic": "tech-career",
+      "tier": "light",
+      "text": "Which programming language did you learn first, and do you still like it?"
+    },
+    {
+      "id": "tec-009",
+      "topic": "tech-career",
+      "tier": "light",
+      "text": "What's the worst tech advice you've ever followed?"
+    },
+    {
+      "id": "tec-010",
+      "topic": "tech-career",
+      "tier": "light",
+      "text": "Are you a late-night coder or strictly a daytime coder?"
+    },
+    {
+      "id": "tec-011",
+      "topic": "tech-career",
+      "tier": "medium",
+      "text": "What's a tech skill you want to learn this year?"
+    },
+    {
+      "id": "tec-012",
+      "topic": "tech-career",
+      "tier": "medium",
+      "text": "Do you prefer building solo projects or working in a team?"
+    },
+    {
+      "id": "tec-013",
+      "topic": "tech-career",
+      "tier": "medium",
+      "text": "Would you rather work at a big company or build your own startup?"
+    },
+    {
+      "id": "tec-014",
+      "topic": "tech-career",
+      "tier": "medium",
+      "text": "Do you think AI will help or hurt your career?"
+    },
+    {
+      "id": "tec-015",
+      "topic": "tech-career",
+      "tier": "medium",
+      "text": "What's a project you're genuinely proud of?"
+    },
+    {
+      "id": "tec-016",
+      "topic": "tech-career",
+      "tier": "deep",
+      "text": "Do you ever feel behind compared to others in tech?"
+    },
+    {
+      "id": "tec-017",
+      "topic": "tech-career",
+      "tier": "deep",
+      "text": "Have you ever felt like an impostor?"
+    },
+    {
+      "id": "foo-001",
+      "topic": "food",
+      "tier": "light",
+      "text": "Tea or coffee?"
+    },
+    {
+      "id": "foo-002",
+      "topic": "food",
+      "tier": "light",
+      "text": "What's the one food you could eat every day?"
+    },
+    {
+      "id": "foo-003",
+      "topic": "food",
+      "tier": "light",
+      "text": "Pineapple on pizza: yes or no?"
+    },
+    {
+      "id": "foo-004",
+      "topic": "food",
+      "tier": "medium",
+      "text": "What's a food you hated as a kid but love now?"
+    },
+    {
+      "id": "foo-005",
+      "topic": "food",
+      "tier": "medium",
+      "text": "What's the best meal you've ever had, and who was it with?"
+    },
+    {
+      "id": "foo-006",
+      "topic": "food",
+      "tier": "light",
+      "text": "Biryani or fried rice?"
+    },
+    {
+      "id": "foo-007",
+      "topic": "food",
+      "tier": "light",
+      "text": "What's your comfort food on a bad day?"
+    },
+    {
+      "id": "foo-008",
+      "topic": "food",
+      "tier": "light",
+      "text": "What's the strangest food combination you actually enjoy?"
+    },
+    {
+      "id": "foo-009",
+      "topic": "food",
+      "tier": "light",
+      "text": "Puttu or appam?"
+    },
+    {
+      "id": "foo-010",
+      "topic": "food",
+      "tier": "light",
+      "text": "What's your go-to midnight snack?"
+    },
+    {
+      "id": "foo-011",
+      "topic": "food",
+      "tier": "medium",
+      "text": "What's the best dish your mother or grandmother makes?"
+    },
+    {
+      "id": "foo-012",
+      "topic": "food",
+      "tier": "medium",
+      "text": "What's a food you refuse to eat no matter what?"
+    },
+    {
+      "id": "foo-013",
+      "topic": "food",
+      "tier": "medium",
+      "text": "What's the best street food you've ever had?"
+    },
+    {
+      "id": "foo-014",
+      "topic": "food",
+      "tier": "medium",
+      "text": "If you could eat only one cuisine for the rest of your life, which would it be?"
+    },
+    {
+      "id": "foo-015",
+      "topic": "food",
+      "tier": "medium",
+      "text": "Can you actually cook? What's your signature dish?"
+    },
+    {
+      "id": "foo-016",
+      "topic": "food",
+      "tier": "deep",
+      "text": "What's a meal you associate with an important moment in your life?"
+    },
+    {
+      "id": "mov-001",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "What's a Malayalam movie everyone should watch?"
+    },
+    {
+      "id": "mov-002",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "What song has been stuck in your head lately?"
+    },
+    {
+      "id": "mov-003",
+      "topic": "movies-music",
+      "tier": "medium",
+      "text": "What's a movie you've watched more than five times?"
+    },
+    {
+      "id": "mov-004",
+      "topic": "movies-music",
+      "tier": "medium",
+      "text": "What's a song that takes you back to a specific moment?"
+    },
+    {
+      "id": "mov-005",
+      "topic": "movies-music",
+      "tier": "deep",
+      "text": "What's a movie or song that made you cry?"
+    },
+    {
+      "id": "mov-006",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "Mohanlal or Mammootty?"
+    },
+    {
+      "id": "mov-007",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "What's a movie you can quote from start to finish?"
+    },
+    {
+      "id": "mov-008",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "What's your most-played song this year?"
+    },
+    {
+      "id": "mov-009",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "What's a song you're embarrassed to admit you like?"
+    },
+    {
+      "id": "mov-010",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "Which movie character do you relate to the most?"
+    },
+    {
+      "id": "mov-011",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "What's the last series or movie you binge-watched?"
+    },
+    {
+      "id": "mov-012",
+      "topic": "movies-music",
+      "tier": "light",
+      "text": "What was the first movie you watched in a theatre?"
+    },
+    {
+      "id": "mov-013",
+      "topic": "movies-music",
+      "tier": "medium",
+      "text": "What's a movie everyone loves that you didn't enjoy?"
+    },
+    {
+      "id": "mov-014",
+      "topic": "movies-music",
+      "tier": "medium",
+      "text": "What song would you want playing at your graduation?"
+    },
+    {
+      "id": "mov-015",
+      "topic": "movies-music",
+      "tier": "medium",
+      "text": "What's the best film you've seen this year?"
+    },
+    {
+      "id": "mov-016",
+      "topic": "movies-music",
+      "tier": "medium",
+      "text": "What's an album or playlist you can listen to on repeat for hours?"
+    },
+    {
+      "id": "mov-017",
+      "topic": "movies-music",
+      "tier": "medium",
+      "text": "Which song gives you instant motivation?"
+    },
+    {
+      "id": "mov-018",
+      "topic": "movies-music",
+      "tier": "deep",
+      "text": "What's a song that reminds you of someone you miss?"
+    },
+    {
+      "id": "mov-019",
+      "topic": "movies-music",
+      "tier": "deep",
+      "text": "Which film changed the way you think about something?"
+    },
+    {
+      "id": "qui-001",
+      "topic": "quirks",
+      "tier": "light",
+      "text": "Night owl or morning person?"
+    },
+    {
+      "id": "qui-002",
+      "topic": "quirks",
+      "tier": "light",
+      "text": "What's a small thing that annoys you far more than it should?"
+    },
+    {
+      "id": "qui-003",
+      "topic": "quirks",
+      "tier": "medium",
+      "text": "What's a habit you want to quit but can't?"
+    },
+    {
+      "id": "qui-004",
+      "topic": "quirks",
+      "tier": "medium",
+      "text": "What's something you pretend to like but don't?"
+    },
+    {
+      "id": "qui-005",
+      "topic": "quirks",
+      "tier": "medium",
+      "text": "What's the last thing that made you laugh until it hurt?"
+    },
+    {
+      "id": "qui-006",
+      "topic": "quirks",
+      "tier": "light",
+      "text": "Do you talk to yourself?"
+    },
+    {
+      "id": "qui-007",
+      "topic": "quirks",
+      "tier": "light",
+      "text": "What's your most irrational fear?"
+    },
+    {
+      "id": "qui-008",
+      "topic": "quirks",
+      "tier": "light",
+      "text": "What's the oddest thing you collect or keep?"
+    },
+    {
+      "id": "qui-009",
+      "topic": "quirks",
+      "tier": "light",
+      "text": "Do you sing in the shower?"
+    },
+    {
+      "id": "qui-010",
+      "topic": "quirks",
+      "tier": "light",
+      "text": "What's your biggest procrastination habit?"
+    },
+    {
+      "id": "qui-011",
+      "topic": "quirks",
+      "tier": "medium",
+      "text": "What's a quirk of yours that your friends find funny?"
+    },
+    {
+      "id": "qui-012",
+      "topic": "quirks",
+      "tier": "medium",
+      "text": "What do you do when you're nervous?"
+    },
+    {
+      "id": "qui-013",
+      "topic": "quirks",
+      "tier": "medium",
+      "text": "What's your most useless talent?"
+    },
+    {
+      "id": "qui-014",
+      "topic": "quirks",
+      "tier": "medium",
+      "text": "What's a weird thing you did as a kid that you still think about?"
+    },
+    {
+      "id": "qui-015",
+      "topic": "quirks",
+      "tier": "deep",
+      "text": "What's something about you that people often misunderstand?"
+    },
+    {
+      "id": "qui-016",
+      "topic": "quirks",
+      "tier": "deep",
+      "text": "What's a flaw of yours that you've learned to live with?"
+    },
+    {
+      "id": "hyp-001",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "Would you rather have unlimited free biryani or unlimited free data?"
+    },
+    {
+      "id": "hyp-002",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "If you could have dinner with anyone, alive or dead, who would it be?"
+    },
+    {
+      "id": "hyp-003",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "What's the most useless but funny superpower you can think of?"
+    },
+    {
+      "id": "hyp-004",
+      "topic": "hypotheticals",
+      "tier": "medium",
+      "text": "If you could skip one year of your life, which would it be?"
+    },
+    {
+      "id": "hyp-005",
+      "topic": "hypotheticals",
+      "tier": "medium",
+      "text": "If you could relive one day, which one would you pick?"
+    },
+    {
+      "id": "hyp-006",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "If you could instantly master any skill, what would it be?"
+    },
+    {
+      "id": "hyp-007",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "If you could live in any fictional world, which one would you pick?"
+    },
+    {
+      "id": "hyp-008",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "If you could swap lives with someone for a day, who would it be?"
+    },
+    {
+      "id": "hyp-009",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "If you could teleport anywhere right now, where would you go?"
+    },
+    {
+      "id": "hyp-010",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "If you were invisible for a day, what would you do?"
+    },
+    {
+      "id": "hyp-011",
+      "topic": "hypotheticals",
+      "tier": "light",
+      "text": "Would you rather have a rewind button or a pause button for your life?"
+    },
+    {
+      "id": "hyp-012",
+      "topic": "hypotheticals",
+      "tier": "medium",
+      "text": "If you could talk to your younger self, what would you say?"
+    },
+    {
+      "id": "hyp-013",
+      "topic": "hypotheticals",
+      "tier": "medium",
+      "text": "If you could ask your future self one question, what would it be?"
+    },
+    {
+      "id": "hyp-014",
+      "topic": "hypotheticals",
+      "tier": "medium",
+      "text": "If you won ₹10 crore tomorrow, what's the first thing you'd do?"
+    },
+    {
+      "id": "hyp-015",
+      "topic": "hypotheticals",
+      "tier": "medium",
+      "text": "Would you rather be extremely famous or extremely wealthy but unknown?"
+    },
+    {
+      "id": "hyp-016",
+      "topic": "hypotheticals",
+      "tier": "medium",
+      "text": "If you had to give a five-minute talk on any topic, what would it be?"
+    },
+    {
+      "id": "hyp-017",
+      "topic": "hypotheticals",
+      "tier": "deep",
+      "text": "Would you rather live a safe, comfortable life or a risky, exciting one?"
+    },
+    {
+      "id": "hyp-018",
+      "topic": "hypotheticals",
+      "tier": "deep",
+      "text": "If you could erase one memory, would you?"
+    },
+    {
+      "id": "fee-001",
+      "topic": "feelings",
+      "tier": "light",
+      "text": "What's the last thing that made you really happy?"
+    },
+    {
+      "id": "fee-002",
+      "topic": "feelings",
+      "tier": "medium",
+      "text": "When was the last time you felt really proud of yourself?"
+    },
+    {
+      "id": "fee-003",
+      "topic": "feelings",
+      "tier": "medium",
+      "text": "What's something that always cheers you up?"
+    },
+    {
+      "id": "fee-004",
+      "topic": "feelings",
+      "tier": "deep",
+      "text": "When was the last time you cried, and why?"
+    },
+    {
+      "id": "fee-005",
+      "topic": "feelings",
+      "tier": "deep",
+      "text": "What do you worry about at 2 AM?"
+    },
+    {
+      "id": "fee-006",
+      "topic": "feelings",
+      "tier": "deep",
+      "text": "What's something you've never told anyone at college?"
+    },
+    {
+      "id": "fee-007",
+      "topic": "feelings",
+      "tier": "light",
+      "text": "What's a small thing that made your day recently?"
+    },
+    {
+      "id": "fee-008",
+      "topic": "feelings",
+      "tier": "light",
+      "text": "What's your favourite way to relax?"
+    },
+    {
+      "id": "fee-009",
+      "topic": "feelings",
+      "tier": "light",
+      "text": "What song or smell instantly puts you in a good mood?"
+    },
+    {
+      "id": "fee-010",
+      "topic": "feelings",
+      "tier": "light",
+      "text": "What's something you're looking forward to this week?"
+    },
+    {
+      "id": "fee-011",
+      "topic": "feelings",
+      "tier": "light",
+      "text": "What's the kindest thing a stranger has ever done for you?"
+    },
+    {
+      "id": "fee-012",
+      "topic": "feelings",
+      "tier": "medium",
+      "text": "What's something you're grateful for but rarely say out loud?"
+    },
+    {
+      "id": "fee-013",
+      "topic": "feelings",
+      "tier": "medium",
+      "text": "Who's the one person you can always count on?"
+    },
+    {
+      "id": "fee-014",
+      "topic": "feelings",
+      "tier": "medium",
+      "text": "When was the last time you felt really nervous?"
+    },
+    {
+      "id": "fee-015",
+      "topic": "feelings",
+      "tier": "medium",
+      "text": "What's your happiest childhood memory?"
+    },
+    {
+      "id": "fee-016",
+      "topic": "feelings",
+      "tier": "medium",
+      "text": "What do you do when you feel stressed?"
+    },
+    {
+      "id": "fee-017",
+      "topic": "feelings",
+      "tier": "medium",
+      "text": "What's a compliment you still remember?"
+    },
+    {
+      "id": "fee-018",
+      "topic": "feelings",
+      "tier": "deep",
+      "text": "What's something you wish people understood about you?"
+    },
+    {
+      "id": "fee-019",
+      "topic": "feelings",
+      "tier": "deep",
+      "text": "When do you feel most lonely?"
+    },
+    {
+      "id": "fut-001",
+      "topic": "future",
+      "tier": "light",
+      "text": "Where do you want to be in five years?"
+    },
+    {
+      "id": "fut-002",
+      "topic": "future",
+      "tier": "medium",
+      "text": "What's one thing you want to do before you turn 30?"
+    },
+    {
+      "id": "fut-003",
+      "topic": "future",
+      "tier": "medium",
+      "text": "What would you do if money and failure weren't a concern?"
+    },
+    {
+      "id": "fut-004",
+      "topic": "future",
+      "tier": "deep",
+      "text": "What's a dream you're scared to chase?"
+    },
+    {
+      "id": "fut-005",
+      "topic": "future",
+      "tier": "light",
+      "text": "What's one place you absolutely want to visit someday?"
+    },
+    {
+      "id": "fut-006",
+      "topic": "future",
+      "tier": "light",
+      "text": "What's your dream job, ignoring salary?"
+    },
+    {
+      "id": "fut-007",
+      "topic": "future",
+      "tier": "light",
+      "text": "What's one thing you want to learn in the next year?"
+    },
+    {
+      "id": "fut-008",
+      "topic": "future",
+      "tier": "light",
+      "text": "Would you rather settle in Kerala, another Indian city, or abroad?"
+    },
+    {
+      "id": "fut-009",
+      "topic": "future",
+      "tier": "light",
+      "text": "What's a small goal you want to achieve this month?"
+    },
+    {
+      "id": "fut-010",
+      "topic": "future",
+      "tier": "light",
+      "text": "What's one thing you'd love to own someday?"
+    },
+    {
+      "id": "fut-011",
+      "topic": "future",
+      "tier": "medium",
+      "text": "What's your biggest goal for the next year?"
+    },
+    {
+      "id": "fut-012",
+      "topic": "future",
+      "tier": "medium",
+      "text": "What kind of person do you want to be in ten years?"
+    },
+    {
+      "id": "fut-013",
+      "topic": "future",
+      "tier": "medium",
+      "text": "What would your perfect day look like in the future?"
+    },
+    {
+      "id": "fut-014",
+      "topic": "future",
+      "tier": "medium",
+      "text": "What's something you want to do that nobody in your family has done?"
+    },
+    {
+      "id": "fut-015",
+      "topic": "future",
+      "tier": "medium",
+      "text": "What's one thing you'd regret not trying?"
+    },
+    {
+      "id": "fut-016",
+      "topic": "future",
+      "tier": "deep",
+      "text": "What do you want people to remember you for?"
+    },
+    {
+      "id": "fut-017",
+      "topic": "future",
+      "tier": "deep",
+      "text": "What does a successful life mean to you?"
+    },
+    {
+      "id": "fut-018",
+      "topic": "future",
+      "tier": "deep",
+      "text": "What's something you want to prove to yourself?"
+    }
+  ]
+}

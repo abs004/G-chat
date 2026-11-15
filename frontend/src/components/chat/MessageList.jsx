@@ -1,16 +1,53 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import MessageBubble from "./MessageBubble.jsx";
+import { QuestionGameCard } from "./QuestionGame.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 
 /**
- * Scrollable message list with typing indicator.
+ * Scrollable message list with typing indicator and in-stream game cards.
  */
-const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, onReply, unsendMessage }) => {
+const MessageList = ({
+  messages,
+  userId,
+  isActive,
+  isTyping,
+  partnerAvatarSeed,
+  partnerAvatarOptions,
+  partnerNickname,
+  onReply,
+  unsendMessage,
+  gameCards = [],
+  gameSecondsLeft = null,
+  onAcceptInvite,
+  onDeclineInvite,
+  onNextQuestion,
+  onEndGame,
+}) => {
   const bottomRef = useRef(null);
+
+  const timeline = useMemo(() => {
+    const items = messages.map((message) => ({
+      kind: "message",
+      key: `message:${message._id}`,
+      at: message.createdAt ? new Date(message.createdAt).getTime() : 0,
+      message,
+    }));
+
+    for (const card of gameCards) {
+      items.push({
+        kind: "game",
+        key: card.key,
+        at: card.createdAt || 0,
+        card,
+      });
+    }
+
+    return items.sort((a, b) => a.at - b.at);
+  }, [messages, gameCards]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [timeline]);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-6 py-4 flex flex-col gap-3"
@@ -24,18 +61,37 @@ const MessageList = ({ messages, userId, isActive, isTyping, partnerAvatarSeed, 
         </div>
       )}
 
-      {messages.map((msg, index) => {
+      {timeline.map((item, index) => {
+        if (item.kind === "game") {
+          return (
+            <QuestionGameCard
+              key={item.key}
+              card={item.card}
+              userId={userId}
+              partnerNickname={partnerNickname}
+              secondsLeft={gameSecondsLeft}
+              onAccept={onAcceptInvite}
+              onDecline={onDeclineInvite}
+              onNext={onNextQuestion}
+              onEnd={onEndGame}
+            />
+          );
+        }
+
+        const msg = item.message;
         const isOwn = msg.sender?.toString() === userId?.toString();
-        const prev = index > 0 ? messages[index - 1] : null;
-        const prevIsOwn = prev ? prev.sender?.toString() === userId?.toString() : null;
+        const prevItem = index > 0 ? timeline[index - 1] : null;
+        const prevMessage = prevItem?.kind === "message" ? prevItem.message : null;
+        const prevIsOwn = prevMessage
+          ? prevMessage.sender?.toString() === userId?.toString()
+          : null;
         // Show the partner's nickname only on the first incoming message of a
-        // consecutive group: the first message overall, or one that follows the
-        // current user's own message. Consecutive incoming messages stay grouped
-        // because `messages` is reset whenever a new session starts.
-        const showNickname = !isOwn && (!prev || prevIsOwn);
+        // consecutive group. A game card breaks the group just like a message
+        // from the current user would.
+        const showNickname = !isOwn && (!prevMessage || prevIsOwn);
         return (
           <MessageBubble
-            key={msg._id}
+            key={item.key}
             message={msg}
             isOwn={isOwn}
             showNickname={showNickname}
