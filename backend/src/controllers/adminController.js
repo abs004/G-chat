@@ -88,6 +88,16 @@ export const handleGetReportMessages = async (req, res, next) => {
       // Mask on read too, so reports never reveal profanity even for rows
       // stored before masking existed. Idempotent for already-masked text.
       content: maskProfanity(decryptMessage(msg.content)),
+      type: msg.type || "text",
+      gif: msg.type === "gif" && msg.gif?.url
+        ? {
+            url: msg.gif.url,
+            previewUrl: msg.gif.previewUrl || null,
+            width: msg.gif.width || null,
+            height: msg.gif.height || null,
+            provider: msg.gif.provider || null,
+          }
+        : null,
       createdAt: msg.createdAt,
       sender: msg.sender?.email?.split("@")[0] ?? msg.sender,
     }));

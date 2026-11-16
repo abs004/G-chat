@@ -4,6 +4,7 @@ import { sendSuccess } from "../utils/response.js";
 import env from "../config/env.js";
 import Report from "../models/Report.js";
 import Conversation from "../models/Conversation.js";
+import Message from "../models/Message.js";
 import { cancelMessageDeletion } from "../utils/messageCleanup.js";
 import { sendEmail } from "../services/emailService.js";
 import User from "../models/User.js";
@@ -257,13 +258,29 @@ export const handleReport = async (req, res, next) => {
       return res.status(400).json({ message: "This conversation has already been reported" });
     }
 
-    // Create report
+    // Create report. Capture the GIF URLs first: the report must keep the
+    // evidence even if the conversation is later purged.
+    let gifUrls = [];
+    try {
+      const gifMessages = await Message.find({ conversation: conversationId, type: "gif" })
+        .select("gif.url")
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean();
+      gifUrls = [
+        ...new Set(gifMessages.map((msg) => msg.gif?.url).filter(Boolean)),
+      ];
+    } catch (err) {
+      console.error("[Report] Failed to snapshot GIF URLs:", err.message);
+    }
+
     const report = new Report({
       reporter: reporterId,
       reported: reportedUserId,
       conversationId,
       reason,
       description,
+      gifUrls,
     });
     await report.save();
 
