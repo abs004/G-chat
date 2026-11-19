@@ -1,7 +1,7 @@
 import Message from "../models/Message.js";
 import Conversation from "../models/Conversation.js";
 import { decryptMessage } from "../utils/crypto.js";
-import { maskProfanity } from "../utils/nicknameProfanity.js";
+import { maskProfanity } from "../utils/profanity.js";
 
 /**
  * Fetches all messages for a conversation and its active status.

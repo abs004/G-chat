@@ -42,11 +42,22 @@ const env = {
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID?.trim() || "",
   GOOGLE_REQUIRE_HD:
     (process.env.GOOGLE_REQUIRE_HD || "false").trim().toLowerCase() === "true",
+
+  // ── Klipy GIF API ────────────────────────────────────────────────────────
+  // OPTIONAL: missing key disables GIF search (503) but never crashes the
+  // server. This value is only ever read server-side.
+  KLIPY_API_KEY: process.env.KLIPY_API_KEY?.trim() || "",
 };
 
 if (!env.GOOGLE_CLIENT_ID) {
   console.warn(
     "[Startup] GOOGLE_CLIENT_ID is not set — Google sign-in is disabled (POST /google will return 503)."
+  );
+}
+
+if (!env.KLIPY_API_KEY) {
+  console.warn(
+    "[Startup] KLIPY_API_KEY is not set — GIF search is disabled (GET /api/gifs/* will return 503)."
   );
 }
 

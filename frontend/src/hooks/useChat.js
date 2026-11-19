@@ -373,7 +373,7 @@ const useChat = () => {
   const handleReply = useCallback((message) => {
     setReplyingTo({
       messageId: message._id,
-      content: message.content,
+      content: message.type === "gif" ? "GIF" : message.content,
       isOwn: message.sender === userId,
     });
   }, [userId]);
@@ -394,6 +394,33 @@ const useChat = () => {
     setInput("");
     cancelReply();
   }, [input, conversationId, isActive, localEnded, socketRef, replyingTo, cancelReply]);
+
+  /**
+   * Sends a GIF immediately. The server re-validates the URLs against the
+   * Klipy allowlist; the client only forwards the fields the picker received.
+   */
+  const sendGif = useCallback((gif) => {
+    if (!gif?.url || !gif?.previewUrl || !conversationId || !isActive || localEnded) return;
+
+    socketRef.current?.emit("send-message", {
+      conversationId,
+      type: "gif",
+      gif: {
+        url: gif.url,
+        previewUrl: gif.previewUrl,
+        width: gif.width,
+        height: gif.height,
+      },
+      ...(replyingTo ? {
+        replyTo: {
+          messageId: replyingTo.messageId,
+          content: replyingTo.content,
+          senderIsYou: replyingTo.isOwn,
+        }
+      } : {}),
+    });
+    cancelReply();
+  }, [conversationId, isActive, localEnded, socketRef, replyingTo, cancelReply]);
 
   const unsendMessage = useCallback((messageId) => {
     if (!conversationId || !isActive || localEnded) return;
@@ -537,6 +564,7 @@ const useChat = () => {
     cancelFriendRequest,
     handleInputChange,
     sendMessage,
+    sendGif,
     unsendMessage,
     handleEnd,
     handleNext,

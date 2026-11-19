@@ -18,6 +18,20 @@ const messageSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    type: {
+      type: String,
+      enum: ["text", "gif"],
+      default: "text",
+    },
+    // Present only when type === "gif". URLs are validated against the Klipy
+    // media host allowlist in the socket send-message handler.
+    gif: {
+      url: { type: String },
+      previewUrl: { type: String },
+      width: { type: Number },
+      height: { type: Number },
+      provider: { type: String },
+    },
     replyTo: {
       messageId: { type: mongoose.Schema.Types.ObjectId, ref: "Message", default: null },
       content:   { type: String, default: null },

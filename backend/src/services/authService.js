@@ -12,6 +12,7 @@ import {
   normalizeEmail,
 } from "../utils/email.js";
 import { assertLoginNotBanned } from "../utils/banCheck.js";
+import { containsProfanity } from "../utils/profanity.js";
 import googleAuth from "./googleAuth.js";
 
 const SALT_ROUNDS = 10;
@@ -149,10 +150,22 @@ export const buildLoginResponse = (user) => {
     { expiresIn: "7d" }
   );
 
+  const storedNickname = user.nickname || null;
+  // Existing accounts predate the unified nickname filter. Never lock them out:
+  // report the stored name as unset so the client routes them through nickname
+  // setup again, and flag why. The next PATCH /nickname must pass validation.
+  const nicknameNeedsChange = storedNickname
+    ? containsProfanity(storedNickname)
+    : false;
+
   const response = {
     token,
-    nickname: user.nickname || null,
+    nickname: nicknameNeedsChange ? null : storedNickname,
   };
+
+  if (nicknameNeedsChange) {
+    response.nicknameNeedsChange = true;
+  }
 
   if (!user.hasAcceptedTerms) {
     response.hasAcceptedTerms = false;

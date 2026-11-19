@@ -8,6 +8,7 @@ import ChatSidebar from "../components/chat/ChatSidebar.jsx";
 import MessageList from "../components/chat/MessageList.jsx";
 import ChatInputBar from "../components/chat/ChatInputBar.jsx";
 import QuestionGameSheet from "../components/chat/QuestionGame.jsx";
+import GifPickerSheet from "../components/chat/GifPickerSheet.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
@@ -169,7 +170,7 @@ export default function Chat() {
   const {
     messages, input, handleInputChange,
     isMatching, isActive, localEnded, isTyping,
-    userId, partnerUserId, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, conversationId, sendMessage, handleEnd, handleNext, handleCancelMatch, handleKeyDown,
+    userId, partnerUserId, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, conversationId, sendMessage, sendGif, handleEnd, handleNext, handleCancelMatch, handleKeyDown,
     insertEmoji, isBlocking, confirmBlocker, cancelBlocker,
     replyingTo, handleReply, cancelReply,
     connectionStatus, setConnectionStatus, socket, socketRef,
@@ -190,9 +191,13 @@ export default function Chat() {
   });
 
   const [gameSheetOpen, setGameSheetOpen] = useState(false);
+  const [gifSheetOpen, setGifSheetOpen] = useState(false);
 
   useEffect(() => {
-    if (!isActive || localEnded) setGameSheetOpen(false);
+    if (!isActive || localEnded) {
+      setGameSheetOpen(false);
+      setGifSheetOpen(false);
+    }
   }, [isActive, localEnded]);
 
   const canPlayGame = isActive && !localEnded && !questionGame.game;
@@ -492,6 +497,7 @@ export default function Chat() {
             onEnd={() => setIsEndModalOpen(true)}
             onNext={handleNext}
             onOpenGame={() => setGameSheetOpen(true)}
+            onOpenGifs={() => setGifSheetOpen(true)}
             canPlayGame={canPlayGame}
             isActive={isActive}
             localEnded={localEnded}
@@ -508,6 +514,13 @@ export default function Chat() {
         topics={questionGame.topics}
         onSend={questionGame.play}
         partnerNickname={partnerNickname}
+      />
+
+      <GifPickerSheet
+        open={gifSheetOpen && isActive && !localEnded}
+        onClose={() => setGifSheetOpen(false)}
+        onSelect={sendGif}
+        authenticatedFetch={authenticatedFetch}
       />
 
       {/* Blocker confirmation modal (for navigation via Back button) */}

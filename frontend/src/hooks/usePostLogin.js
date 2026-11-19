@@ -26,6 +26,12 @@ export const usePostLogin = () => {
         data.avatarOptions ?? {}
       );
 
+      // An existing nickname that now fails the unified filter is returned as
+      // null with this flag. The setup screen explains why the field is empty.
+      if (data.nicknameNeedsChange) {
+        sessionStorage.setItem("nicknameNeedsChange", "true");
+      }
+
       if (data.hasAcceptedTerms === false) {
         localStorage.setItem("termsAccepted", "false");
         navigate("/terms", { replace: true });

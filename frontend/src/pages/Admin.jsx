@@ -389,7 +389,26 @@ function ChatModal({ conversationId, onClose, authenticatedFetch }) {
           {messages.map((msg) => (
             <div key={msg._id} className="flex flex-col gap-1 bg-white/[0.03] border border-white/[0.06] rounded-xl px-4 py-3">
               <span className="text-[0.65rem] text-[#4B5563] font-mono">{msg.sender}</span>
-              <p className="text-[#E5E7EB] text-sm leading-relaxed break-words">{msg.content}</p>
+              {msg.type === "gif" && msg.gif?.url ? (
+                <div className="flex flex-col gap-1.5">
+                  <img
+                    src={msg.gif.previewUrl || msg.gif.url}
+                    alt="Reported GIF"
+                    loading="lazy"
+                    className="max-h-40 w-auto max-w-full rounded-lg border border-white/[0.08] object-contain"
+                  />
+                  <a
+                    href={msg.gif.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-emerald-400 hover:text-emerald-300 text-xs break-all underline underline-offset-2"
+                  >
+                    {msg.gif.url}
+                  </a>
+                </div>
+              ) : (
+                <p className="text-[#E5E7EB] text-sm leading-relaxed break-words">{msg.content}</p>
+              )}
               <span className="text-[0.6rem] text-[#374151] self-end">{formatDate(msg.createdAt)}</span>
             </div>
           ))}
@@ -472,6 +491,23 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
         {/* Description */}
         {report.description && (
           <p className="text-[#9CA3AF] text-sm leading-relaxed line-clamp-2">{report.description}</p>
+        )}
+
+        {Array.isArray(report.gifUrls) && report.gifUrls.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <p className="text-[#4B5563] text-[0.65rem] font-semibold uppercase tracking-wide">GIF URLs</p>
+            {report.gifUrls.map((url) => (
+              <a
+                key={url}
+                href={url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-emerald-400 hover:text-emerald-300 text-xs break-all underline underline-offset-2"
+              >
+                {url}
+              </a>
+            ))}
+          </div>
         )}
 
         {/* Emails */}

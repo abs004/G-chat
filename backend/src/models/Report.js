@@ -33,6 +33,13 @@ const reportSchema = new Schema({
     type: String,
     maxlength: 500,
   },
+  // Snapshot of GIF URLs from the reported conversation, captured when the
+  // report is filed so the evidence survives even if messages are later
+  // cleaned up.
+  gifUrls: {
+    type: [String],
+    default: [],
+  },
   status: {
     type: String,
     enum: ["pending", "reviewed", "dismissed"],

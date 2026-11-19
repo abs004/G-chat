@@ -1,10 +1,43 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef } from "react";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 import { CornerDownLeft, Trash2 } from "lucide-react";
 
 const SWIPE_THRESHOLD = 60;
 const SWIPE_MAX_TRANSLATE = 40;
+
+/**
+ * Renders a GIF message inside a reserved aspect-ratio box so the timeline does
+ * not shift when the image loads. Falls back to a readable error state.
+ */
+const GifContent = ({ gif }) => {
+  const [failed, setFailed] = useState(false);
+
+  const width = Number(gif?.width) > 0 ? Number(gif.width) : 4;
+  const height = Number(gif?.height) > 0 ? Number(gif.height) : 3;
+
+  return (
+    <div
+      className="relative w-[min(240px,68vw)] max-w-full overflow-hidden rounded-2xl bg-black/40 border border-white/[0.06]"
+      style={{ aspectRatio: `${width} / ${height}` }}
+    >
+      {!gif?.url || failed ? (
+        <div className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs text-[#9CA3AF]">
+          GIF couldn&apos;t load
+        </div>
+      ) : (
+        <img
+          src={gif.url}
+          alt="GIF"
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
+  );
+};
 
 /**
  * A single chat message bubble with reply support.
@@ -148,9 +181,13 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
 
           <div className="flex flex-col">
             <ReplyQuote />
-            <div className="max-w-full min-w-0 px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
-              {message.content}
-            </div>
+            {message.type === "gif" ? (
+              <GifContent gif={message.gif} />
+            ) : (
+              <div className="max-w-full min-w-0 px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
+                {message.content}
+              </div>
+            )}
           </div>
           <span className="text-[0.65rem] text-[#4B5563] px-1">{formatTime(message.createdAt)}</span>
         </div>
@@ -225,9 +262,13 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
             </span>
           )}
           <ReplyQuote />
-          <div className="min-w-0 max-w-full px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.07] text-[#E5E7EB] text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-            {message.content}
-          </div>
+          {message.type === "gif" ? (
+            <GifContent gif={message.gif} />
+          ) : (
+            <div className="min-w-0 max-w-full px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.07] text-[#E5E7EB] text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+              {message.content}
+            </div>
+          )}
         </div>
         <span className="text-[0.65rem] text-[#4B5563] px-1">{formatTime(message.createdAt)}</span>
       </div>

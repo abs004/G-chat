@@ -1,7 +1,32 @@
 import Message from "../models/Message.js";
 import { encryptMessage } from "../utils/crypto.js";
-import { maskProfanity } from "../utils/nicknameProfanity.js";
+import { maskProfanity } from "../utils/profanity.js";
 import { validatePlaintextContent } from "../utils/messageValidation.js";
+import { validateGifAttachment } from "../utils/gifValidation.js";
+import { GIF_MESSAGE_PLACEHOLDER } from "../config/gifs.js";
+
+// Shared send-message rate limit (applies to text and gif messages alike).
+// In-memory and best-effort: it resets on restart, which is fine for a spam
+// guard. Map<userId, timestamps[]>.
+const MESSAGE_RATE_WINDOW_MS = 10 * 1000;
+const MAX_MESSAGES_PER_WINDOW = 30;
+const messageLog = new Map();
+
+const consumeMessageQuota = (userId) => {
+  const now = Date.now();
+  const recent = (messageLog.get(userId) || []).filter(
+    (timestamp) => now - timestamp < MESSAGE_RATE_WINDOW_MS
+  );
+
+  if (recent.length >= MAX_MESSAGES_PER_WINDOW) {
+    messageLog.set(userId, recent);
+    return false;
+  }
+
+  recent.push(now);
+  messageLog.set(userId, recent);
+  return true;
+};
 
 /**
  * Registers the send-message socket event handler for a connected socket.
@@ -20,18 +45,40 @@ const registerMessageHandlers = (socket, io) => {
     socket.to(conversationId).emit("stop-typing");
   });
 
-  socket.on("send-message", async ({ conversationId, content, replyTo } = {}) => {
+  socket.on("send-message", async ({ conversationId, content, replyTo, type, gif } = {}) => {
     if (!conversationId) return;
+
+    // Shared limit for text and gif messages. Checked before any parsing or
+    // database work so GIF spam cannot bypass it.
+    if (!consumeMessageQuota(socket.userId)) {
+      socket.emit("message-error", { message: "You're sending messages too fast" });
+      return;
+    }
+
+    const isGif = type === "gif";
 
     // 1-3. Strip MongoDB operator keys, trim, and reject empty/oversized
     //      content. The 1000-character limit applies to the plaintext *before*
     //      encryption, so encryption overhead can never reject a valid message.
+    //      GIF messages take the attachment path instead, since they carry no
+    //      user-typed text.
     let trimmed;
-    try {
-      trimmed = validatePlaintextContent(content);
-    } catch (err) {
-      socket.emit("message-error", { message: err.message });
-      return;
+    let gifField = null;
+    if (isGif) {
+      try {
+        gifField = validateGifAttachment(gif);
+      } catch (err) {
+        socket.emit("message-error", { message: err.message });
+        return;
+      }
+      trimmed = GIF_MESSAGE_PLACEHOLDER;
+    } else {
+      try {
+        trimmed = validatePlaintextContent(content);
+      } catch (err) {
+        socket.emit("message-error", { message: err.message });
+        return;
+      }
     }
 
     // 4. Mask profanity. The masked text is what gets encrypted, persisted and
@@ -56,6 +103,8 @@ const registerMessageHandlers = (socket, io) => {
         sender:       socket.userId,
         conversation: conversationId,
         content:      encryptMessage(maskedContent),
+        type:         isGif ? "gif" : "text",
+        ...(gifField ? { gif: gifField } : {}),
         ...(replyToField ? { replyTo: { ...replyToField, content: replyToField.content ? encryptMessage(replyToField.content) : null } } : {}),
       });
 
