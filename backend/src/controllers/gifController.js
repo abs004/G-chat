@@ -1,5 +1,5 @@
 import { getTrendingGifs, searchGifs, GifServiceError } from "../services/gifService.js";
-import { hasLocalProfanity, maskProfanity } from "../utils/nicknameProfanity.js";
+import { hasLocalProfanity, maskProfanity } from "../utils/profanity.js";
 import { sendError, sendSuccess } from "../utils/response.js";
 
 const MAX_QUERY_LENGTH = 100;

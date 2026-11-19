@@ -1,10 +1,10 @@
-﻿import { isProfane, ProfanityServiceError } from "./nicknameProfanity.js";
+﻿import { isProfane, ProfanityServiceError } from "./profanity.js";
 
 const NICKNAME_REGEX = /^[a-zA-Z0-9_]+$/;
 const MIN_LENGTH = 3;
 const MAX_LENGTH = 20;
 
-export const PROFANITY_MESSAGE = "Nickname contains inappropriate language.";
+export const PROFANITY_MESSAGE = "That name isn't allowed, please choose another";
 
 /**
  * Shown when the external NO THERI service cannot be reached. We apply a

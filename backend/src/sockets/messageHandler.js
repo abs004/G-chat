@@ -1,6 +1,6 @@
 import Message from "../models/Message.js";
 import { encryptMessage } from "../utils/crypto.js";
-import { maskProfanity } from "../utils/nicknameProfanity.js";
+import { maskProfanity } from "../utils/profanity.js";
 import { validatePlaintextContent } from "../utils/messageValidation.js";
 import { validateGifAttachment } from "../utils/gifValidation.js";
 import { GIF_MESSAGE_PLACEHOLDER } from "../config/gifs.js";

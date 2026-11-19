@@ -5,7 +5,7 @@ import Message from "../models/Message.js";
 import Feedback from "../models/Feedback.js";
 import { scheduleMessageDeletion } from "../utils/messageCleanup.js";
 import { decryptMessage } from "../utils/crypto.js";
-import { maskProfanity } from "../utils/nicknameProfanity.js";
+import { maskProfanity } from "../utils/profanity.js";
 import { getIo } from "../sockets/socketRegistry.js";
 import { cancelInvitesForUser } from "../sockets/friendHandler.js";
 

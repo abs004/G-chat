@@ -45,6 +45,9 @@ export default function AvatarSetup() {
   // Initialize with existing nickname so returning users see their current value
   const [nickname, setNickname] = useState(() => savedNickname || "");
   const [nicknameError, setNicknameError] = useState("");
+  const [nicknameNeedsChange] = useState(
+    () => sessionStorage.getItem("nicknameNeedsChange") === "true"
+  );
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -111,6 +114,7 @@ export default function AvatarSetup() {
         return;
       }
       updateNickname(nickData.nickname);
+      sessionStorage.removeItem("nicknameNeedsChange");
 
       navigate("/chat-landing");
     } catch (err) {
@@ -133,6 +137,12 @@ export default function AvatarSetup() {
             Pick a nickname and build your character. Your chat partner will see both.
           </p>
         </header>
+
+        {nicknameNeedsChange && (
+          <div className="w-full mb-6 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
+            Your previous nickname is no longer allowed. Please choose a new one.
+          </div>
+        )}
 
         {error && (
           <div className="w-full mb-6 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
