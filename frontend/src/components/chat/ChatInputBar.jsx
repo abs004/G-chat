@@ -7,8 +7,8 @@ import { CornerDownLeft, Gamepad2, X } from "lucide-react";
  * The bottom input bar.
  *
  * Left → right: End/Next, Play (question game), message field, GIF, Send.
- * The Play slot is always laid out, even when the button is hidden while a
- * game or invite is active, so the bar never jumps.
+ * While a game or invite is active the Play slot is removed so the message
+ * field expands into it; an ended chat keeps an invisible placeholder.
  */
 const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, onOpenGame, onOpenGifs, canPlayGame, isActive, localEnded, insertEmoji, replyingTo, cancelReply }) => {
   const [showPicker, setShowPicker] = useState(false);
@@ -18,6 +18,8 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
   const inputRef = useRef(null);
 
   const showPlay = Boolean(isActive && !localEnded && canPlayGame);
+  // A live game hides Play entirely so the message field can take its space.
+  const gameInProgress = Boolean(isActive && !localEnded && !canPlayGame);
   const chatDisabled = !isActive || localEnded;
 
   // Close picker on outside click
@@ -121,9 +123,9 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
         )}
 
         {/*
-          Play (question game). The button stays mounted and invisible when a
-          game/invite is active, so its 44px slot is reserved and the row does
-          not jump when it disappears.
+          Play (question game). During a live game the slot is removed so the
+          message field expands into it. Only an ended chat keeps the old
+          invisible placeholder.
         */}
         <button
           type="button"
@@ -133,7 +135,7 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
           aria-hidden={!showPlay}
           aria-label="Play question game"
           title="Question game"
-          className={`flex items-center justify-center gap-1.5 bg-transparent border border-emerald-500/40 text-emerald-400 rounded-xl px-2 sm:px-3.5 min-h-[44px] min-w-[44px] text-xs font-semibold transition-all duration-200 whitespace-nowrap shrink-0 hover:bg-emerald-500/10 hover:border-emerald-500/70 ${showPlay ? "cursor-pointer" : "invisible pointer-events-none"}`}
+          className={`flex items-center justify-center gap-1.5 bg-transparent border border-emerald-500/40 text-emerald-400 rounded-xl px-2 sm:px-3.5 min-h-[44px] min-w-[44px] text-xs font-semibold transition-all duration-200 whitespace-nowrap shrink-0 hover:bg-emerald-500/10 hover:border-emerald-500/70 ${showPlay ? "cursor-pointer" : gameInProgress ? "hidden" : "invisible pointer-events-none"}`}
         >
           <Gamepad2 size={16} />
           <span className="hidden sm:inline">Play</span>
