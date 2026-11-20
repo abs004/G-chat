@@ -4,6 +4,9 @@ import './styles/global.css'
 // Imported for its side effect: captures `beforeinstallprompt` as early as
 // possible, before the landing page mounts.
 import './services/install/pwaInstall.js'
+// Imported for its side effect: preloads the message sound and installs the
+// first-gesture audio unlock before the app mounts.
+import './services/sound/messageSound.js'
 import App from './App.jsx'
 
 

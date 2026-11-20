@@ -3,6 +3,7 @@ import { useNavigate, useBlocker } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useSocket } from "../context/SocketContext.jsx";
 import { fetchMessages } from "../services/api/messageApi.js";
+import { play as playIncomingMessageSound } from "../services/sound/messageSound.js";
 
 /**
  * useChat encapsulates the entire chat session state and socket event wiring.
@@ -14,6 +15,16 @@ const useChat = () => {
   const { socketRef, socket } = useSocket();
 
   const inputRef = useRef(null);
+
+  // Set only after fetchMessages() resolves for the current conversation.
+  // Live receive-message events that arrive earlier (fresh match, reconnect,
+  // reload) must not play a sound, because they are history/state sync rather
+  // than a new message the user is present for.
+  const historyLoadedRef = useRef(false);
+  // Keeps the socket handler reading the latest user id without re-registering
+  // the whole listener set.
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
 
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -54,6 +65,7 @@ const useChat = () => {
 
   // ── Load message history when a match is found ───────────────────────────
   const loadHistory = useCallback(async (convId, liveMatch = false) => {
+    historyLoadedRef.current = false;
     try {
       const { messages: history, isActive: active } =
         await fetchMessages(convId, authenticatedFetch);
@@ -64,6 +76,8 @@ const useChat = () => {
       if (!liveMatch) {
         setIsActive(active);
       }
+      // Only now can a receive-message event be treated as a live arrival.
+      historyLoadedRef.current = true;
     } catch (err) {
       console.error("[useChat] Failed to load history:", err.message);
     }
@@ -126,10 +140,23 @@ const useChat = () => {
       setIsActive(true);
       // Pass liveMatch=true so loadHistory won't overwrite isActive=true
       // with a stale server value while the conversation is actively in progress.
+      historyLoadedRef.current = false;
       loadHistory(convId, true);
     };
 
     const onReceiveMessage = (message) => {
+      const senderId = message?.sender?.toString();
+      const currentUserId = userIdRef.current?.toString();
+      const isFromPartner = Boolean(senderId) && senderId !== currentUserId;
+      // Only real chat messages (text/GIF). System lines and game cards are
+      // separate events, but this keeps them silent if one ever shares a path.
+      const isChatMessage =
+        !message?.type || message.type === "text" || message.type === "gif";
+
+      if (historyLoadedRef.current && isFromPartner && isChatMessage) {
+        playIncomingMessageSound();
+      }
+
       setMessages((prev) => [...prev, message]);
     };
 
@@ -432,6 +459,7 @@ const useChat = () => {
 
   const handleEnd = useCallback(() => {
     emitLeaveChat(conversationIdRef.current);
+    historyLoadedRef.current = false;
     setLocalEnded(true);
     setPartnerNickname(null);
     resetFriendState();
@@ -440,6 +468,7 @@ const useChat = () => {
   const handleCancelMatch = useCallback(() => {
     cancelledRef.current = true;
     emitLeaveChat(null);
+    historyLoadedRef.current = false;
     setIsMatching(false);
     isMatchingRef.current = false;
     setLocalEnded(false);
@@ -453,6 +482,7 @@ const useChat = () => {
   const handleNext = useCallback(() => {
     cancelledRef.current = false;
     emitLeaveChat(conversationIdRef.current);
+    historyLoadedRef.current = false;
     setConversationId(null);
     setPartnerUserId(null);
     setPartnerAvatarSeed(null);

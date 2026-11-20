@@ -10,6 +10,7 @@ import {
 } from "../constants/avatarOptions.js";
 import AvatarCreator from "../components/avatar/AvatarCreator.jsx";
 import useInstallPrompt from "../hooks/useInstallPrompt.js";
+import useMessageSoundSetting from "../hooks/useMessageSoundSetting.js";
 import InstallInstructionsSheet from "../components/install/InstallInstructionsSheet.jsx";
 
 function Toast({ message, type }) {
@@ -52,6 +53,8 @@ export default function Settings() {
     mode: installMode,
     promptInstall,
   } = useInstallPrompt();
+  const { enabled: messageSoundsEnabled, setEnabled: setMessageSoundsEnabled } =
+    useMessageSoundSetting();
 
   const isAvatarDirty =
     draftSeed !== avatarSeed || !areAvatarOptionsEqual(draftOptions, avatarOptions);
@@ -265,6 +268,43 @@ export default function Settings() {
               </button>
             }
           />
+        </section>
+
+        {/* ── Sound preferences ─────────────────────────────────────────── */}
+        <section className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-white font-semibold text-base">Sounds</h2>
+            <p className="text-[#6B7280] text-xs mt-0.5">
+              Choose whether new messages play a sound
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={messageSoundsEnabled}
+            aria-label="Message sounds"
+            onClick={() => setMessageSoundsEnabled(!messageSoundsEnabled)}
+            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.06] transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+          >
+            <span className="flex flex-col">
+              <span className="text-sm font-semibold text-white">Message sounds</span>
+              <span className="text-[0.7rem] text-[#6B7280]">
+                Play a short sound when a new message arrives
+              </span>
+            </span>
+            <span
+              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                messageSoundsEnabled ? "bg-emerald-500" : "bg-white/[0.12]"
+              }`}
+            >
+              <span
+                className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-transform ${
+                  messageSoundsEnabled ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </span>
+          </button>
         </section>
 
         {/* ── Install app ───────────────────────────────────────────────── */}
