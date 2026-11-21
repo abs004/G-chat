@@ -61,6 +61,12 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // When true, the user is hidden from friends' online indicators and no
+    // "friend is online" push is sent about them.
+    appearOffline: {
+      type: Boolean,
+      default: false,
+    },
     // ── Password Reset ───────────────────────────────────────────────────────
     passwordResetToken: {
       type: String,

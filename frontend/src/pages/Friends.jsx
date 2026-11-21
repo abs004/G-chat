@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  Bell,
   ChevronLeft,
   MessageSquare,
   RefreshCw,
@@ -8,6 +9,7 @@ import {
   Users,
 } from "lucide-react";
 import useFriends from "../hooks/useFriends.js";
+import usePushNotifications from "../hooks/usePushNotifications.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useSocket } from "../context/SocketContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
@@ -147,7 +149,7 @@ function FriendSkeleton() {
 
 export default function Friends() {
   const navigate = useNavigate();
-  const { authenticatedFetch } = useAuth();
+  const { authenticatedFetch, token, nickname } = useAuth();
   const { socket } = useSocket();
   const {
     friends,
@@ -155,12 +157,22 @@ export default function Friends() {
     error,
     refresh,
     removeFriendLocally,
+    patchFriendLocally,
   } = useFriends();
+
+  const { permission, requestPermission } = usePushNotifications(
+    authenticatedFetch,
+    {
+      authenticated: Boolean(token),
+      hasNickname: Boolean(nickname),
+    }
+  );
 
   const [notice, setNotice] = useState(null);
   const noticeTimerRef = useRef(null);
   const [confirmTarget, setConfirmTarget] = useState(null);
   const [removing, setRemoving] = useState(false);
+  const [notifySavingId, setNotifySavingId] = useState(null);
 
   const [waiting, setWaiting] = useState(null);
   const [remaining, setRemaining] = useState(INVITE_SECONDS);
@@ -380,6 +392,67 @@ export default function Friends() {
     }
   };
 
+  const handleToggleNotifyOnline = async (friend) => {
+    if (notifySavingId) return;
+
+    const nextEnabled = !friend.notifyOnline;
+
+    // Turning alerts on requires a usable browser push subscription. Reuse the
+    // existing permission + subscribe flow and explain why it is needed.
+    if (nextEnabled && permission !== "granted") {
+      showNotice(
+        "Allow notifications so G-Chat can tell you when this friend comes online.",
+        "info"
+      );
+
+      const granted = await requestPermission();
+      if (!granted) {
+        showNotice(
+          "Notifications aren't enabled. Allow them in your browser settings, then try again.",
+          "error"
+        );
+        return;
+      }
+    }
+
+    setNotifySavingId(friend.friendshipId);
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/friends/${friend.friendshipId}/notify`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${getToken()}`,
+          },
+          body: JSON.stringify({ enabled: nextEnabled }),
+        }
+      );
+
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(payload.message || "Failed to update notifications");
+      }
+
+      const saved =
+        payload?.data?.notifyOnline ?? payload?.notifyOnline ?? nextEnabled;
+      patchFriendLocally(friend.friendshipId, {
+        notifyOnline: Boolean(saved),
+      });
+
+      showNotice(
+        saved
+          ? `Online alerts on for ${friend.nickname}.`
+          : `Online alerts off for ${friend.nickname}.`,
+        "info"
+      );
+    } catch (err) {
+      showNotice(err.message || "Failed to update notifications", "error");
+    } finally {
+      setNotifySavingId(null);
+    }
+  };
+
   const onlineCount = friends.filter((friend) => friend.online).length;
 
   return (
@@ -522,6 +595,26 @@ export default function Friends() {
                         )}
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleNotifyOnline(friend)}
+                      disabled={notifySavingId === friend.friendshipId}
+                      aria-label="Notify me when online"
+                      aria-pressed={Boolean(friend.notifyOnline)}
+                      title="Notify me when online"
+                      className={`shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border transition-colors duration-200 disabled:opacity-50 disabled:cursor-wait ${
+                        friend.notifyOnline
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
+                          : "bg-white/[0.04] border-white/[0.08] text-[#6B7280] hover:text-white hover:bg-white/[0.07]"
+                      }`}
+                    >
+                      <Bell
+                        size={18}
+                        fill={friend.notifyOnline ? "currentColor" : "none"}
+                        aria-hidden="true"
+                      />
+                    </button>
                   </div>
 
                   <div className="mt-3 flex gap-2">

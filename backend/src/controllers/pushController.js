@@ -447,6 +447,71 @@ export const sendFriendInvitePush = async (
   }
 };
 
+// ── Friend online notification ───────────────────────────────────────────────
+
+/**
+ * Sends a "friend is online" push to ONE subscribed friend.
+ *
+ * Shares the same safety rules as the invite push: detached or paused
+ * subscriptions are skipped, dead endpoints (410/404) are pruned, and failures
+ * never throw. Notification content contains only the subject's nickname.
+ *
+ * @param {string|import("mongoose").Types.ObjectId} recipientUserId
+ * @param {string} subjectNickname
+ * @returns {Promise<boolean>} true when the push service accepted the send
+ */
+export const sendFriendOnlinePush = async (
+  recipientUserId,
+  subjectNickname
+) => {
+  const recipientId = recipientUserId?.toString() || null;
+  const nickname =
+    typeof subjectNickname === "string" ? subjectNickname.trim() : "";
+  if (!recipientId || !nickname) return false;
+
+  try {
+    const subscriptionDoc = await PushSubscription.findOne({
+      userId: recipientId,
+    });
+    if (!isAttached(subscriptionDoc)) return false;
+    if (isPaused(subscriptionDoc, now())) return false;
+
+    const payload = JSON.stringify({
+      title: "G-Chat",
+      body: `${nickname} is online. Say hi?`,
+      tag: "gchat-friend-online",
+      url: "/friends",
+      icon: "/favicon-96x96.png",
+      badge: "/favicon-96x96.png",
+    });
+
+    try {
+      await webpush.sendNotification(subscriptionDoc.subscription, payload, {
+        // The alert is only useful while the friend is still likely around.
+        TTL: 600,
+        urgency: "normal",
+      });
+    } catch (err) {
+      if (err.statusCode === 410 || err.statusCode === 404) {
+        await PushSubscription.findByIdAndDelete(subscriptionDoc._id);
+        console.log(
+          `[Push] Removed dead friend-online subscription for user ${recipientId}`
+        );
+      }
+
+      console.error(
+        `[Push] Friend online push failed for user ${recipientId} | status=${err.statusCode} msg=${err.message}`
+      );
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    console.error("[Push] sendFriendOnlinePush error:", err.message);
+    return false;
+  }
+};
+
 // ── Prime-time admin test ─────────────────────────────────────────────────────
 
 /**

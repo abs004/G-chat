@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Download } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -55,6 +55,73 @@ export default function Settings() {
   } = useInstallPrompt();
   const { enabled: messageSoundsEnabled, setEnabled: setMessageSoundsEnabled } =
     useMessageSoundSetting();
+
+  // ── Privacy: appear offline ────────────────────────────────────────────────
+  const [appearOffline, setAppearOffline] = useState(false);
+  const [appearOfflineLoading, setAppearOfflineLoading] = useState(true);
+  const [appearOfflineSaving, setAppearOfflineSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    (async () => {
+      try {
+        const res = await authenticatedFetch(`${API_BASE_URL}/profile`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        const value = data?.data?.appearOffline ?? data?.appearOffline;
+        if (active && res.ok && typeof value === "boolean") {
+          setAppearOffline(value);
+        }
+      } catch {
+        // Keep the default; the toggle still works if this read failed.
+      } finally {
+        if (active) setAppearOfflineLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [authenticatedFetch]);
+
+  const handleToggleAppearOffline = async () => {
+    if (appearOfflineSaving || appearOfflineLoading) return;
+
+    const next = !appearOffline;
+    setAppearOfflineSaving(true);
+    setAppearOffline(next);
+
+    try {
+      const res = await authenticatedFetch(`${API_BASE_URL}/profile`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ appearOffline: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to update privacy setting");
+      }
+
+      const saved = data?.data?.appearOffline ?? data?.appearOffline ?? next;
+      setAppearOffline(Boolean(saved));
+      showToast(
+        saved
+          ? "You're appearing offline."
+          : "You're visible to friends again."
+      );
+    } catch (err) {
+      setAppearOffline(!next);
+      showToast(err.message || "Failed to update privacy setting", "error");
+    } finally {
+      setAppearOfflineSaving(false);
+    }
+  };
 
   const isAvatarDirty =
     draftSeed !== avatarSeed || !areAvatarOptionsEqual(draftOptions, avatarOptions);
@@ -301,6 +368,47 @@ export default function Settings() {
               <span
                 className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-transform ${
                   messageSoundsEnabled ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </span>
+          </button>
+        </section>
+
+        {/* ── Privacy ───────────────────────────────────────────────────── */}
+        <section className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-white font-semibold text-base">Privacy</h2>
+            <p className="text-[#6B7280] text-xs mt-0.5">
+              Control what your friends can see
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={appearOffline}
+            aria-label="Appear offline"
+            disabled={appearOfflineLoading || appearOfflineSaving}
+            onClick={handleToggleAppearOffline}
+            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.06] transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 disabled:opacity-50 disabled:cursor-wait"
+          >
+            <span className="flex flex-col">
+              <span className="text-sm font-semibold text-white">
+                Appear offline
+              </span>
+              <span className="text-[0.7rem] text-[#6B7280]">
+                Hide your online status from friends and pause "friend is
+                online" alerts about you.
+              </span>
+            </span>
+            <span
+              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                appearOffline ? "bg-emerald-500" : "bg-white/[0.12]"
+              }`}
+            >
+              <span
+                className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-transform ${
+                  appearOffline ? "translate-x-6" : "translate-x-1"
                 }`}
               />
             </span>

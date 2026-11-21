@@ -11,8 +11,12 @@ import { cancelInvitesBetween } from "../sockets/friendHandler.js";
  * Returns the authenticated user's accepted friendships.
  *
  * Each item exposes ONLY:
- *   { friendshipId, nickname, avatarSeed, online, inChat }
+ *   { friendshipId, nickname, avatarSeed, online, inChat, notifyOnline }
  * Never email, userId, ban details, or any other private field.
+ *
+ * `online` and `inChat` are always false for a friend whose "appear offline"
+ * setting is on, so they look exactly like a genuinely offline friend.
+ * `notifyOnline` is the requester's own side of the pair opt-in.
  *
  * Banned friends and friends without a nickname are excluded. `inChat` comes
  * from ONE query over all visible friend IDs, never one query per friend.
@@ -25,7 +29,7 @@ export const handleGetFriends = async (req, res, next) => {
       status: "accepted",
       $or: [{ userA: userId }, { userB: userId }],
     })
-      .select("userA userB")
+      .select("userA userB notifyOnlineA notifyOnlineB")
       .lean();
 
     if (friendships.length === 0) {
@@ -33,20 +37,28 @@ export const handleGetFriends = async (req, res, next) => {
     }
 
     const friendshipIdByFriendId = new Map();
+    const notifyOnlineByFriendId = new Map();
     const friendIds = [];
 
     for (const friendship of friendships) {
       const memberA = friendship.userA.toString();
-      const friendId = memberA === userId.toString()
+      const requesterIsA = memberA === userId.toString();
+      const friendId = requesterIsA
         ? friendship.userB.toString()
         : memberA;
 
       friendIds.push(friendId);
       friendshipIdByFriendId.set(friendId, friendship._id);
+      notifyOnlineByFriendId.set(
+        friendId,
+        requesterIsA
+          ? Boolean(friendship.notifyOnlineA)
+          : Boolean(friendship.notifyOnlineB)
+      );
     }
 
     const users = await User.find({ _id: { $in: friendIds } })
-      .select("nickname avatarSeed isBanned banExpiresAt")
+      .select("nickname avatarSeed isBanned banExpiresAt appearOffline")
       .lean();
 
     const now = new Date();
@@ -84,8 +96,9 @@ export const handleGetFriends = async (req, res, next) => {
         friendshipId: friendshipIdByFriendId.get(friendId),
         nickname: user.nickname,
         avatarSeed: user.avatarSeed || "default",
-        online: isOnline(friendId),
-        inChat: inChatIds.has(friendId),
+        online: user.appearOffline !== true && isOnline(friendId),
+        inChat: user.appearOffline !== true && inChatIds.has(friendId),
+        notifyOnline: Boolean(notifyOnlineByFriendId.get(friendId)),
       };
     });
 
@@ -98,6 +111,56 @@ export const handleGetFriends = async (req, res, next) => {
     });
 
     return sendSuccess(res, { friends });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * PATCH /friends/:friendshipId/notify
+ * Body: { enabled: boolean }
+ *
+ * Turns the requester's own "friend is online" push opt-in on or off for this
+ * friendship. The other side's preference is never touched.
+ */
+export const handleUpdateNotifyOnline = async (req, res, next) => {
+  try {
+    const { friendshipId } = req.params;
+    const userId = req.user.userId.toString();
+    const { enabled } = req.body ?? {};
+
+    if (typeof enabled !== "boolean") {
+      return sendError(res, "enabled must be true or false", 400);
+    }
+
+    if (!mongoose.isValidObjectId(friendshipId)) {
+      return sendError(res, "Invalid friendship ID", 400);
+    }
+
+    const friendship = await Friendship.findOne({
+      _id: friendshipId,
+      status: "accepted",
+    });
+
+    // Same 404 for "doesn't exist" and "not your friendship" so a caller
+    // cannot probe other users' friendship IDs.
+    if (!friendship) {
+      return sendError(res, "Friendship not found", 404);
+    }
+
+    const requesterIsA = friendship.userA.toString() === userId;
+    if (friendship.userB.toString() !== userId && !requesterIsA) {
+      return sendError(res, "Friendship not found", 404);
+    }
+
+    const field = requesterIsA ? "notifyOnlineA" : "notifyOnlineB";
+    friendship[field] = enabled;
+    await friendship.save();
+
+    return sendSuccess(res, {
+      friendshipId: friendship._id,
+      notifyOnline: enabled,
+    });
   } catch (err) {
     next(err);
   }

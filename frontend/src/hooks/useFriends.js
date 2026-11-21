@@ -112,12 +112,24 @@ const useFriends = () => {
     );
   }, []);
 
+  /** Applies a partial update (e.g. notifyOnline) without a refetch. */
+  const patchFriendLocally = useCallback((friendshipId, patch) => {
+    setFriends((prev) =>
+      prev.map((friend) =>
+        String(friend.friendshipId) === String(friendshipId)
+          ? { ...friend, ...patch }
+          : friend
+      )
+    );
+  }, []);
+
   return {
     friends,
     loading,
     error,
     refresh,
     removeFriendLocally,
+    patchFriendLocally,
   };
 };
 

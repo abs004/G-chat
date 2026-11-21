@@ -53,6 +53,17 @@ const friendshipSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Per-side opt-in for "friend came online" pushes. Each side controls its
+    // own alerts: notifyOnlineA means userA gets a push when userB comes online,
+    // and notifyOnlineB means userB gets a push when userA comes online.
+    notifyOnlineA: {
+      type: Boolean,
+      default: false,
+    },
+    notifyOnlineB: {
+      type: Boolean,
+      default: false,
+    },
     // While pending this is set to now + 10 minutes. The TTL index below
     // deletes stale pending requests automatically. On accept this field is
     // unset so accepted friendships never expire.

@@ -11,8 +11,13 @@ import {
   addUserSocket,
   removeUserSocket,
   getOnlineUserCount,
+  isOnline,
 } from "./presence.js";
 import User from "../models/User.js";
+import {
+  handleUserConnected,
+  handleUserDisconnected,
+} from "../services/onlineNotifier.js";
 
 /**
  * Initializes Socket.IO on the given HTTP server.
@@ -109,7 +114,14 @@ const initSocket = (httpServer) => {
     // ── Track online presence ─────────────────────────────────────────────
     // Central presence registry (Map<userId, Set<socketId>>). Multiple tabs
     // are counted as a single online user.
+    const wasOnline = isOnline(socket.userId);
     addUserSocket(socket.userId, socket.id);
+
+    // A first socket after a long absence may notify opted-in friends. The
+    // helper owns all grace/cooldown state; failures never affect the socket.
+    if (!wasOnline) {
+      handleUserConnected(socket.userId).catch(() => {});
+    }
 
     // Broadcast the updated count to all currently connected admin sockets.
     broadcastCountToAdmins();
@@ -162,6 +174,11 @@ const initSocket = (httpServer) => {
       // ── Remove this socket from the presence tracker ────────────────────
       // The user disappears from presence only when their last socket drops.
       removeUserSocket(socket.userId, socket.id);
+
+      // Start the offline grace period only after the final socket is gone.
+      if (!isOnline(socket.userId)) {
+        handleUserDisconnected(socket.userId);
+      }
 
       // Broadcast the updated counts to admins and all users.
       broadcastCountToAdmins();
