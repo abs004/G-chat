@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useNavigate, useBlocker } from "react-router-dom";
+import { useBlocker } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useSocket } from "../context/SocketContext.jsx";
 import { fetchMessages } from "../services/api/messageApi.js";
@@ -10,11 +10,8 @@ import { play as playIncomingMessageSound } from "../services/sound/messageSound
  * The Chat page component becomes a pure renderer — no socket or API code inside it.
  */
 const useChat = () => {
-  const navigate = useNavigate();
   const { userId, authenticatedFetch } = useAuth();
   const { socketRef, socket } = useSocket();
-
-  const inputRef = useRef(null);
 
   // Set only after fetchMessages() resolves for the current conversation.
   // Live receive-message events that arrive earlier (fresh match, reconnect,
@@ -164,6 +161,24 @@ const useChat = () => {
       setMessages((prev) => prev.filter((m) => m._id !== messageId));
     };
 
+    const onMessageReaction = ({ messageId, reactions } = {}) => {
+      if (!messageId) return;
+
+      // The server already shapes this per recipient as [{ emoji, mine }], so
+      // it can be stored as-is. If the message was unsent while the reaction
+      // was in flight it is no longer in state and this map is a no-op.
+      setMessages((prev) =>
+        prev.map((message) =>
+          message._id === messageId
+            ? {
+                ...message,
+                reactions: Array.isArray(reactions) ? reactions : [],
+              }
+            : message
+        )
+      );
+    };
+
     const onPartnerDisconnected = () => {
       setIsActive(false);
       setIsTyping(false);
@@ -240,6 +255,7 @@ const useChat = () => {
     socket.on("match-found", onMatchFound);
     socket.on("receive-message", onReceiveMessage);
     socket.on("message-unsent", onMessageUnsent);
+    socket.on("message-reaction", onMessageReaction);
     socket.on("partner-disconnected", onPartnerDisconnected);
     socket.on("typing", onTyping);
     socket.on("stop-typing", onStopTyping);
@@ -266,6 +282,7 @@ const useChat = () => {
       socket.off("match-found", onMatchFound);
       socket.off("receive-message", onReceiveMessage);
       socket.off("message-unsent", onMessageUnsent);
+      socket.off("message-reaction", onMessageReaction);
       socket.off("partner-disconnected", onPartnerDisconnected);
       socket.off("typing", onTyping);
       socket.off("stop-typing", onStopTyping);
@@ -457,6 +474,16 @@ const useChat = () => {
     });
   }, [conversationId, isActive, localEnded, socketRef]);
 
+  /**
+   * Applies or removes the current user's reaction.
+   * `emoji === null` removes it; the server also toggles the same emoji off.
+   * UI callers pass null explicitly when the chip/button is already selected.
+   */
+  const reactToMessage = useCallback((messageId, emoji) => {
+    if (!messageId || !conversationId || !isActive || localEnded) return;
+    socketRef.current?.emit("react-message", { messageId, emoji });
+  }, [conversationId, isActive, localEnded, socketRef]);
+
   const handleEnd = useCallback(() => {
     emitLeaveChat(conversationIdRef.current);
     historyLoadedRef.current = false;
@@ -596,6 +623,7 @@ const useChat = () => {
     sendMessage,
     sendGif,
     unsendMessage,
+    reactToMessage,
     handleEnd,
     handleNext,
     handleCancelMatch,

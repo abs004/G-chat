@@ -174,7 +174,7 @@ export default function Chat() {
     insertEmoji, isBlocking, confirmBlocker, cancelBlocker,
     replyingTo, handleReply, cancelReply,
     connectionStatus, setConnectionStatus, socket, socketRef,
-    unsendMessage,
+    unsendMessage, reactToMessage,
     friendStatus, friendNotice, friendNoticeType, canFriendAction,
     sendFriendRequest, respondFriendRequest, cancelFriendRequest,
   } = useChat();
@@ -446,7 +446,7 @@ export default function Chat() {
             </div>
           )}
 
-          <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} gameCards={questionGame.cards} gameSecondsLeft={questionGame.secondsLeft} onAcceptInvite={questionGame.acceptInvite} onDeclineInvite={questionGame.declineInvite} onNextQuestion={questionGame.nextQuestion} onEndGame={questionGame.endGame} />
+          <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} onReact={reactToMessage} gameCards={questionGame.cards} gameSecondsLeft={questionGame.secondsLeft} onAcceptInvite={questionGame.acceptInvite} onDeclineInvite={questionGame.declineInvite} onNextQuestion={questionGame.nextQuestion} onEndGame={questionGame.endGame} />
 
           {/* Typing indicator / friend notice (fixed-height slot, no layout jump) */}
           <div className="shrink-0 px-3 sm:px-6 pb-2 min-h-[32px] flex items-center">

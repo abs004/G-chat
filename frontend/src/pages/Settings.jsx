@@ -61,6 +61,12 @@ export default function Settings() {
   const [appearOfflineLoading, setAppearOfflineLoading] = useState(true);
   const [appearOfflineSaving, setAppearOfflineSaving] = useState(false);
 
+  // ── Notifications: friend-online master switch ─────────────────────────────
+  const [friendOnlineNotifications, setFriendOnlineNotifications] =
+    useState(true);
+  const [friendOnlineLoading, setFriendOnlineLoading] = useState(true);
+  const [friendOnlineSaving, setFriendOnlineSaving] = useState(false);
+
   useEffect(() => {
     let active = true;
 
@@ -72,13 +78,22 @@ export default function Settings() {
         });
         const data = await res.json().catch(() => ({}));
         const value = data?.data?.appearOffline ?? data?.appearOffline;
-        if (active && res.ok && typeof value === "boolean") {
-          setAppearOffline(value);
+        const friendValue =
+          data?.data?.friendOnlineNotifications ??
+          data?.friendOnlineNotifications;
+        if (active && res.ok) {
+          if (typeof value === "boolean") setAppearOffline(value);
+          if (typeof friendValue === "boolean") {
+            setFriendOnlineNotifications(friendValue);
+          }
         }
       } catch {
-        // Keep the default; the toggle still works if this read failed.
+        // Keep the defaults; the toggles still work if this read failed.
       } finally {
-        if (active) setAppearOfflineLoading(false);
+        if (active) {
+          setAppearOfflineLoading(false);
+          setFriendOnlineLoading(false);
+        }
       }
     })();
 
@@ -120,6 +135,50 @@ export default function Settings() {
       showToast(err.message || "Failed to update privacy setting", "error");
     } finally {
       setAppearOfflineSaving(false);
+    }
+  };
+
+  const handleToggleFriendOnlineNotifications = async () => {
+    if (friendOnlineSaving || friendOnlineLoading) return;
+
+    const next = !friendOnlineNotifications;
+    setFriendOnlineSaving(true);
+    setFriendOnlineNotifications(next);
+
+    try {
+      const res = await authenticatedFetch(`${API_BASE_URL}/profile`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ friendOnlineNotifications: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data.message || "Failed to update notification setting"
+        );
+      }
+
+      const saved =
+        data?.data?.friendOnlineNotifications ??
+        data?.friendOnlineNotifications ??
+        next;
+      setFriendOnlineNotifications(saved !== false);
+      showToast(
+        saved
+          ? "Friend online notifications on."
+          : "Friend online notifications off."
+      );
+    } catch (err) {
+      setFriendOnlineNotifications(!next);
+      showToast(
+        err.message || "Failed to update notification setting",
+        "error"
+      );
+    } finally {
+      setFriendOnlineSaving(false);
     }
   };
 
@@ -409,6 +468,41 @@ export default function Settings() {
               <span
                 className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-transform ${
                   appearOffline ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={friendOnlineNotifications}
+            aria-label="Friend online notifications"
+            disabled={friendOnlineLoading || friendOnlineSaving}
+            onClick={handleToggleFriendOnlineNotifications}
+            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.06] transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 disabled:opacity-50 disabled:cursor-wait"
+          >
+            <span className="flex flex-col">
+              <span className="text-sm font-semibold text-white">
+                Friend online notifications
+              </span>
+              <span className="text-[0.7rem] text-[#6B7280]">
+                Get a notification when a friend comes online. You can also
+                turn this off for individual friends.
+              </span>
+            </span>
+            <span
+              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                friendOnlineNotifications
+                  ? "bg-emerald-500"
+                  : "bg-white/[0.12]"
+              }`}
+            >
+              <span
+                className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-transform ${
+                  friendOnlineNotifications
+                    ? "translate-x-6"
+                    : "translate-x-1"
                 }`}
               />
             </span>
