@@ -450,24 +450,22 @@ export const sendFriendInvitePush = async (
 // ── Friend online notification ───────────────────────────────────────────────
 
 /**
- * Sends a "friend is online" push to ONE subscribed friend.
+ * Sends a generic "friend is online" push to ONE subscribed friend.
  *
  * Shares the same safety rules as the invite push: detached or paused
  * subscriptions are skipped, dead endpoints (410/404) are pruned, and failures
- * never throw. Notification content contains only the subject's nickname.
+ * never throw.
+ *
+ * The payload deliberately contains no nickname or other identifier: it only
+ * says that *a* friend is online. A fixed tag makes a newer alert replace an
+ * older one instead of stacking.
  *
  * @param {string|import("mongoose").Types.ObjectId} recipientUserId
- * @param {string} subjectNickname
  * @returns {Promise<boolean>} true when the push service accepted the send
  */
-export const sendFriendOnlinePush = async (
-  recipientUserId,
-  subjectNickname
-) => {
+export const sendFriendOnlinePush = async (recipientUserId) => {
   const recipientId = recipientUserId?.toString() || null;
-  const nickname =
-    typeof subjectNickname === "string" ? subjectNickname.trim() : "";
-  if (!recipientId || !nickname) return false;
+  if (!recipientId) return false;
 
   try {
     const subscriptionDoc = await PushSubscription.findOne({
@@ -478,8 +476,8 @@ export const sendFriendOnlinePush = async (
 
     const payload = JSON.stringify({
       title: "G-Chat",
-      body: `${nickname} is online. Say hi?`,
-      tag: "gchat-friend-online",
+      body: "A friend is online. Say hi!",
+      tag: "friend-online",
       url: "/friends",
       icon: "/favicon-96x96.png",
       badge: "/favicon-96x96.png",

@@ -1,9 +1,16 @@
+import mongoose from "mongoose";
 import Message from "../models/Message.js";
+import Conversation from "../models/Conversation.js";
 import { encryptMessage } from "../utils/crypto.js";
 import { maskProfanity } from "../utils/profanity.js";
 import { validatePlaintextContent } from "../utils/messageValidation.js";
 import { validateGifAttachment } from "../utils/gifValidation.js";
 import { GIF_MESSAGE_PLACEHOLDER } from "../config/gifs.js";
+import {
+  isAllowedReaction,
+  toClientReactions,
+} from "../config/reactions.js";
+import { emitToUser } from "./presence.js";
 
 // Shared send-message rate limit (applies to text and gif messages alike).
 // In-memory and best-effort: it resets on restart, which is fine for a spam
@@ -26,6 +33,121 @@ const consumeMessageQuota = (userId) => {
   recent.push(now);
   messageLog.set(userId, recent);
   return true;
+};
+
+// ── Reaction rate limit ──────────────────────────────────────────────────────
+// Separate from the message quota: reacting should not consume the budget for
+// sending messages, and vice versa.
+const REACTION_RATE_WINDOW_MS = 10 * 1000;
+const MAX_REACTIONS_PER_WINDOW = 20;
+const reactionLog = new Map();
+
+const consumeReactionQuota = (userId) => {
+  const now = Date.now();
+  const recent = (reactionLog.get(userId) || []).filter(
+    (timestamp) => now - timestamp < REACTION_RATE_WINDOW_MS
+  );
+
+  if (recent.length >= MAX_REACTIONS_PER_WINDOW) {
+    reactionLog.set(userId, recent);
+    return false;
+  }
+
+  recent.push(now);
+  reactionLog.set(userId, recent);
+  return true;
+};
+
+const REACTION_ERROR_MESSAGE = "This message can't be reacted to";
+
+const rejectReaction = (socket, message = REACTION_ERROR_MESSAGE) => {
+  socket.emit("message-error", { message });
+};
+
+/**
+ * Builds one atomic update pipeline that enforces "one reaction per user".
+ *
+ * - emoji === null removes the user's reaction.
+ * - the same emoji already stored removes it (toggle off).
+ * - a different emoji replaces it.
+ * - no existing reaction appends one.
+ *
+ * A single document update cannot observe a half-applied state, so concurrent
+ * `react-message` events cannot produce two entries for the same user.
+ */
+const buildReactionPipeline = (userId, emoji) => {
+  if (emoji === null) {
+    return [
+      {
+        $set: {
+          reactions: {
+            $filter: {
+              input: { $ifNull: ["$reactions", []] },
+              as: "reaction",
+              cond: { $ne: ["$$reaction.user", userId] },
+            },
+          },
+        },
+      },
+    ];
+  }
+
+  return [
+    {
+      $set: {
+        reactions: {
+          $let: {
+            vars: {
+              existing: { $ifNull: ["$reactions", []] },
+              mine: {
+                $filter: {
+                  input: { $ifNull: ["$reactions", []] },
+                  as: "reaction",
+                  cond: { $eq: ["$$reaction.user", userId] },
+                },
+              },
+            },
+            in: {
+              $cond: [
+                { $eq: [{ $arrayElemAt: ["$$mine.emoji", 0] }, emoji] },
+                {
+                  $filter: {
+                    input: "$$existing",
+                    as: "reaction",
+                    cond: { $ne: ["$$reaction.user", userId] },
+                  },
+                },
+                {
+                  $cond: [
+                    { $gt: [{ $size: "$$mine" }, 0] },
+                    {
+                      $map: {
+                        input: "$$existing",
+                        as: "reaction",
+                        in: {
+                          $cond: [
+                            { $eq: ["$$reaction.user", userId] },
+                            { user: userId, emoji },
+                            "$$reaction",
+                          ],
+                        },
+                      },
+                    },
+                    {
+                      $concatArrays: [
+                        "$$existing",
+                        [{ user: userId, emoji }],
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  ];
 };
 
 /**
@@ -112,6 +234,9 @@ const registerMessageHandlers = (socket, io) => {
 
       const broadcastMsg = message.toObject();
       broadcastMsg.content = maskedContent;
+      // Reactions are per-viewer ({ emoji, mine }); a new message starts with
+      // none and must never expose the stored user ids.
+      broadcastMsg.reactions = [];
       if (broadcastMsg.replyTo && broadcastMsg.replyTo.content) {
         broadcastMsg.replyTo.content = replyToField.content;
       }
@@ -122,6 +247,97 @@ const registerMessageHandlers = (socket, io) => {
       console.error("[Socket] send-message error:", err.message);
       // Notify sender of the failure so the UI can display an error state
       socket.emit("message-error", { message: "Failed to send message" });
+    }
+  });
+
+  // ── react-message ─────────────────────────────────────────────────────────
+  // Payload: { messageId, emoji }. emoji === null removes the user's reaction.
+  // Each user has at most one reaction per message; sending the same emoji
+  // again toggles it off, a different emoji replaces it.
+  socket.on("react-message", async ({ messageId, emoji } = {}) => {
+    try {
+      if (
+        typeof messageId !== "string" ||
+        !mongoose.isValidObjectId(messageId)
+      ) {
+        return rejectReaction(socket);
+      }
+
+      // null is the explicit "remove" signal; everything else must be an exact
+      // member of the allowlist.
+      if (emoji !== null && !isAllowedReaction(emoji)) {
+        return rejectReaction(socket);
+      }
+
+      if (!consumeReactionQuota(socket.userId)) {
+        return rejectReaction(socket, "You're reacting too fast");
+      }
+
+      const message = await Message.findById(messageId)
+        .select("conversation type")
+        .lean();
+
+      // A deleted (unsent) message, a game card or any other non-message id
+      // simply doesn't resolve here.
+      if (!message) return rejectReaction(socket);
+
+      // System messages and anything else that isn't a real chat message are
+      // not reactable.
+      if (message.type !== "text" && message.type !== "gif") {
+        return rejectReaction(socket);
+      }
+
+      const conversation = await Conversation.findById(message.conversation)
+        .select("participants isActive")
+        .lean();
+
+      if (!conversation || !conversation.isActive) {
+        return rejectReaction(socket);
+      }
+
+      const senderId = socket.userId?.toString();
+      const participantIds = conversation.participants.map((id) =>
+        id.toString()
+      );
+
+      if (!senderId || !participantIds.includes(senderId)) {
+        return rejectReaction(socket);
+      }
+
+      // The message must belong to the conversation this socket is currently
+      // in, not just any conversation the sender happens to be part of.
+      if (
+        socket.rooms &&
+        typeof socket.rooms.has === "function" &&
+        !socket.rooms.has(message.conversation.toString())
+      ) {
+        return rejectReaction(socket);
+      }
+
+      const updated = await Message.findOneAndUpdate(
+        { _id: message._id },
+        buildReactionPipeline(
+          new mongoose.Types.ObjectId(senderId),
+          emoji
+        ),
+        // Mongoose 9 requires opting in to aggregation-pipeline updates.
+        { returnDocument: "after", updatePipeline: true }
+      );
+
+      if (!updated) return rejectReaction(socket);
+
+      // Send each participant their own view. This is equivalent to a room
+      // broadcast, but lets `mine` differ per recipient without exposing the
+      // reaction's user id.
+      for (const participantId of participantIds) {
+        emitToUser(participantId, "message-reaction", {
+          messageId: updated._id.toString(),
+          reactions: toClientReactions(updated.reactions, participantId),
+        });
+      }
+    } catch (err) {
+      console.error("[Socket] react-message error:", err.message);
+      socket.emit("message-error", { message: "Failed to update reaction" });
     }
   });
 

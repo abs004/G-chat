@@ -117,10 +117,19 @@ const initSocket = (httpServer) => {
     const wasOnline = isOnline(socket.userId);
     addUserSocket(socket.userId, socket.id);
 
+    // TEMPORARY DEBUG (remove before committing).
+    console.log(
+      `[OnlineNotify][DEBUG] socket connected | user=${socket.userId} socket=${socket.id} wasOnline=${wasOnline}`
+    );
+
     // A first socket after a long absence may notify opted-in friends. The
     // helper owns all grace/cooldown state; failures never affect the socket.
     if (!wasOnline) {
       handleUserConnected(socket.userId).catch(() => {});
+    } else {
+      console.log(
+        `[OnlineNotify][DEBUG] SKIP: notifier not called because user already had another socket | user=${socket.userId}`
+      );
     }
 
     // Broadcast the updated count to all currently connected admin sockets.
@@ -175,9 +184,19 @@ const initSocket = (httpServer) => {
       // The user disappears from presence only when their last socket drops.
       removeUserSocket(socket.userId, socket.id);
 
+      // TEMPORARY DEBUG (remove before committing).
+      const stillOnline = isOnline(socket.userId);
+      console.log(
+        `[OnlineNotify][DEBUG] socket disconnected | user=${socket.userId} socket=${socket.id} stillOnline=${stillOnline}`
+      );
+
       // Start the offline grace period only after the final socket is gone.
-      if (!isOnline(socket.userId)) {
+      if (!stillOnline) {
         handleUserDisconnected(socket.userId);
+      } else {
+        console.log(
+          `[OnlineNotify][DEBUG] SKIP: offline tracking not started because another socket is still connected | user=${socket.userId}`
+        );
       }
 
       // Broadcast the updated counts to admins and all users.

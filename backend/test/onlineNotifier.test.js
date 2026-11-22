@@ -15,6 +15,7 @@ let notifier;
 let presence;
 let sendFriendOnlinePush;
 let webpush;
+let enableFriendOnlineNotify;
 
 let sent;
 let seq = 0;
@@ -32,6 +33,9 @@ before(async () => {
   ({ sendFriendOnlinePush } = await import(
     "../src/controllers/pushController.js"
   ));
+  ({ enableFriendOnlineNotify } = await import(
+    "../scripts/enableFriendOnlineNotify.js"
+  ));
   ({ default: webpush } = await import("web-push"));
 });
 
@@ -43,8 +47,8 @@ after(async () => {
 beforeEach(async () => {
   notifier.resetOnlineNotifier();
   sent = [];
-  notifier.setOnlinePushSender(async (recipientId, nickname) => {
-    sent.push({ recipientId, nickname });
+  notifier.setOnlinePushSender(async (recipientId) => {
+    sent.push({ recipientId });
     return true;
   });
 
@@ -69,7 +73,7 @@ const createUser = async (label) => {
   });
 };
 
-const makeFriendship = async (one, two) => {
+const makeFriendship = async (one, two, overrides = {}) => {
   const ids = [one._id.toString(), two._id.toString()].sort();
   const conversation = await Conversation.create({
     participants: [one._id, two._id],
@@ -84,10 +88,11 @@ const makeFriendship = async (one, two) => {
     requestedBy: one._id,
     conversationId: conversation._id,
     acceptedAt: new Date(),
+    ...overrides,
   });
 };
 
-/** Enables the alert for `recipient` about `subject` only. */
+/** Enables/disables the alert for `recipient` about `subject` only. */
 const setNotifyFor = async (friendship, recipient, enabled = true) => {
   const recipientIsA =
     friendship.userA.toString() === recipient._id.toString();
@@ -130,8 +135,7 @@ const authHeaders = (user) => ({
 test("offline for 10+ minutes sends one push to an opted-in offline friend", async () => {
   const subject = await createUser("subject");
   const friend = await createUser("friend");
-  const friendship = await makeFriendship(subject, friend);
-  await setNotifyFor(friendship, friend, true);
+  await makeFriendship(subject, friend);
   await subscribe(friend);
 
   goOffline(subject, T0);
@@ -144,19 +148,13 @@ test("offline for 10+ minutes sends one push to an opted-in offline friend", asy
   assert.equal(result.shouldNotify, true);
   assert.equal(result.offlineMs, notifier.MIN_OFFLINE_MS + 1000);
   assert.equal(result.sent, 1);
-  assert.deepEqual(sent, [
-    {
-      recipientId: friend._id.toString(),
-      nickname: subject.nickname,
-    },
-  ]);
+  assert.deepEqual(sent, [{ recipientId: friend._id.toString() }]);
 });
 
 test("short reconnect does not count as offline", async () => {
   const subject = await createUser("short");
   const friend = await createUser("shortfriend");
-  const friendship = await makeFriendship(subject, friend);
-  await setNotifyFor(friendship, friend, true);
+  await makeFriendship(subject, friend);
   await subscribe(friend);
 
   // Reconnect while still inside the 60-second grace period.
@@ -183,8 +181,7 @@ test("short reconnect does not count as offline", async () => {
 test("a missing offline record after a restart means no notification", async () => {
   const subject = await createUser("restart");
   const friend = await createUser("restartfriend");
-  const friendship = await makeFriendship(subject, friend);
-  await setNotifyFor(friendship, friend, true);
+  await makeFriendship(subject, friend);
   await subscribe(friend);
 
   // No registerUserOffline record exists for this user in this process, which
@@ -206,8 +203,7 @@ test("a server restart followed by mass reconnects sends zero notifications", as
   for (let i = 0; i < 3; i += 1) {
     const subject = await createUser(`mass${i}`);
     const friend = await createUser(`massfriend${i}`);
-    const friendship = await makeFriendship(subject, friend);
-    await setNotifyFor(friendship, friend, true);
+    await makeFriendship(subject, friend);
     await subscribe(friend);
 
     // Establish real offline state before the simulated restart.
@@ -217,8 +213,8 @@ test("a server restart followed by mass reconnects sends zero notifications", as
 
   // Restart: all in-memory offline/cooldown state is gone.
   notifier.resetOnlineNotifier();
-  notifier.setOnlinePushSender(async (recipientId, nickname) => {
-    sent.push({ recipientId, nickname });
+  notifier.setOnlinePushSender(async (recipientId) => {
+    sent.push({ recipientId });
     return true;
   });
 
@@ -234,11 +230,10 @@ test("a server restart followed by mass reconnects sends zero notifications", as
   assert.equal(sent.length, 0);
 });
 
-test("30-minute cooldown blocks a repeat then allows it again", async () => {
+test("per-recipient 30-minute cooldown blocks a repeat then allows it again", async () => {
   const subject = await createUser("cooldown");
   const friend = await createUser("cooldownfriend");
-  const friendship = await makeFriendship(subject, friend);
-  await setNotifyFor(friendship, friend, true);
+  await makeFriendship(subject, friend);
   await subscribe(friend);
 
   const firstConnectAt = T0 + notifier.MIN_OFFLINE_MS + 1000;
@@ -274,11 +269,86 @@ test("30-minute cooldown blocks a repeat then allows it again", async () => {
   assert.equal(sent.length, 2);
 });
 
+test("one recipient gets at most one push even when two friends come online", async () => {
+  const recipient = await createUser("sharedrecipient");
+  const friendA = await createUser("firstfriend");
+  const friendB = await createUser("secondfriend");
+  await makeFriendship(recipient, friendA);
+  await makeFriendship(recipient, friendB);
+  await subscribe(recipient);
+
+  const firstAt = T0 + notifier.MIN_OFFLINE_MS + 1000;
+
+  goOffline(friendA, T0);
+  const first = await notifier.handleUserConnected(
+    friendA._id.toString(),
+    firstAt
+  );
+  assert.equal(first.sent, 1);
+
+  // Friend B comes online 5 minutes later: inside the recipient's cooldown.
+  const secondAt = firstAt + 5 * 60 * 1000;
+  goOffline(friendB, secondAt - notifier.MIN_OFFLINE_MS - 1000);
+  const second = await notifier.handleUserConnected(
+    friendB._id.toString(),
+    secondAt
+  );
+
+  assert.equal(second.shouldNotify, true);
+  assert.equal(second.sent, 0);
+  assert.equal(sent.length, 1);
+
+  // After 30 minutes from the first send, friend B is delivered again.
+  const thirdAt = firstAt + notifier.NOTIFY_COOLDOWN_MS + 60_000;
+  goOffline(friendB, thirdAt - notifier.MIN_OFFLINE_MS - 1000);
+  const third = await notifier.handleUserConnected(
+    friendB._id.toString(),
+    thirdAt
+  );
+
+  assert.equal(third.sent, 1);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(
+    sent.map((entry) => entry.recipientId),
+    [recipient._id.toString(), recipient._id.toString()]
+  );
+});
+
+test("a skipped friend does not start the recipient cooldown", async () => {
+  const recipient = await createUser("skippedrecipient");
+  const friendA = await createUser("skippedfirst");
+  const friendB = await createUser("skippedsecond");
+  await makeFriendship(recipient, friendA);
+  await makeFriendship(recipient, friendB);
+
+  const firstAt = T0 + notifier.MIN_OFFLINE_MS + 1000;
+
+  // Friend A is skipped: the recipient has no push subscription yet.
+  goOffline(friendA, T0);
+  const first = await notifier.handleUserConnected(
+    friendA._id.toString(),
+    firstAt
+  );
+  assert.equal(first.sent, 0);
+
+  // Once the subscription exists, friend B is delivered immediately because
+  // the skipped attempt did not consume a cooldown slot.
+  await subscribe(recipient);
+  const secondAt = firstAt + 5 * 60 * 1000;
+  goOffline(friendB, secondAt - notifier.MIN_OFFLINE_MS - 1000);
+  const second = await notifier.handleUserConnected(
+    friendB._id.toString(),
+    secondAt
+  );
+
+  assert.equal(second.sent, 1);
+  assert.equal(sent.length, 1);
+});
+
 test("appearOffline suppresses the push", async () => {
   const subject = await createUser("invisible");
   const friend = await createUser("invisiblefriend");
-  const friendship = await makeFriendship(subject, friend);
-  await setNotifyFor(friendship, friend, true);
+  await makeFriendship(subject, friend);
   await subscribe(friend);
   await ctx.User.updateOne(
     { _id: subject._id },
@@ -300,8 +370,7 @@ test("appearOffline suppresses the push", async () => {
 test("a friend who is already online is not notified", async () => {
   const subject = await createUser("onlinecheck");
   const friend = await createUser("onlinefriend");
-  const friendship = await makeFriendship(subject, friend);
-  await setNotifyFor(friendship, friend, true);
+  await makeFriendship(subject, friend);
   await subscribe(friend);
 
   presence.addUserSocket(friend._id.toString(), "online-check-socket");
@@ -319,12 +388,14 @@ test("a friend who is already online is not notified", async () => {
   }
 });
 
-test("opt-in off and missing subscription both suppress the push", async () => {
+test("per-friend opt-in off and missing subscription both suppress the push", async () => {
   const subject = await createUser("optout");
   const friend = await createUser("optoutfriend");
   const friendship = await makeFriendship(subject, friend);
 
-  // Default is false on both sides.
+  // Turn off this one friendship's alert for the friend.
+  await setNotifyFor(friendship, friend, false);
+
   goOffline(subject, T0);
   const off = await notifier.handleUserConnected(
     subject._id.toString(),
@@ -351,7 +422,99 @@ test("opt-in off and missing subscription both suppress the push", async () => {
   assert.equal(on.sent, 1);
 });
 
-test("online push content uses only the nickname and opens /friends", async () => {
+test("master switch off suppresses the push and does not start a cooldown", async () => {
+  const subject = await createUser("masterswitch");
+  const friend = await createUser("masterswitchfriend");
+  await makeFriendship(subject, friend);
+  await subscribe(friend);
+  await ctx.User.updateOne(
+    { _id: friend._id },
+    { $set: { friendOnlineNotifications: false } }
+  );
+
+  goOffline(subject, T0);
+  const off = await notifier.handleUserConnected(
+    subject._id.toString(),
+    T0 + notifier.MIN_OFFLINE_MS + 1000
+  );
+  assert.equal(off.sent, 0);
+  assert.equal(sent.length, 0);
+
+  // Turning it back on lets the next alert through immediately.
+  await ctx.User.updateOne(
+    { _id: friend._id },
+    { $set: { friendOnlineNotifications: true } }
+  );
+  const nextAt = T0 + 2 * notifier.MIN_OFFLINE_MS;
+  goOffline(subject, nextAt);
+  const on = await notifier.handleUserConnected(
+    subject._id.toString(),
+    nextAt + notifier.MIN_OFFLINE_MS + 1000
+  );
+
+  assert.equal(on.sent, 1);
+});
+
+test("master switch on with the per-friend bell off still suppresses the push", async () => {
+  const subject = await createUser("belloff");
+  const friend = await createUser("bellofffriend");
+  const friendship = await makeFriendship(subject, friend);
+  await setNotifyFor(friendship, friend, false);
+  await subscribe(friend);
+  await ctx.User.updateOne(
+    { _id: friend._id },
+    { $set: { friendOnlineNotifications: true } }
+  );
+
+  goOffline(subject, T0);
+  const result = await notifier.handleUserConnected(
+    subject._id.toString(),
+    T0 + notifier.MIN_OFFLINE_MS + 1000
+  );
+
+  assert.equal(result.sent, 0);
+  assert.equal(sent.length, 0);
+});
+
+test("new friendships default to notifications on for both sides", async () => {
+  const one = await createUser("defaultone");
+  const two = await createUser("defaulttwo");
+
+  const friendship = await makeFriendship(one, two);
+  const stored = await Friendship.findById(friendship._id).lean();
+
+  assert.equal(stored.notifyOnlineA, true);
+  assert.equal(stored.notifyOnlineB, true);
+});
+
+test("the migration is idempotent and enables both sides", async () => {
+  const one = await createUser("migrateone");
+  const two = await createUser("migratetwo");
+  const alreadyOn = await createUser("migrateon");
+  await makeFriendship(
+    one,
+    two,
+    { notifyOnlineA: false, notifyOnlineB: false }
+  );
+  await makeFriendship(alreadyOn, two);
+
+  const first = await enableFriendOnlineNotify();
+  assert.equal(first.matched, 1);
+  assert.equal(first.modified, 1);
+
+  const second = await enableFriendOnlineNotify();
+  assert.equal(second.matched, 0);
+  assert.equal(second.modified, 0);
+
+  const stored = await Friendship.find({}).lean();
+  assert.equal(stored.length, 2);
+  for (const friendship of stored) {
+    assert.equal(friendship.notifyOnlineA, true);
+    assert.equal(friendship.notifyOnlineB, true);
+  }
+});
+
+test("generic push content contains no nickname and opens /friends", async () => {
   const subject = await createUser("content");
   const friend = await createUser("contentfriend");
   await subscribe(friend);
@@ -359,48 +522,47 @@ test("online push content uses only the nickname and opens /friends", async () =
   const original = webpush.sendNotification;
   let captured = null;
   webpush.sendNotification = async (_subscription, payload, options) => {
-    captured = { payload: JSON.parse(payload), options };
+    captured = { raw: payload, payload: JSON.parse(payload), options };
   };
 
   try {
-    const ok = await sendFriendOnlinePush(friend._id.toString(), subject.nickname);
+    const ok = await sendFriendOnlinePush(friend._id.toString());
     assert.equal(ok, true);
   } finally {
     webpush.sendNotification = original;
   }
 
   assert.equal(captured.payload.title, "G-Chat");
-  assert.equal(
-    captured.payload.body,
-    `${subject.nickname} is online. Say hi?`
-  );
+  assert.equal(captured.payload.body, "A friend is online. Say hi!");
+  assert.equal(captured.payload.tag, "friend-online");
   assert.equal(captured.payload.url, "/friends");
+  assert.equal(captured.raw.includes(subject.nickname), false);
   assert.equal(captured.options.TTL, 600);
   assert.equal(captured.options.urgency, "normal");
 });
 
-test("GET /friends returns notifyOnline and hides appear-offline status", async () => {
+test("GET /friends returns notifyOnline on by default and hides appear-offline status", async () => {
   const requester = await createUser("list");
   const friend = await createUser("listfriend");
   const friendship = await makeFriendship(requester, friend);
 
   presence.addUserSocket(friend._id.toString(), "list-socket");
   try {
-    const beforeOptIn = await requestJson(ctx.baseUrl, "/friends", {
+    const beforeOptOut = await requestJson(ctx.baseUrl, "/friends", {
       headers: authHeaders(requester),
     });
 
-    assert.equal(beforeOptIn.status, 200);
-    assert.equal(beforeOptIn.body.data.friends.length, 1);
-    assert.equal(beforeOptIn.body.data.friends[0].online, true);
-    assert.equal(beforeOptIn.body.data.friends[0].notifyOnline, false);
+    assert.equal(beforeOptOut.status, 200);
+    assert.equal(beforeOptOut.body.data.friends.length, 1);
+    assert.equal(beforeOptOut.body.data.friends[0].online, true);
+    assert.equal(beforeOptOut.body.data.friends[0].notifyOnline, true);
 
-    await setNotifyFor(friendship, requester, true);
+    await setNotifyFor(friendship, requester, false);
 
-    const afterOptIn = await requestJson(ctx.baseUrl, "/friends", {
+    const afterOptOut = await requestJson(ctx.baseUrl, "/friends", {
       headers: authHeaders(requester),
     });
-    assert.equal(afterOptIn.body.data.friends[0].notifyOnline, true);
+    assert.equal(afterOptOut.body.data.friends[0].notifyOnline, false);
 
     await ctx.User.updateOne(
       { _id: friend._id },
@@ -421,6 +583,10 @@ test("PATCH /friends/:id/notify only updates the requester's side", async () => 
   const two = await createUser("patchtwo");
   const outsider = await createUser("patchoutsider");
   const friendship = await makeFriendship(one, two);
+  await Friendship.updateOne(
+    { _id: friendship._id },
+    { $set: { notifyOnlineA: false, notifyOnlineB: false } }
+  );
 
   const enabled = await requestJson(
     ctx.baseUrl,
@@ -462,7 +628,7 @@ test("PATCH /friends/:id/notify only updates the requester's side", async () => 
   assert.equal(invalid.status, 400);
 });
 
-test("PATCH /profile toggles appearOffline", async () => {
+test("GET and PATCH /profile expose appearOffline and the master switch", async () => {
   const user = await createUser("privacy");
 
   const initial = await requestJson(ctx.baseUrl, "/profile", {
@@ -470,6 +636,7 @@ test("PATCH /profile toggles appearOffline", async () => {
   });
   assert.equal(initial.status, 200);
   assert.equal(initial.body.data.appearOffline, false);
+  assert.equal(initial.body.data.friendOnlineNotifications, true);
 
   const updated = await requestJson(ctx.baseUrl, "/profile", {
     method: "PATCH",
@@ -478,14 +645,41 @@ test("PATCH /profile toggles appearOffline", async () => {
   });
   assert.equal(updated.status, 200);
   assert.equal(updated.body.data.appearOffline, true);
+  assert.equal(updated.body.data.friendOnlineNotifications, true);
 
-  const stored = await ctx.User.findById(user._id).select("appearOffline");
+  const notificationsOff = await requestJson(ctx.baseUrl, "/profile", {
+    method: "PATCH",
+    body: { friendOnlineNotifications: false },
+    headers: authHeaders(user),
+  });
+  assert.equal(notificationsOff.status, 200);
+  assert.equal(notificationsOff.body.data.appearOffline, true);
+  assert.equal(notificationsOff.body.data.friendOnlineNotifications, false);
+
+  const stored = await ctx.User.findById(user._id).select(
+    "appearOffline friendOnlineNotifications"
+  );
   assert.equal(stored.appearOffline, true);
+  assert.equal(stored.friendOnlineNotifications, false);
 
-  const invalid = await requestJson(ctx.baseUrl, "/profile", {
+  const invalidAppear = await requestJson(ctx.baseUrl, "/profile", {
     method: "PATCH",
     body: { appearOffline: "yes" },
     headers: authHeaders(user),
   });
-  assert.equal(invalid.status, 400);
+  assert.equal(invalidAppear.status, 400);
+
+  const invalidMaster = await requestJson(ctx.baseUrl, "/profile", {
+    method: "PATCH",
+    body: { friendOnlineNotifications: "yes" },
+    headers: authHeaders(user),
+  });
+  assert.equal(invalidMaster.status, 400);
+
+  const empty = await requestJson(ctx.baseUrl, "/profile", {
+    method: "PATCH",
+    body: {},
+    headers: authHeaders(user),
+  });
+  assert.equal(empty.status, 400);
 });

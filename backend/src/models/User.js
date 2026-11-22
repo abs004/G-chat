@@ -67,6 +67,14 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Master switch for "friend came online" pushes RECEIVED by this user.
+    // The per-friendship notifyOnlineA/B flags still apply; this switch can
+    // silence all of them at once. Defaults on; older documents without the
+    // field are treated as on.
+    friendOnlineNotifications: {
+      type: Boolean,
+      default: true,
+    },
     // ── Password Reset ───────────────────────────────────────────────────────
     passwordResetToken: {
       type: String,

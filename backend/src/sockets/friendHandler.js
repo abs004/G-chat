@@ -290,7 +290,15 @@ const acceptFriendship = async (friendship, io) => {
   const accepted = await Friendship.findOneAndUpdate(
     { _id: friendship._id, status: "pending" },
     {
-      $set: { status: "accepted", acceptedAt: new Date() },
+      $set: {
+        status: "accepted",
+        acceptedAt: new Date(),
+        // Pending requests cannot change these flags, so accepting is a safe
+        // point to apply the "alerts on by default" behaviour even to requests
+        // created before the model defaults changed.
+        notifyOnlineA: true,
+        notifyOnlineB: true,
+      },
       // Accepted friendships must never be removed by the TTL index.
       $unset: { pendingExpiresAt: 1 },
     },

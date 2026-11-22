@@ -38,6 +38,25 @@ const messageSchema = new mongoose.Schema(
       senderIsYou: { type: Boolean, default: null },
       _id: false,
     },
+    // One entry per user who reacted. The socket handler enforces at most one
+    // reaction per user, so this array is at most two entries long.
+    reactions: {
+      type: [
+        {
+          user: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            required: true,
+          },
+          emoji: {
+            type: String,
+            required: true,
+          },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );

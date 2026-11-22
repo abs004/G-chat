@@ -18,17 +18,19 @@ const settingsLimiter = rateLimit({
 
 /**
  * GET /profile
- * Returns the authenticated user's ID and privacy settings.
+ * Returns the authenticated user's ID and privacy/notification settings.
  */
 router.get("/", authenticateToken, async (req, res, next) => {
   try {
     const user = await User.findById(req.user.userId)
-      .select("appearOffline")
+      .select("appearOffline friendOnlineNotifications")
       .lean();
 
     return sendSuccess(res, {
       userId: req.user.userId,
       appearOffline: user?.appearOffline === true,
+      // Older documents do not have this field; treat them as opted in.
+      friendOnlineNotifications: user?.friendOnlineNotifications !== false,
     });
   } catch (err) {
     next(err);
@@ -37,30 +39,60 @@ router.get("/", authenticateToken, async (req, res, next) => {
 
 /**
  * PATCH /profile
- * Body: { appearOffline: boolean }
+ * Body: { appearOffline?: boolean, friendOnlineNotifications?: boolean }
  *
  * "Appear offline" hides the user from friends' online indicators and
  * suppresses "friend is online" pushes about them.
+ *
+ * "Friend online notifications" is the master switch for pushes this user
+ * receives about any friend. At least one recognised setting must be present.
  */
 router.patch("/", authenticateToken, settingsLimiter, async (req, res, next) => {
   try {
-    const { appearOffline } = req.body ?? {};
+    const { appearOffline, friendOnlineNotifications } = req.body ?? {};
+    const update = {};
 
-    if (typeof appearOffline !== "boolean") {
-      return sendError(res, "appearOffline must be true or false", 400);
+    if (appearOffline !== undefined) {
+      if (typeof appearOffline !== "boolean") {
+        return sendError(res, "appearOffline must be true or false", 400);
+      }
+      update.appearOffline = appearOffline;
+    }
+
+    if (friendOnlineNotifications !== undefined) {
+      if (typeof friendOnlineNotifications !== "boolean") {
+        return sendError(
+          res,
+          "friendOnlineNotifications must be true or false",
+          400
+        );
+      }
+      update.friendOnlineNotifications = friendOnlineNotifications;
+    }
+
+    if (Object.keys(update).length === 0) {
+      return sendError(
+        res,
+        "appearOffline or friendOnlineNotifications must be provided",
+        400
+      );
     }
 
     const user = await User.findByIdAndUpdate(
       req.user.userId,
-      { $set: { appearOffline } },
+      { $set: update },
       { returnDocument: "after" }
-    ).select("appearOffline");
+    ).select("appearOffline friendOnlineNotifications");
 
     if (!user) {
       return sendError(res, "User not found", 404);
     }
 
-    return sendSuccess(res, { appearOffline: user.appearOffline === true });
+    return sendSuccess(res, {
+      appearOffline: user.appearOffline === true,
+      friendOnlineNotifications:
+        user.friendOnlineNotifications !== false,
+    });
   } catch (err) {
     next(err);
   }

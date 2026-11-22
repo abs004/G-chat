@@ -6,7 +6,8 @@
  *
  *   - per-user offline tracking with a grace period, so a quick reconnect or a
  *     page refresh does not count as "went offline";
- *   - a per-pair cooldown, so reconnecting in a loop cannot spam friends.
+ *   - a per-RECIPIENT cooldown, so one person gets at most one friend-online
+ *     push in the window, no matter how many friends reconnect.
  *
  * Both maps reset whenever the server restarts. These are best-effort alerts,
  * not an audit log.
@@ -25,7 +26,7 @@ export const OFFLINE_GRACE_MS = 60 * 1000;
 /** Minimum time offline before friends are notified of the return. */
 export const MIN_OFFLINE_MS = 10 * 60 * 1000;
 
-/** One notification per friend pair in this window. */
+/** At most one friend-online push PER RECIPIENT in this window. */
 export const NOTIFY_COOLDOWN_MS = 30 * 60 * 1000;
 
 /** userId -> timestamp (ms) when the last socket disconnected. */
@@ -37,10 +38,25 @@ const confirmedOfflineUsers = new Set();
 /** userId -> grace timer handle. */
 const graceTimers = new Map();
 
-/** `${recipientId}_${subjectId}` -> timestamp (ms) of the last push. */
-const lastNotifiedByPair = new Map();
+/** recipientId -> timestamp (ms) when a friend-online push was last sent. */
+const lastNotifiedByRecipient = new Map();
 
 let pushSender = sendFriendOnlinePush;
+
+// ── TEMPORARY DEBUG (remove before committing) ───────────────────────────────
+// Every path that can stop a friend-online notification prints exactly one
+// reason. These helpers only log; they never change state or return values.
+const debugInfo = (message, details = "") => {
+  console.log(
+    `[OnlineNotify][DEBUG] ${message}${details ? ` | ${details}` : ""}`
+  );
+};
+
+const debugSkip = (reason, details = "") => {
+  console.log(
+    `[OnlineNotify][DEBUG] SKIP: ${reason}${details ? ` | ${details}` : ""}`
+  );
+};
 
 /**
  * Test seam: replaces the web-push sender used by this module. Passing a
@@ -56,7 +72,7 @@ export const resetOnlineNotifier = () => {
   graceTimers.clear();
   offlineSinceByUser.clear();
   confirmedOfflineUsers.clear();
-  lastNotifiedByPair.clear();
+  lastNotifiedByRecipient.clear();
   pushSender = sendFriendOnlinePush;
 };
 
@@ -71,7 +87,16 @@ export const registerUserOffline = (userId, atMs = Date.now()) => {
   if (!key) return;
 
   if (!offlineSinceByUser.has(key)) offlineSinceByUser.set(key, atMs);
-  if (confirmedOfflineUsers.has(key) || graceTimers.has(key)) return;
+  debugInfo(
+    "offline recorded",
+    `user=${key} since=${new Date(
+      offlineSinceByUser.get(key)
+    ).toISOString()} grace=${OFFLINE_GRACE_MS}ms`
+  );
+  if (confirmedOfflineUsers.has(key) || graceTimers.has(key)) {
+    debugInfo("offline already recorded; keeping existing grace timer", `user=${key}`);
+    return;
+  }
 
   const timer = setTimeout(() => {
     graceTimers.delete(key);
@@ -100,10 +125,17 @@ export const confirmUserOffline = (userId) => {
 
   if (!isOnline(key) && offlineSinceByUser.has(key)) {
     confirmedOfflineUsers.add(key);
+    debugInfo("offline confirmed after grace period", `user=${key}`);
     return true;
   }
 
   // Reconnected before the grace period ended: forget the disconnect.
+  debugInfo(
+    "grace elapsed but user is online or had no offline record; discarding",
+    `user=${key} isOnline=${isOnline(key)} hadOfflineRecord=${offlineSinceByUser.has(
+      key
+    )}`
+  );
   offlineSinceByUser.delete(key);
   confirmedOfflineUsers.delete(key);
   return false;
@@ -134,11 +166,34 @@ export const registerUserOnline = (userId, atMs = Date.now()) => {
   // absence. Without recorded proof that this user was offline for at least
   // MIN_OFFLINE_MS, stay silent.
   if (!offlineSince || !wasConfirmed) {
+    if (!offlineSince) {
+      debugSkip(
+        "no offline record",
+        `user=${key} (fresh server process, or this process never saw the disconnect)`
+      );
+    } else {
+      debugSkip(
+        "offline record not confirmed (grace period did not complete)",
+        `user=${key} offlineSince=${new Date(offlineSince).toISOString()}`
+      );
+    }
     return { shouldNotify: false, offlineMs: 0 };
   }
 
   const offlineMs = Math.max(0, atMs - offlineSince);
-  return { shouldNotify: offlineMs >= MIN_OFFLINE_MS, offlineMs };
+  if (offlineMs < MIN_OFFLINE_MS) {
+    debugSkip(
+      "offline under 10 minutes",
+      `user=${key} offlineMs=${offlineMs} required=${MIN_OFFLINE_MS}`
+    );
+    return { shouldNotify: false, offlineMs };
+  }
+
+  debugInfo(
+    "offline long enough; checking which friends should be notified",
+    `user=${key} offlineMs=${offlineMs}`
+  );
+  return { shouldNotify: true, offlineMs };
 };
 
 const activeBan = (user, atMs) =>
@@ -155,9 +210,11 @@ const activeBan = (user, atMs) =>
  *     in "appear offline" mode;
  *   - the relationship must still be accepted;
  *   - the friend must have their own notifyOnline side enabled;
+ *   - the friend must have their own master switch enabled;
  *   - the friend must be offline;
  *   - the friend must have a live (attached, unpaused) push subscription;
- *   - the pair must not have been notified within NOTIFY_COOLDOWN_MS.
+ *   - the RECIPIENT must not have received a friend-online push within
+ *     NOTIFY_COOLDOWN_MS, regardless of which friend triggered it.
  *
  * @returns {Promise<{ sent: number, reason?: string }>}
  */
@@ -166,7 +223,10 @@ export const notifyFriendsUserOnline = async (
   { at = new Date(), sendPush = pushSender } = {}
 ) => {
   const subjectId = keyFor(subjectUserId);
-  if (!subjectId) return { sent: 0, reason: "NO_SUBJECT" };
+  if (!subjectId) {
+    debugSkip("no subject id");
+    return { sent: 0, reason: "NO_SUBJECT" };
+  }
 
   const atMs = at instanceof Date ? at.getTime() : new Date(at).getTime();
 
@@ -174,11 +234,18 @@ export const notifyFriendsUserOnline = async (
     .select("nickname appearOffline isBanned banExpiresAt")
     .lean();
 
-  if (!subject?.nickname) return { sent: 0, reason: "NO_SUBJECT" };
+  if (!subject?.nickname) {
+    debugSkip("subject missing or has no nickname", `subject=${subjectId}`);
+    return { sent: 0, reason: "NO_SUBJECT" };
+  }
   if (subject.appearOffline === true) {
+    debugSkip("appearOffline", `subject=${subjectId}`);
     return { sent: 0, reason: "APPEAR_OFFLINE" };
   }
-  if (activeBan(subject, atMs)) return { sent: 0, reason: "BANNED" };
+  if (activeBan(subject, atMs)) {
+    debugSkip("subject is banned", `subject=${subjectId}`);
+    return { sent: 0, reason: "BANNED" };
+  }
 
   const friendships = await Friendship.find({
     status: "accepted",
@@ -187,9 +254,12 @@ export const notifyFriendsUserOnline = async (
     .select("userA userB notifyOnlineA notifyOnlineB")
     .lean();
 
-  if (friendships.length === 0) return { sent: 0 };
+  if (friendships.length === 0) {
+    debugSkip("no accepted friendships", `subject=${subjectId}`);
+    return { sent: 0 };
+  }
 
-  const recipients = [];
+  const recipients = new Set();
 
   for (const friendship of friendships) {
     const subjectIsA = friendship.userA.toString() === subjectId;
@@ -201,22 +271,33 @@ export const notifyFriendsUserOnline = async (
     const optedIn = subjectIsA
       ? friendship.notifyOnlineB === true
       : friendship.notifyOnlineA === true;
-    if (!optedIn) continue;
-    if (isOnline(friendId)) continue;
+    if (!optedIn) {
+      debugSkip(
+        "bell off",
+        `recipient=${friendId} subject=${subjectId} checked=${subjectIsA ? "notifyOnlineB" : "notifyOnlineA"}`
+      );
+      continue;
+    }
+    if (isOnline(friendId)) {
+      debugSkip("friend already online", `recipient=${friendId}`);
+      continue;
+    }
 
-    const pairKey = `${friendId}_${subjectId}`;
-    const lastSentAt = lastNotifiedByPair.get(pairKey) || 0;
-    if (atMs - lastSentAt < NOTIFY_COOLDOWN_MS) continue;
-
-    recipients.push(friendId);
+    recipients.add(friendId);
   }
 
-  if (recipients.length === 0) return { sent: 0 };
+  if (recipients.size === 0) {
+    debugSkip("no eligible recipients after bell/online checks", `subject=${subjectId}`);
+    return { sent: 0 };
+  }
 
-  // Drop friends who cannot receive anything: missing/banned accounts and
-  // subscriptions that are detached, paused, or gone.
-  const friendDocs = await User.find({ _id: { $in: recipients } })
-    .select("isBanned banExpiresAt")
+  const recipientIds = [...recipients];
+
+  // Drop friends who cannot receive anything: missing/banned accounts, the
+  // recipient's master switch, and subscriptions that are detached, paused,
+  // or gone. None of these skips may start the cooldown.
+  const friendDocs = await User.find({ _id: { $in: recipientIds } })
+    .select("isBanned banExpiresAt friendOnlineNotifications")
     .lean();
   const existingIds = new Set(
     friendDocs.map((friend) => friend._id.toString())
@@ -226,9 +307,14 @@ export const notifyFriendsUserOnline = async (
       .filter((friend) => activeBan(friend, atMs))
       .map((friend) => friend._id.toString())
   );
+  const masterOffIds = new Set(
+    friendDocs
+      .filter((friend) => friend.friendOnlineNotifications === false)
+      .map((friend) => friend._id.toString())
+  );
 
   const subscriptions = await PushSubscription.find({
-    userId: { $in: recipients },
+    userId: { $in: recipientIds },
     ...activeSubscriptionFilter(new Date(atMs)),
   })
     .select("userId")
@@ -237,22 +323,86 @@ export const notifyFriendsUserOnline = async (
     subscriptions.map((sub) => sub.userId.toString())
   );
 
-  const deliverable = recipients.filter(
+  const deliverable = recipientIds.filter(
     (friendId) =>
       existingIds.has(friendId) &&
       !blockedIds.has(friendId) &&
+      !masterOffIds.has(friendId) &&
       subscribedIds.has(friendId)
   );
 
-  if (deliverable.length === 0) return { sent: 0 };
+  for (const friendId of recipientIds) {
+    if (!existingIds.has(friendId)) {
+      debugSkip("recipient account missing", `recipient=${friendId}`);
+    } else if (blockedIds.has(friendId)) {
+      debugSkip("recipient is banned", `recipient=${friendId}`);
+    } else if (masterOffIds.has(friendId)) {
+      debugSkip("master switch off", `recipient=${friendId}`);
+    } else if (!subscribedIds.has(friendId)) {
+      debugSkip(
+        "no subscription",
+        `recipient=${friendId} (no live attached/unpaused push subscription)`
+      );
+    }
+  }
+
+  if (deliverable.length === 0) {
+    debugSkip("no deliverable recipients", `subject=${subjectId}`);
+    return { sent: 0 };
+  }
+
+  // Reserve the cooldown synchronously, before awaiting any send. If two
+  // friends come online at almost the same moment, only the first call can
+  // claim a recipient; the second sees the timestamp and skips them.
+  const reserved = [];
+  for (const friendId of deliverable) {
+    const lastSentAt = lastNotifiedByRecipient.get(friendId) || 0;
+    if (atMs - lastSentAt < NOTIFY_COOLDOWN_MS) {
+      debugSkip(
+        "cooldown",
+        `recipient=${friendId} remainingMs=${
+          NOTIFY_COOLDOWN_MS - (atMs - lastSentAt)
+        }`
+      );
+      continue;
+    }
+    reserved.push(friendId);
+    lastNotifiedByRecipient.set(friendId, atMs);
+    debugInfo("cooldown slot reserved; sending push", `recipient=${friendId}`);
+  }
+
+  if (reserved.length === 0) {
+    debugSkip("every deliverable recipient is in cooldown", `subject=${subjectId}`);
+    return { sent: 0 };
+  }
 
   const results = await Promise.allSettled(
-    deliverable.map(async (friendId) => {
-      const sent = await sendPush(friendId, subject.nickname);
-      if (sent) lastNotifiedByPair.set(`${friendId}_${subjectId}`, atMs);
-      return sent;
+    reserved.map(async (friendId) => {
+      try {
+        const sent = await sendPush(friendId);
+        // A failed/skipped delivery must not block the next alert.
+        if (sent !== true) lastNotifiedByRecipient.delete(friendId);
+        return sent;
+      } catch (err) {
+        lastNotifiedByRecipient.delete(friendId);
+        throw err;
+      }
     })
   );
+
+  results.forEach((result, index) => {
+    const friendId = reserved[index];
+    if (result.status === "rejected") {
+      debugSkip(
+        "push sender threw",
+        `recipient=${friendId} error=${result.reason?.message}`
+      );
+    } else if (result.value !== true) {
+      debugSkip("push send failed", `recipient=${friendId}`);
+    } else {
+      debugInfo("push sent", `recipient=${friendId}`);
+    }
+  });
 
   const sent = results.filter(
     (result) => result.status === "fulfilled" && result.value === true
@@ -266,13 +416,24 @@ export const notifyFriendsUserOnline = async (
  * Returns the notification result; callers may ignore it.
  */
 export const handleUserConnected = async (userId, atMs = Date.now()) => {
+  debugInfo("first socket connected; evaluating friend-online notification", `user=${userId}`);
   const decision = registerUserOnline(userId, atMs);
-  if (!decision.shouldNotify) return { ...decision, sent: 0 };
+  if (!decision.shouldNotify) {
+    debugInfo(
+      "notifier not called for this connection",
+      `user=${userId} reason=offline decision returned shouldNotify=false`
+    );
+    return { ...decision, sent: 0 };
+  }
 
   try {
     const result = await notifyFriendsUserOnline(userId, {
       at: new Date(atMs),
     });
+    debugInfo(
+      "notifier finished",
+      `subject=${userId} sent=${result.sent} reason=${result.reason || "none"}`
+    );
     return { ...decision, ...result };
   } catch (err) {
     console.error("[OnlineNotify] send failed:", err.message);
@@ -282,6 +443,7 @@ export const handleUserConnected = async (userId, atMs = Date.now()) => {
 
 /** Called by the socket disconnect handler when the LAST socket drops. */
 export const handleUserDisconnected = (userId, atMs = Date.now()) => {
+  debugInfo("last socket disconnected; starting offline tracking", `user=${userId}`);
   registerUserOffline(userId, atMs);
 };
 
