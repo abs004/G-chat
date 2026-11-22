@@ -5,6 +5,7 @@ import requireNickname from "../middleware/requireNickname.js";
 import {
   handleGetFriends,
   handleRemoveFriend,
+  handleUpdateNotifyOnline,
 } from "../controllers/friendController.js";
 
 const router = Router();
@@ -27,6 +28,7 @@ const friendsLimiter = rateLimit({
 router.use(friendsLimiter, authenticateToken, requireNickname);
 
 router.get("/", handleGetFriends);
+router.patch("/:friendshipId/notify", handleUpdateNotifyOnline);
 router.delete("/:friendshipId", handleRemoveFriend);
 
 export default router;

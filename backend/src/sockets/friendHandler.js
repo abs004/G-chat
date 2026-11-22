@@ -290,7 +290,15 @@ const acceptFriendship = async (friendship, io) => {
   const accepted = await Friendship.findOneAndUpdate(
     { _id: friendship._id, status: "pending" },
     {
-      $set: { status: "accepted", acceptedAt: new Date() },
+      $set: {
+        status: "accepted",
+        acceptedAt: new Date(),
+        // Pending requests cannot change these flags, so accepting is a safe
+        // point to apply the "alerts on by default" behaviour even to requests
+        // created before the model defaults changed.
+        notifyOnlineA: true,
+        notifyOnlineB: true,
+      },
       // Accepted friendships must never be removed by the TTL index.
       $unset: { pendingExpiresAt: 1 },
     },
@@ -578,10 +586,20 @@ const registerFriendHandlers = (socket, io) => {
         );
       }
 
-      const friendOnline = isOnline(friendId);
+      // "Appear offline" must be indistinguishable from actually being
+      // offline to the inviter. It drives every branch below: the `offline`
+      // flag, the TTL, push-only delivery, and the busy check.
+      const friendPresence = await User.findById(friendId)
+        .select("appearOffline")
+        .lean();
+      const friendAppearsOffline = friendPresence?.appearOffline === true;
+
+      const friendOnline = isOnline(friendId) && !friendAppearsOffline;
 
       const busy = await getUsersInActiveChat([me, friendId]);
-      if (busy.has(friendId)) {
+      // An appear-offline friend can be in an active chat while looking
+      // offline to everyone else, so this check would leak their presence.
+      if (!friendAppearsOffline && busy.has(friendId)) {
         return fail(
           socket,
           "This friend is already in a chat",

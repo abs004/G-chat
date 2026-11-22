@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test \"test/**/*.test.js\"",
+    "migrate:friend-notify": "node scripts/enableFriendOnlineNotify.js"
   },
   "keywords": [],
   "author": "",

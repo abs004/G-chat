@@ -2,9 +2,96 @@ import { useState, useRef } from "react";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 import { CornerDownLeft, Trash2 } from "lucide-react";
+import { ALLOWED_REACTIONS, reactionLabel } from "../../constants/reactions.js";
 
 const SWIPE_THRESHOLD = 60;
 const SWIPE_MAX_TRANSLATE = 40;
+
+/** Collapses [{ emoji, mine }] into one chip per emoji with a count. */
+const groupReactions = (reactions) => {
+  const groups = new Map();
+
+  for (const reaction of Array.isArray(reactions) ? reactions : []) {
+    const emoji = reaction?.emoji;
+    if (!emoji) continue;
+
+    const group = groups.get(emoji) || { emoji, count: 0, mine: false };
+    group.count += 1;
+    if (reaction.mine) group.mine = true;
+    groups.set(emoji, group);
+  }
+
+  return [...groups.values()];
+};
+
+/**
+ * Compact chips under a bubble. Tapping the user's own chip removes it;
+ * tapping any other adds/changes to that emoji.
+ */
+const ReactionChips = ({ message, onReact, align = "start" }) => {
+  const groups = groupReactions(message.reactions);
+  if (groups.length === 0) return null;
+
+  return (
+    <div
+      className={`flex flex-wrap gap-1 ${align === "end" ? "justify-end" : "justify-start"}`}
+    >
+      {groups.map(({ emoji, count, mine }) => (
+        <button
+          key={emoji}
+          type="button"
+          onClick={() => onReact?.(message._id, mine ? null : emoji)}
+          aria-pressed={mine}
+          aria-label={`${reactionLabel(emoji)} reaction, ${count} ${
+            count === 1 ? "person" : "people"
+          }${mine ? ", including you" : ""}. ${
+            mine ? "Tap to remove your reaction." : "Tap to add this reaction."
+          }`}
+          className={`inline-flex min-h-[24px] items-center gap-1 rounded-full border px-2 py-0.5 leading-none transition-colors cursor-pointer ${
+            mine
+              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+              : "border-white/[0.08] bg-white/[0.05] text-[#9CA3AF] hover:bg-white/[0.09]"
+          }`}
+        >
+          <span className="text-[13px] leading-none">{emoji}</span>
+          {count > 1 && (
+            <span className="text-[0.65rem] font-semibold">{count}</span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+};
+
+/** The six quick reactions at the top of the action sheet (44px targets). */
+const QuickReactions = ({ myReaction, onPick }) => (
+  <div role="group" aria-label="React to message" className="grid grid-cols-6 gap-1.5">
+    {ALLOWED_REACTIONS.map((emoji) => {
+      const active = myReaction === emoji;
+
+      return (
+        <button
+          key={emoji}
+          type="button"
+          onClick={() => onPick(emoji)}
+          aria-pressed={active}
+          aria-label={
+            active
+              ? `Remove ${reactionLabel(emoji)} reaction`
+              : `React with ${reactionLabel(emoji)}`
+          }
+          className={`flex h-11 min-w-0 items-center justify-center rounded-xl border text-xl transition-colors cursor-pointer ${
+            active
+              ? "border-emerald-500/50 bg-emerald-500/20"
+              : "border-white/[0.08] bg-white/[0.05] hover:bg-white/[0.09]"
+          }`}
+        >
+          {emoji}
+        </button>
+      );
+    })}
+  </div>
+);
 
 /**
  * Renders a GIF message inside a reserved aspect-ratio box so the timeline does
@@ -44,7 +131,7 @@ const GifContent = ({ gif }) => {
  * - Desktop: shows a reply button on hover
  * - Mobile: swipe right to trigger reply
  */
-const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, onReply, unsendMessage }) => {
+const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, onReply, unsendMessage, onReact }) => {
   const { avatarSeed, avatarOptions } = useAuth();
   const formatTime = (dateStr) =>
     new Date(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -96,11 +183,11 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
 
   const handleTouchStart = (e) => {
     onTouchStart(e);
-    if (isOwn) {
-      pressTimer.current = setTimeout(() => {
-        setShowActionSheet(true);
-      }, 500);
-    }
+    // Long-press opens the actions sheet for both own and received messages,
+    // so either side can add a reaction.
+    pressTimer.current = setTimeout(() => {
+      setShowActionSheet(true);
+    }, 500);
   };
 
   const handleTouchMove = (e) => {
@@ -114,10 +201,19 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
   };
 
   const handleContextMenu = (e) => {
-    if (isOwn) {
-      e.preventDefault();
-      setShowActionSheet(true);
-    }
+    e.preventDefault();
+    setShowActionSheet(true);
+  };
+
+  const myReaction =
+    (Array.isArray(message.reactions) ? message.reactions : []).find(
+      (reaction) => reaction?.mine
+    )?.emoji || null;
+
+  const handleReactionPick = (emoji) => {
+    setShowActionSheet(false);
+    // Picking the highlighted emoji removes the reaction.
+    onReact?.(message._id, emoji === myReaction ? null : emoji);
   };
 
   // ── Reply quote preview ──────────────────────────────────────────────────────
@@ -137,6 +233,44 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
       </div>
     );
   };
+
+  // ── Action sheet (shared by own and received messages) ─────────────────────
+  const actionSheet = showActionSheet ? (
+    <>
+      <div
+        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+        onClick={() => setShowActionSheet(false)}
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Message actions"
+        className="fixed bottom-0 left-0 right-0 z-50 bg-[#111418] border-t border-white/[0.08] rounded-t-2xl p-4 flex flex-col gap-2 shadow-2xl animate-in slide-in-from-bottom-full duration-200"
+      >
+        <QuickReactions myReaction={myReaction} onPick={handleReactionPick} />
+        <button
+          onClick={() => { setShowActionSheet(false); onReply?.(message); }}
+          className="w-full bg-white/[0.05] hover:bg-white/[0.08] text-white py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer"
+        >
+          Reply
+        </button>
+        {isOwn && (
+          <button
+            onClick={() => { setShowActionSheet(false); unsendMessage?.(message._id); }}
+            className="w-full bg-red-500/10 hover:bg-red-500/20 text-red-400 py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer"
+          >
+            Delete
+          </button>
+        )}
+        <button
+          onClick={() => setShowActionSheet(false)}
+          className="w-full bg-transparent text-[#6B7280] hover:text-white mt-2 py-2 rounded-xl text-sm font-medium transition-colors border-none cursor-pointer"
+        >
+          Cancel
+        </button>
+      </div>
+    </>
+  ) : null;
 
   if (isOwn) {
     return (
@@ -189,47 +323,21 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
               </div>
             )}
           </div>
+          <ReactionChips message={message} onReact={onReact} align="end" />
           <span className="text-[0.65rem] text-[#4B5563] px-1">{formatTime(message.createdAt)}</span>
         </div>
 
-        {/* Mobile Action Sheet for OWN messages */}
-        {showActionSheet && isOwn && (
-          <>
-            <div
-              className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
-              onClick={() => setShowActionSheet(false)}
-            />
-            <div className="fixed bottom-0 left-0 right-0 z-50 bg-[#111418] border-t border-white/[0.08] rounded-t-2xl p-4 flex flex-col gap-2 shadow-2xl animate-in slide-in-from-bottom-full duration-200">
-              <button
-                onClick={() => { setShowActionSheet(false); onReply?.(message); }}
-                className="w-full bg-white/[0.05] hover:bg-white/[0.08] text-white py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer"
-              >
-                Reply
-              </button>
-              <button
-                onClick={() => { setShowActionSheet(false); unsendMessage?.(message._id); }}
-                className="w-full bg-red-500/10 hover:bg-red-500/20 text-red-400 py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer"
-              >
-                Delete
-              </button>
-              <button
-                onClick={() => setShowActionSheet(false)}
-                className="w-full bg-transparent text-[#6B7280] hover:text-white mt-2 py-2 rounded-xl text-sm font-medium transition-colors border-none cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </>
-        )}
+        {actionSheet}
       </div>
     );
   }
 
   return (
     <div className="flex items-end gap-2 group"
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={onTouchEnd}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onContextMenu={handleContextMenu}
     >
       <img
         className="w-9 h-9 object-cover shrink-0"
@@ -270,8 +378,11 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
             </div>
           )}
         </div>
+        <ReactionChips message={message} onReact={onReact} align="start" />
         <span className="text-[0.65rem] text-[#4B5563] px-1">{formatTime(message.createdAt)}</span>
       </div>
+
+      {actionSheet}
     </div>
   );
 };

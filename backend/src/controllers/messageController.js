@@ -8,7 +8,10 @@ import { sendSuccess } from "../utils/response.js";
 export const handleGetMessages = async (req, res, next) => {
   try {
     const { conversationId } = req.params;
-    const result = await getConversationMessages(conversationId);
+    const result = await getConversationMessages(
+      conversationId,
+      req.user.userId
+    );
     return sendSuccess(res, result);
   } catch (err) {
     next(err);

@@ -16,6 +16,7 @@ const MessageList = ({
   partnerNickname,
   onReply,
   unsendMessage,
+  onReact,
   gameCards = [],
   gameSecondsLeft = null,
   onAcceptInvite,
@@ -45,9 +46,14 @@ const MessageList = ({
     return items.sort((a, b) => a.at - b.at);
   }, [messages, gameCards]);
 
+  const timelineCount = timeline.length;
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [timeline]);
+    // Reaction updates replace message objects without changing the number of
+    // items. Depending on the count keeps the scroll position steady when a
+    // chip appears or disappears.
+  }, [timelineCount]);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-6 py-4 flex flex-col gap-3"
@@ -100,6 +106,7 @@ const MessageList = ({
             partnerNickname={!isOwn ? partnerNickname : undefined}
             onReply={onReply}
             unsendMessage={unsendMessage}
+            onReact={onReact}
           />
         );
       })}
