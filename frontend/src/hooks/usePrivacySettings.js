@@ -1,0 +1,147 @@
+import { useEffect, useState } from "react";
+import { API_BASE_URL } from "../constants/config.js";
+import { getToken } from "../utils/token.js";
+
+/**
+ * Shared logic for the two privacy preferences. Both the drawer and the full
+ * Settings page mount the same controls, so the state, persistence and API
+ * calls live here rather than being duplicated per surface.
+ */
+export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
+  // ── Privacy: appear offline ────────────────────────────────────────────────
+  const [appearOffline, setAppearOffline] = useState(false);
+  const [appearOfflineLoading, setAppearOfflineLoading] = useState(true);
+  const [appearOfflineSaving, setAppearOfflineSaving] = useState(false);
+
+  // ── Notifications: friend-online master switch ─────────────────────────────
+  const [friendOnlineNotifications, setFriendOnlineNotifications] =
+    useState(true);
+  const [friendOnlineLoading, setFriendOnlineLoading] = useState(true);
+  const [friendOnlineSaving, setFriendOnlineSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    (async () => {
+      try {
+        const res = await authenticatedFetch(`${API_BASE_URL}/profile`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        const value = data?.data?.appearOffline ?? data?.appearOffline;
+        const friendValue =
+          data?.data?.friendOnlineNotifications ??
+          data?.friendOnlineNotifications;
+        if (active && res.ok) {
+          if (typeof value === "boolean") setAppearOffline(value);
+          if (typeof friendValue === "boolean") {
+            setFriendOnlineNotifications(friendValue);
+          }
+        }
+      } catch {
+        // Keep the defaults; the toggles still work if this read failed.
+      } finally {
+        if (active) {
+          setAppearOfflineLoading(false);
+          setFriendOnlineLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [authenticatedFetch]);
+
+  const handleToggleAppearOffline = async () => {
+    if (appearOfflineSaving || appearOfflineLoading) return;
+
+    const next = !appearOffline;
+    setAppearOfflineSaving(true);
+    setAppearOffline(next);
+
+    try {
+      const res = await authenticatedFetch(`${API_BASE_URL}/profile`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ appearOffline: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to update privacy setting");
+      }
+
+      const saved = data?.data?.appearOffline ?? data?.appearOffline ?? next;
+      setAppearOffline(Boolean(saved));
+      onNotify?.(
+        saved
+          ? "You're appearing offline."
+          : "You're visible to friends again."
+      );
+    } catch (err) {
+      setAppearOffline(!next);
+      onNotify?.(err.message || "Failed to update privacy setting", "error");
+    } finally {
+      setAppearOfflineSaving(false);
+    }
+  };
+
+  const handleToggleFriendOnlineNotifications = async () => {
+    if (friendOnlineSaving || friendOnlineLoading) return;
+
+    const next = !friendOnlineNotifications;
+    setFriendOnlineSaving(true);
+    setFriendOnlineNotifications(next);
+
+    try {
+      const res = await authenticatedFetch(`${API_BASE_URL}/profile`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ friendOnlineNotifications: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data.message || "Failed to update notification setting"
+        );
+      }
+
+      const saved =
+        data?.data?.friendOnlineNotifications ??
+        data?.friendOnlineNotifications ??
+        next;
+      setFriendOnlineNotifications(saved !== false);
+      onNotify?.(
+        saved
+          ? "Friend online notifications on."
+          : "Friend online notifications off."
+      );
+    } catch (err) {
+      setFriendOnlineNotifications(!next);
+      onNotify?.(
+        err.message || "Failed to update notification setting",
+        "error"
+      );
+    } finally {
+      setFriendOnlineSaving(false);
+    }
+  };
+
+  return {
+    appearOffline,
+    appearOfflineLoading,
+    appearOfflineSaving,
+    friendOnlineNotifications,
+    friendOnlineLoading,
+    friendOnlineSaving,
+    handleToggleAppearOffline,
+    handleToggleFriendOnlineNotifications,
+  };
+}
