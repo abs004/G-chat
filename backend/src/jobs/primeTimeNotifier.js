@@ -4,10 +4,8 @@ import PushSubscription from "../models/PushSubscription.js";
 import User from "../models/User.js";
 import Conversation from "../models/Conversation.js";
 import JobRun from "../models/JobRun.js";
-import SessionRsvp from "../models/SessionRsvp.js";
 import { activeSubscriptionFilter, isAttached, isPaused, now as sharedNow } from "../services/pushPause.js";
 import { isOnline } from "../sockets/presence.js";
-import { RSVP_PUSH_MIN_COUNT } from "../config/session.js";
 
 /**
  * Daily "prime time" notification.
@@ -55,25 +53,7 @@ export const PRIME_TIME_EXCLUSIONS = Object.freeze({
   BANNED: true,
   IN_CHAT: true,
   ONLINE: true,
-  // Users who committed to tonight's session already got the 19:50 RSVP
-  // reminder, so the general 20:00 invitation skips them.
-  RSVP: true,
 });
-
-/**
- * Broadcast copy. With at least RSVP_PUSH_MIN_COUNT RSVPs for the session it
- * names the real count; below that it keeps the original generic text. Never
- * invents numbers.
- */
-export const buildPrimeTimeNotification = (rsvpCount) => {
-  const count = Number.isInteger(rsvpCount) ? rsvpCount : 0;
-  if (count < RSVP_PUSH_MIN_COUNT) return PRIME_TIME_NOTIFICATION;
-
-  return {
-    ...PRIME_TIME_NOTIFICATION,
-    body: `${count} students are joining G-Chat tonight. Tap to get in line.`,
-  };
-};
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
@@ -240,21 +220,12 @@ const loadActiveChatUserIds = async () => {
   return ids;
 };
 
-/**
- * Sends one push and removes a dead subscription (410/404) the way every push
- * path in this codebase does. Exported so other scheduled jobs (the RSVP
- * reminder) reuse the exact same delivery and cleanup behaviour.
- */
-export const sendOne = async (
-  subscriptionDoc,
-  payload,
-  options = PRIME_TIME_SEND_OPTIONS
-) => {
+const sendOne = async (subscriptionDoc, payload) => {
   try {
     await webpush.sendNotification(
       subscriptionDoc.subscription,
       payload,
-      options
+      PRIME_TIME_SEND_OPTIONS
     );
   } catch (err) {
     if (err?.statusCode === 410 || err?.statusCode === 404) {
@@ -269,29 +240,15 @@ export const sendOne = async (
 };
 
 const deliverPrimeTime = async (at, dateKey) => {
-  // One read serves both the RSVP audience exclusion and the real count:
-  // SessionRsvp is unique on (user, sessionDate), so distinct users === count.
-  const rsvpUserIds = await SessionRsvp.distinct("user", {
-    sessionDate: dateKey,
-  });
-  const rsvpCount = rsvpUserIds.length;
-  const rsvpAudienceFilter =
-    PRIME_TIME_EXCLUSIONS.RSVP && rsvpCount > 0
-      ? { userId: { $nin: rsvpUserIds } }
-      : {};
-
   // Detached documents are not live subscriptions, so they must not inflate
-  // the paused count in the run summary. The RSVP filter is applied here too,
-  // so "paused = total - candidates" keeps counting only paused users.
+  // the paused count in the run summary.
   const totalSubscriptions = await PushSubscription.countDocuments({
     detached: { $ne: true },
-    ...rsvpAudienceFilter,
   });
 
-  const candidates = await PushSubscription.find({
-    ...(PRIME_TIME_EXCLUSIONS.PAUSED ? activeSubscriptionFilter(at) : {}),
-    ...rsvpAudienceFilter,
-  })
+  const candidates = await PushSubscription.find(
+    PRIME_TIME_EXCLUSIONS.PAUSED ? activeSubscriptionFilter(at) : {}
+  )
     .select("_id userId subscription")
     .lean();
 
@@ -332,7 +289,7 @@ const deliverPrimeTime = async (at, dateKey) => {
     recipients.push(subscriptionDoc);
   }
 
-  const payload = JSON.stringify(buildPrimeTimeNotification(rsvpCount));
+  const payload = JSON.stringify(PRIME_TIME_NOTIFICATION);
   let sent = 0;
   let failed = 0;
 
@@ -350,14 +307,13 @@ const deliverPrimeTime = async (at, dateKey) => {
 
   // One summary line per run. Never include endpoints or keys.
   console.log(
-    `[PrimeTime] date=${dateKey} rsvpCount=${rsvpCount} candidates=${candidates.length} sent=${sent} failed=${failed} skipped=${JSON.stringify(skipped)}`
+    `[PrimeTime] date=${dateKey} candidates=${candidates.length} sent=${sent} failed=${failed} skipped=${JSON.stringify(skipped)}`
   );
 
   return {
     ran: true,
     reason: "sent",
     dateKey,
-    rsvpCount,
     candidates: candidates.length,
     sent,
     failed,
@@ -498,7 +454,6 @@ export default {
   PRIME_TIME_JOB_NAME,
   PRIME_TIME_NOTIFICATION,
   PRIME_TIME_EXCLUSIONS,
-  buildPrimeTimeNotification,
   readPrimeTimeConfig,
   getPrimeTimeNow,
   setPrimeTimeNowProvider,

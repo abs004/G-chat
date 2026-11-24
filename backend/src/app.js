@@ -8,7 +8,6 @@ import profileRoutes from "./routes/profile.js";
 import adminRoutes from "./routes/admin.js";
 import pushRoutes from "./routes/push.js";
 import friendRoutes from "./routes/friends.js";
-import rsvpRoutes from "./routes/rsvp.js";
 import gifRoutes from "./routes/gifs.js";
 import errorHandler from "./middleware/errorHandler.js";
 
@@ -43,7 +42,6 @@ const createApp = () => {
   app.use("/admin", adminRoutes);
   app.use("/push", pushRoutes);
   app.use("/friends", friendRoutes);
-  app.use("/api/rsvp", rsvpRoutes);
   app.use("/api/gifs", gifRoutes);
 
   // ── 404 handler ───────────────────────────────────────────────────────────
