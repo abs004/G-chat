@@ -452,17 +452,18 @@ function NotificationModal({
 // ── Nightly RSVP status ───────────────────────────────────────────────────────
 
 /**
- * One panel, four mutually exclusive states:
- *   - live online count (only once it reaches 5, to avoid flicker)
- *   - before the session: tonight + real RSVP count + server-anchored countdown
- *   - during the session: peak-hour copy (the main CTA is unchanged)
- *   - after the session: next meetup tomorrow + RSVP
+ * One RSVP panel driven by the real counts:
+ *   - online main display, kept behind the 5/3 hysteresis
+ *   - RSVP-first lines when fewer than 5 others are online
+ *   - after the session: next meetup tomorrow
  *
- * The parent reserves a fixed height, so switching states never moves the CTA.
+ * The countdown and RSVP/"You're in" control stay in place. During the session
+ * the peak-hour heading sits above the same lines. The parent reserves a fixed
+ * height, so switching states never moves the main CTA.
  */
 function SessionStatusPanel({
   showOnline,
-  peopleOnline,
+  othersOnline,
   phase,
   isAfterWindow,
   rsvpCount,
@@ -474,29 +475,6 @@ function SessionStatusPanel({
   onRsvp,
   onCancel,
 }) {
-  if (showOnline) {
-    return (
-      <div className="flex items-center gap-2">
-        <span className="relative flex h-2 w-2">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-        </span>
-        <span className="text-[#6B7280] text-sm">
-          {peopleOnline === null ? (
-            <span className="opacity-50">…</span>
-          ) : (
-            <>
-              <span className="text-emerald-400 font-medium">
-                {peopleOnline}
-              </span>{" "}
-              {peopleOnline === 1 ? "person" : "people"} online
-            </>
-          )}
-        </span>
-      </div>
-    );
-  }
-
   if (phase === "unknown") {
     // Never invent a number. A quiet placeholder keeps the height stable while
     // the first request is in flight.
@@ -513,78 +491,108 @@ function SessionStatusPanel({
     );
   }
 
-  if (phase === "live") {
-    return (
-      <p
-        role="status"
-        className="text-[#9CA3AF] text-sm leading-relaxed max-w-xs"
-      >
-        Peak hour is on. Start chatting.
-      </p>
-    );
-  }
-
+  // After 10 PM the API already points at tomorrow's session, so the
+  // "next meetup" copy replaces the tonight lines.
   const showTonight = !isAfterWindow;
+  const showCountdown =
+    showTonight && phase === "before" && Boolean(countdownLabel);
+
+  let mainLine;
+  let secondaryLine = "";
+
+  if (!showTonight) {
+    mainLine = "Next meetup tomorrow 8 PM";
+  } else if (showOnline) {
+    // Existing online main display, kept behind the 5/3 hysteresis.
+    mainLine = (
+      <span className="inline-flex items-center gap-2">
+        <span className="relative flex h-2 w-2">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+        </span>
+        <span className="text-[#6B7280] text-sm">
+          {othersOnline === null ? (
+            <span className="opacity-50">…</span>
+          ) : (
+            <>
+              <span className="text-emerald-400 font-medium">
+                {othersOnline}
+              </span>{" "}
+              {othersOnline === 1 ? "person" : "people"} online
+            </>
+          )}
+        </span>
+      </span>
+    );
+    if (rsvpCount >= 1) {
+      secondaryLine = `${rsvpCount} joining tonight at 8 PM`;
+    }
+  } else if (rsvpCount >= 2) {
+    mainLine = `${rsvpCount} joining tonight at 8 PM`;
+    if (othersOnline !== null && othersOnline >= 2) {
+      secondaryLine = `${othersOnline} online now`;
+    }
+  } else if (rsvpCount === 1) {
+    mainLine = "1 student is in for tonight. Be the second.";
+  } else {
+    mainLine = "Be the first to join tonight at 8 PM";
+  }
 
   return (
     <>
-      <div className="flex flex-col items-center gap-1">
-        <p className="text-[#9CA3AF] text-sm">
-          {showTonight ? (
-            <>
-              Tonight 8 PM
-              {rsvpCount > 0 && (
-                <>
-                  {" · "}
-                  <span className="text-emerald-400 font-medium">
-                    {rsvpCount}
-                  </span>{" "}
-                  joining
-                </>
-              )}
-            </>
-          ) : (
-            "Next meetup tomorrow 8 PM"
-          )}
+      {phase === "live" && (
+        <p
+          role="status"
+          className="text-[#9CA3AF] text-sm leading-relaxed max-w-xs"
+        >
+          Peak hour is on. Start chatting.
         </p>
-        {showTonight && (
+      )}
+
+      <div className="flex flex-col items-center gap-1">
+        <p className="text-[#9CA3AF] text-sm">{mainLine}</p>
+        {secondaryLine && (
+          <p className="text-[#6B7280] text-xs">{secondaryLine}</p>
+        )}
+        {showCountdown && (
           <p className="text-[#4B5563] text-xs tabular-nums" aria-live="off">
-            {countdownLabel ? `Starts in ${countdownLabel}` : "Starting now"}
+            Starts in {countdownLabel}
           </p>
         )}
       </div>
 
-      {iRsvped ? (
-        <div className="flex items-center gap-1.5">
-          <span
-            role="status"
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 text-sm font-semibold"
-          >
-            <Check size={16} strokeWidth={3} aria-hidden="true" />
-            You're in
-          </span>
+      {phase !== "live" &&
+        (iRsvped ? (
+          <div className="flex items-center gap-1.5">
+            <span
+              role="status"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 text-sm font-semibold"
+            >
+              <Check size={16} strokeWidth={3} aria-hidden="true" />
+              You're in
+            </span>
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={pending}
+              aria-label="Cancel your RSVP for the 8 PM session"
+              className="min-h-[44px] px-3 text-xs font-medium text-[#6B7280] hover:text-white disabled:opacity-50 bg-transparent border-none cursor-pointer rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            >
+              {pending ? "Cancelling…" : "Cancel"}
+            </button>
+          </div>
+        ) : (
           <button
             type="button"
-            onClick={onCancel}
+            onClick={onRsvp}
             disabled={pending}
-            aria-label="Cancel your RSVP for the 8 PM session"
-            className="min-h-[44px] px-3 text-xs font-medium text-[#6B7280] hover:text-white disabled:opacity-50 bg-transparent border-none cursor-pointer rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+            aria-label="I'll be there at 8 PM. Get a reminder 10 minutes before."
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15 hover:border-emerald-500/50 disabled:opacity-60 disabled:cursor-not-allowed text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
           >
-            {pending ? "Cancelling…" : "Cancel"}
+            {pending ? <Spinner /> : null}
+            {pending ? "Saving…" : "I'll be there"}
           </button>
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={onRsvp}
-          disabled={pending}
-          aria-label="I'll be there at 8 PM. Get a reminder 10 minutes before."
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15 hover:border-emerald-500/50 disabled:opacity-60 disabled:cursor-not-allowed text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-        >
-          {pending ? <Spinner /> : null}
-          {pending ? "Saving…" : "I'll be there"}
-        </button>
-      )}
+        ))}
 
       {error && (
         <p
@@ -619,6 +627,10 @@ export default function ChatLanding() {
     promptInstall,
   } = useInstallPrompt();
   const peopleOnline = usePeopleOnline();
+  // The public count includes this viewer (the landing page is authenticated
+  // and the socket only counts authenticated connections), so subtract them.
+  const othersOnline =
+    peopleOnline === null ? null : Math.max(0, peopleOnline - (token ? 1 : 0));
   const { friends } = useFriends();
   const onlineFriends = friends.filter((friend) => friend.online).length;
   const [rsvpHint, setRsvpHint] = useState(false);
@@ -680,10 +692,10 @@ export default function ChatLanding() {
   );
 
   useEffect(() => {
-    if (peopleOnline === null) return;
-    if (peopleOnline >= 5) setShowOnlineIndicator(true);
-    else if (peopleOnline <= 3) setShowOnlineIndicator(false);
-  }, [peopleOnline]);
+    if (othersOnline === null) return;
+    if (othersOnline >= 5) setShowOnlineIndicator(true);
+    else if (othersOnline <= 3) setShowOnlineIndicator(false);
+  }, [othersOnline]);
 
   // Load the server-side pause state on page load so the bell can show
   // BellOff without opening the modal. Refresh again every time it opens.
@@ -1008,10 +1020,10 @@ export default function ChatLanding() {
         </p>
 
         {/* Session / RSVP status (fixed height so the CTA never jumps) */}
-        <div className="w-full max-w-md min-h-[104px] mb-4 flex flex-col items-center justify-center gap-3">
+        <div className="w-full max-w-md min-h-[120px] mb-4 flex flex-col items-center justify-center gap-3">
           <SessionStatusPanel
             showOnline={showOnlineIndicator}
-            peopleOnline={peopleOnline}
+            othersOnline={othersOnline}
             phase={rsvpPhase}
             isAfterWindow={isAfterWindow}
             rsvpCount={rsvpStatus?.rsvpCount ?? 0}
