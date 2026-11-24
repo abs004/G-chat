@@ -114,6 +114,6 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Network-only. No precache, no runtime cache, no offline fallback.
-  event.respondWith(fetch(request));
+  event.respondWith(fetch(request).catch(() => Response.error()));
 });
 
