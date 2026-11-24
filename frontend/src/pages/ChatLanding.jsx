@@ -453,8 +453,8 @@ function NotificationModal({
 
 /**
  * One RSVP panel driven by the real counts:
- *   - online main display, kept behind the 5/3 hysteresis
- *   - RSVP-first lines when fewer than 5 others are online
+ *   - RSVP line first when anyone is in; otherwise the live online count
+ *   - online count always shown beneath, with no threshold
  *   - after the session: next meetup tomorrow
  *
  * The countdown and RSVP/"You're in" control stay in place. During the session
@@ -462,7 +462,6 @@ function NotificationModal({
  * height, so switching states never moves the main CTA.
  */
 function SessionStatusPanel({
-  showOnline,
   othersOnline,
   phase,
   isAfterWindow,
@@ -497,43 +496,36 @@ function SessionStatusPanel({
   const showCountdown =
     showTonight && phase === "before" && Boolean(countdownLabel);
 
+  const onlineCountLine =
+    othersOnline === null
+      ? null
+      : `${othersOnline} ${
+          othersOnline === 1 ? "student" : "students"
+        } online now`;
+
   let mainLine;
   let secondaryLine = "";
 
   if (!showTonight) {
     mainLine = "Next meetup tomorrow 8 PM";
-  } else if (showOnline) {
-    // Existing online main display, kept behind the 5/3 hysteresis.
+    secondaryLine = onlineCountLine ?? "";
+  } else if (rsvpCount >= 1) {
+    mainLine =
+      rsvpCount === 1
+        ? "1 student is in for tonight. Be the second."
+        : `${rsvpCount} joining tonight at 8 PM`;
+    secondaryLine = onlineCountLine ?? "";
+  } else if (onlineCountLine) {
     mainLine = (
       <span className="inline-flex items-center gap-2">
         <span className="relative flex h-2 w-2">
           <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
           <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
         </span>
-        <span className="text-[#6B7280] text-sm">
-          {othersOnline === null ? (
-            <span className="opacity-50">…</span>
-          ) : (
-            <>
-              <span className="text-emerald-400 font-medium">
-                {othersOnline}
-              </span>{" "}
-              {othersOnline === 1 ? "person" : "people"} online
-            </>
-          )}
-        </span>
+        <span className="text-[#6B7280] text-sm">{onlineCountLine}</span>
       </span>
     );
-    if (rsvpCount >= 1) {
-      secondaryLine = `${rsvpCount} joining tonight at 8 PM`;
-    }
-  } else if (rsvpCount >= 2) {
-    mainLine = `${rsvpCount} joining tonight at 8 PM`;
-    if (othersOnline !== null && othersOnline >= 2) {
-      secondaryLine = `${othersOnline} online now`;
-    }
-  } else if (rsvpCount === 1) {
-    mainLine = "1 student is in for tonight. Be the second.";
+    secondaryLine = "Be the first to join tonight at 8 PM";
   } else {
     mainLine = "Be the first to join tonight at 8 PM";
   }
@@ -634,9 +626,6 @@ export default function ChatLanding() {
   const { friends } = useFriends();
   const onlineFriends = friends.filter((friend) => friend.online).length;
   const [rsvpHint, setRsvpHint] = useState(false);
-  // Hysteresis: show the live count at >= 5, hide it only at <= 3, so a count
-  // hovering around the threshold cannot flicker between panels.
-  const [showOnlineIndicator, setShowOnlineIndicator] = useState(false);
   const {
     status: rsvpStatus,
     loading: rsvpLoading,
@@ -690,12 +679,6 @@ export default function ChatLanding() {
     },
     []
   );
-
-  useEffect(() => {
-    if (othersOnline === null) return;
-    if (othersOnline >= 5) setShowOnlineIndicator(true);
-    else if (othersOnline <= 3) setShowOnlineIndicator(false);
-  }, [othersOnline]);
 
   // Load the server-side pause state on page load so the bell can show
   // BellOff without opening the modal. Refresh again every time it opens.
@@ -1022,7 +1005,6 @@ export default function ChatLanding() {
         {/* Session / RSVP status (fixed height so the CTA never jumps) */}
         <div className="w-full max-w-md min-h-[120px] mb-4 flex flex-col items-center justify-center gap-3">
           <SessionStatusPanel
-            showOnline={showOnlineIndicator}
             othersOnline={othersOnline}
             phase={rsvpPhase}
             isAfterWindow={isAfterWindow}
