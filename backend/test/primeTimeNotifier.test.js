@@ -15,7 +15,6 @@ let ctx;
 let PushSubscription;
 let JobRun;
 let Conversation;
-let SessionRsvp;
 let webpush;
 let presence;
 let pushPause;
@@ -41,9 +40,6 @@ before(async () => {
   ({ default: JobRun } = await import("../src/models/JobRun.js"));
   ({ default: Conversation } = await import(
     "../src/models/Conversation.js"
-  ));
-  ({ default: SessionRsvp } = await import(
-    "../src/models/SessionRsvp.js"
   ));
   ({ default: webpush } = await import("web-push"));
   presence = await import("../src/sockets/presence.js");
@@ -76,7 +72,6 @@ beforeEach(async () => {
     PushSubscription.deleteMany({}),
     JobRun.deleteMany({}),
     Conversation.deleteMany({}),
-    SessionRsvp.deleteMany({}),
     ctx.User.deleteMany({}),
   ]);
 
@@ -174,117 +169,6 @@ test("two ticks produce exactly one run", async () => {
   assert.equal(second.reason, "already-claimed");
   assert.equal(sentPushes.length, 1);
   assert.equal(await JobRun.countDocuments(), 1);
-});
-
-test("the broadcast skips RSVP'd users, uses the real count, and keeps the generic text below the threshold", async () => {
-  const rsvped = await createUser("rsvped");
-  const notRsvped = await createUser("not-rsvped");
-  const rsvpedNoSubscription = await createUser("rsvped-no-sub");
-
-  await Promise.all([
-    subscribe(rsvped, "rsvped"),
-    subscribe(notRsvped, "not-rsvped"),
-  ]);
-  await Promise.all([
-    SessionRsvp.create({ user: rsvped._id, sessionDate: "2026-01-15" }),
-    SessionRsvp.create({
-      user: rsvpedNoSubscription._id,
-      sessionDate: "2026-01-15",
-    }),
-  ]);
-
-  setNow(AT_2000_IST);
-  const result = await job.runPrimeTimeOnce();
-
-  assert.equal(result.ran, true);
-  // The count is the real number of RSVPs, including users without a browser
-  // subscription; it is not the number of pushes.
-  assert.equal(result.rsvpCount, 2);
-  assert.equal(result.candidates, 1);
-  // RSVP'd users are not misreported as paused.
-  assert.equal(result.skipped.paused, 0);
-  assert.equal(sentPushes.length, 1);
-  assert.equal(
-    sentPushes[0].subscription.endpoint,
-    fakeSubscription("not-rsvped").endpoint
-  );
-
-  const payload = payloadOf(sentPushes[0]);
-  assert.equal(payload.title, "Prime time on G-Chat 💬");
-  // Two RSVPs is below RSVP_PUSH_MIN_COUNT, so the original text is kept.
-  assert.equal(
-    payload.body,
-    "It's 8 PM, a great time to meet someone new. Hop in!"
-  );
-  assert.equal(payload.tag, "gchat-prime-time");
-  assert.ok(!sentPushes[0].payload.includes(rsvped._id.toString()));
-  assert.ok(!sentPushes[0].payload.includes("@"));
-  assert.ok(!sentPushes[0].payload.includes("userId"));
-
-  // The exactly-once JobRun claim is unchanged.
-  const again = await job.runPrimeTimeOnce();
-  assert.equal(again.ran, false);
-  assert.equal(again.reason, "already-claimed");
-  assert.equal(await JobRun.countDocuments(), 1);
-  assert.equal(sentPushes.length, 1);
-});
-
-test("the broadcast names the count once it reaches the threshold", async () => {
-  const notRsvped = await createUser("thr-not-rsvp");
-  await subscribe(notRsvped, "thr-not-rsvp");
-
-  const rsvpedUsers = await Promise.all([
-    createUser("thr-rsvp-1"),
-    createUser("thr-rsvp-2"),
-    createUser("thr-rsvp-3"),
-  ]);
-  await Promise.all(
-    rsvpedUsers.map((user) =>
-      SessionRsvp.create({ user: user._id, sessionDate: "2026-01-15" })
-    )
-  );
-
-  setNow(AT_2000_IST);
-  const result = await job.runPrimeTimeOnce();
-
-  assert.equal(result.ran, true);
-  assert.equal(result.rsvpCount, 3);
-  assert.equal(result.candidates, 1);
-  assert.equal(sentPushes.length, 1);
-  assert.equal(
-    sentPushes[0].subscription.endpoint,
-    fakeSubscription("thr-not-rsvp").endpoint
-  );
-
-  const payload = payloadOf(sentPushes[0]);
-  assert.equal(payload.title, "Prime time on G-Chat 💬");
-  assert.equal(
-    payload.body,
-    "3 students are joining G-Chat tonight. Tap to get in line."
-  );
-  assert.ok(!sentPushes[0].payload.includes(rsvpedUsers[0]._id.toString()));
-  assert.ok(!sentPushes[0].payload.includes("@"));
-});
-
-test("the broadcast keeps the current text when the session has no RSVPs", async () => {
-  const user = await createUser("no-rsvp");
-  const otherSession = await createUser("other-session");
-  await subscribe(user, "no-rsvp");
-  // An RSVP for a different session date must not leak into tonight's count.
-  await SessionRsvp.create({
-    user: otherSession._id,
-    sessionDate: "2026-01-14",
-  });
-
-  setNow(AT_2000_IST);
-  const result = await job.runPrimeTimeOnce();
-
-  assert.equal(result.rsvpCount, 0);
-  assert.equal(sentPushes.length, 1);
-  assert.equal(
-    payloadOf(sentPushes[0]).body,
-    "It's 8 PM, a great time to meet someone new. Hop in!"
-  );
 });
 
 test("a simulated restart the same day does not resend", async () => {

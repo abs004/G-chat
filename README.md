@@ -1,65 +1,261 @@
-# ⚡ Real-Time 1v1 Random Chat App
+<div align="center">
 
-A modern, real-time random chat application (Omegle style) built with React, Node.js, and Socket.io.
+<img src="frontend/public/logo.png" alt="G-Chat logo" width="120" />
 
-## 🚀 Features
+# G-Chat
 
-- **Anonymous 1v1 Matching**: Connect with random strangers instantly.
-- **Real-Time Messaging**: Built on Socket.io for millisecond-latency communication.
-- **JWT Authentication**: Secure login and signup system.
-- **Private Rooms**: Each chat session is isolated in a unique socket room.
-- **Dynamic Avatars**: Unique avatars for users and partners using DiceBear API.
-- **Clean UI**: Dark-themed, responsive sidebar-based layout.
-- **Presence Tracking**: Automatic detection of partner disconnects or leaves.
+A one-on-one chat application for students of Government Engineering College Palakkad.
 
-## 🛠️ Tech Stack
+[Live app](https://gec-chat.vercel.app)
 
-- **Frontend**: React (Vite), CSS3, Socket.io-client
-- **Backend**: Node.js, Express, Socket.io
-- **Database**: MongoDB (Mongoose)
-- **Security**: JWT (JSON Web Tokens), Bcrypt for password hashing
+</div>
 
-## 📦 Installation
+---
+
+## Overview
+
+G-Chat is a web chat application for `@gecskp.ac.in` accounts. Students sign in, choose a nickname and an avatar, then join a random one-on-one chat or start a private chat with a friend. Other users see only the chosen nickname and avatar; real names and email addresses are not shown in chat.
+
+Registration is limited to `@gecskp.ac.in` addresses on the backend. The application includes the chat client, the API, Socket.IO real-time transport, push notifications, moderation tools, and an admin dashboard.
+
+## Features
+
+### Chat
+
+- Random one-on-one matchmaking over Socket.IO, with the option to end a chat and look for another match.
+- Real-time messaging with persisted conversations.
+- Replies, a six-emoji reaction picker, message unsend, and typing indicators.
+- GIF search and sending through the Klipy API.
+- English and Manglish profanity filtering for messages and nicknames. Message text is filtered before it is encrypted and stored.
+- User reporting with a reason and an optional description; reported conversations are kept for admin review.
+- A Brick Breaker mini game that can be opened while waiting in the matchmaking queue.
+
+### Friends
+
+- Friend requests can be sent from an active chat and accepted or declined by the other participant.
+- Friends list with online status, per-friend online notification settings, and friend removal.
+- Private chat invites for friends: an invite to an online friend expires after 30 seconds; an invite to an offline friend is delivered by push notification and expires after 2 minutes.
+- Up to 50 friends per account, with server-side rate limits on requests and invites.
+
+### Question game
+
+- Two-player question game started from an active chat.
+- The inviter chooses a topic or uses the "Surprise me" option, and can allow deep questions.
+- Ten topics are included, including College Life, Campus & Hostel, Tech & Career, Food & Drinks, and Movies & Music.
+- Questions are asked one at a time and alternate between the two players. Either player can move to the next question, pass, or end the game.
+
+### Authentication and profile
+
+- Signup with an `@gecskp.ac.in` email address and password, followed by email verification.
+- Password login and Google Sign-In. Google ID tokens are verified on the backend, and the Google account must use the college domain.
+- Forgot-password and reset-password flow.
+- JWT access tokens and 7-day refresh tokens.
+- Terms of use acceptance.
+- Unique, case-insensitive nicknames with format and profanity checks.
+- Avatar editor with hair, face, eyes, mouth, and extras categories, plus randomize and reset controls.
+
+### Notifications
+
+- Web Push notifications using VAPID.
+- Push notifications for match availability, a friend coming online, and friend chat invites.
+- A daily prime-time notification at 20:00 IST.
+- Pause notifications for 1 day, 1 week, or forever, with a resume control.
+- A master friend-online notification switch and an "Appear offline" privacy setting.
+- The landing page shows the current number of unique users online.
+
+### Moderation and admin
+
+- Admin dashboard with platform statistics, report review, user lookup, ban and unban actions, and user feedback.
+- Admin access is enforced by backend middleware, not only by the frontend route guard.
+- Banned accounts are blocked during login.
+- The live online count counts unique authenticated users rather than raw socket connections.
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 19, Vite 7, React Router 7, Tailwind CSS 4, Socket.IO client 4, emoji-mart, lucide-react |
+| Backend | Node.js with ES modules, Express 5, Socket.IO 4, Mongoose 9, JWT, bcrypt, web-push 3, google-auth-library, express-rate-limit, glin-profanity |
+| Database | MongoDB |
+| Email | Brevo HTTP API |
+| GIF search | Klipy API |
+| Frontend deployment | Vercel, with the SPA rewrite in `frontend/vercel.json` |
+
+Neither `package.json` declares a Node.js version; use a current Node.js LTS release.
+
+## Project structure
+
+```text
+chat-app/
+|-- backend/
+|   |-- src/
+|   |   |-- config/        environment, database, GIFs, reactions
+|   |   |-- controllers/   auth, messages, friends, push, admin, GIFs
+|   |   |-- data/          question bank and Manglish profanity list
+|   |   |-- games/         question game logic
+|   |   |-- jobs/          prime-time notifier
+|   |   |-- middleware/    auth, admin, nickname, error handling
+|   |   |-- models/        Mongoose models
+|   |   |-- routes/        Express routes
+|   |   |-- services/      auth, Google verification, push pause
+|   |   |-- sockets/       matchmaking, messages, friends, presence
+|   |   `-- utils/         encryption, email, profanity, cleanup
+|   |-- scripts/           one-off migration scripts
+|   `-- test/              backend tests
+`-- frontend/
+    |-- public/            logo, favicons, PWA manifest, service worker
+    `-- src/
+        |-- components/    chat, avatar, friends, settings, install UI
+        |-- constants/     shared client constants
+        |-- context/       auth and socket providers
+        |-- hooks/         chat, friends, push, privacy, games
+        |-- pages/         route pages
+        |-- services/      API and Google Identity helpers
+        |-- styles/        shared styles
+        `-- utils/         avatar, token, and client helpers
+```
+
+## Getting started
+
+### Prerequisites
+
+- Node.js LTS. The repository does not declare an `engines` range.
+- A MongoDB database and its connection string.
+- A VAPID key pair for Web Push.
+- A Brevo API key for verification and password-reset email.
+- Optional: a Google OAuth web client ID for Google Sign-In.
+- Optional: a Klipy API key for GIF search.
+
+### Clone
+
+```bash
+git clone https://github.com/abs004/chat-app.git
+cd chat-app
+```
 
 ### Backend
-1. Navigate to the `backend` folder:
-   ```bash
-   cd backend
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Create a `.env` file and add your credentials:
-   ```env
-   PORT=3000
-   MONGO_URI=your_mongodb_connection_string
-   JWT_SECRET=your_secret_key
-   ```
-4. Start the server:
-   ```bash
-   node server.js
-   ```
+
+```bash
+cd backend
+npm install
+```
+
+Create `backend/.env` with the backend variables listed below, then start the development server:
+
+```bash
+npm run dev
+```
+
+`npm run dev` runs `node --watch src/server.js`. The server reads `PORT` or defaults to `3000`.
+
+The repository does not include `.env.example` files, so the environment files must be created manually.
 
 ### Frontend
-1. Navigate to the root directory:
-   ```bash
-   cd ..
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Start the development server:
-   ```bash
-   npm run dev
-   ```
 
-## 🎮 How to Use
-1. Open the application in two different browsers (or one in Incognito).
-2. Create two different accounts and log in.
-3. Both users should click the "Start Chatting" button.
-4. The system will match you instantly, and you can begin messaging!
+```bash
+cd frontend
+npm install
+```
 
-## 🛡️ Safety Warning
-Be careful out there! Don't share personal information with strangers.
+Create `frontend/.env` with the frontend variables listed below, then start Vite:
+
+```bash
+npm run dev
+```
+
+## Environment variables
+
+### Backend (`backend/.env`)
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `MONGO_URI` | Yes | MongoDB connection string. |
+| `JWT_SECRET` | Yes | Signs access tokens. |
+| `REFRESH_TOKEN_SECRET` | Yes | Signs refresh tokens. |
+| `MESSAGE_ENCRYPTION_KEY` | Yes | Hex-encoded 32-byte key used for AES-256-GCM message encryption. |
+| `CLIENT_ORIGIN` | Yes | Allowed frontend origin for CORS and Socket.IO. |
+| `BREVO_API_KEY` | Yes | Brevo API key used for transactional email. |
+| `ADMIN_EMAIL` | Yes | Email address that identifies the admin account. |
+| `VAPID_PUBLIC_KEY` | Yes | Web Push public key. |
+| `VAPID_PRIVATE_KEY` | Yes | Web Push private key. |
+| `VAPID_EMAIL` | Yes | VAPID contact value passed to `web-push`. |
+| `PORT` | No | HTTP port; defaults to `3000`. |
+| `JWT_EXPIRES_IN` | No | Access-token lifetime; defaults to `15m`. |
+| `NODE_ENV` | No | Runtime environment; defaults to `development`. |
+| `EMAIL_FROM` | No | Sender address for email; defaults to `noreply@campuschat.app`. |
+| `APP_URL` | No | Frontend base URL used in verification links; defaults to `http://localhost:5173`. |
+| `GOOGLE_CLIENT_ID` | No | Google OAuth client ID. Google Sign-In returns `503` until this is set. |
+| `GOOGLE_REQUIRE_HD` | No | Set to `true` to require the Google hosted-domain claim to match the college domain. Defaults to `false`. |
+| `KLIPY_API_KEY` | No | Klipy API key. GIF search returns `503` until this is set. |
+| `NO_THERI_API_URL` | No | External Manglish profanity check endpoint. |
+| `NO_THERI_TIMEOUT_MS` | No | Timeout for the external profanity check; defaults to `4000`. |
+
+### Frontend (`frontend/.env`)
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `VITE_API_URL` | Yes | Base URL for the backend API and Socket.IO connection. |
+| `VITE_VAPID_PUBLIC_KEY` | Yes for push | Public VAPID key used to create the browser push subscription. |
+| `VITE_GOOGLE_CLIENT_ID` | No | Google OAuth client ID. The Google button is hidden when this is empty. |
+| `VITE_MAINTENANCE_MODE` | No | Set to `true` to show the maintenance page to non-admin users. |
+
+Use local environment files and do not commit production secrets or credentials.
+
+## VAPID keys
+
+Generate a key pair with the `web-push` CLI installed in `backend`:
+
+```bash
+cd backend
+npx web-push generate-vapid-keys
+```
+
+Put the public and private keys in `backend/.env` as `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, set `VAPID_EMAIL`, and put the same public key in `frontend/.env` as `VITE_VAPID_PUBLIC_KEY`.
+
+## Testing
+
+Backend tests use the Node.js test runner and `mongodb-memory-server`:
+
+```bash
+cd backend
+npm test
+```
+
+The frontend has no test script. The available checks are ESLint and a production build:
+
+```bash
+cd frontend
+npm run lint
+npm run build
+```
+
+## Deployment
+
+- Frontend: deploy `frontend` to Vercel. `frontend/vercel.json` rewrites all paths to `index.html` so the React router can handle client-side routes. Build with `npm run build`.
+- Backend: run `npm start`, which executes `node src/server.js`. No backend deployment configuration is committed to this repository; set the backend environment variables on the hosting platform.
+- Database: point `MONGO_URI` at the MongoDB deployment used by the backend.
+- The prime-time notifier runs inside the backend process and sends once per IST day at or after 20:00, within a catch-up window. The backend must be running at that time for the notification to be sent.
+
+## Security notes
+
+- Signup, password login, and Google login all enforce the `@gecskp.ac.in` domain on the backend.
+- Google ID tokens are verified server-side with `google-auth-library`; the client does not supply a trusted email.
+- Passwords are hashed with bcrypt using 10 salt rounds.
+- Access tokens are JWTs with a default 15-minute lifetime; refresh tokens are JWTs with a 7-day lifetime.
+- Message text is validated, profanity-filtered, and encrypted with AES-256-GCM before it is stored. The database stores ciphertext.
+- Nicknames are checked for length, allowed characters, and profanity. If the external profanity service is unavailable, nickname validation fails closed.
+- Admin routes require authentication and the admin middleware. Banned accounts are rejected at login.
+- Rate limits are applied to authentication, push settings, friend routes, GIF routes, messages, and reactions.
+- Reported conversations are retained for review; other conversations are scheduled for deletion after they end.
+
+## Contributing
+
+Issues and pull requests are welcome. Keep changes focused, follow the existing structure, and add or update backend tests when changing backend behavior. Do not include secrets, real user data, or production credentials in issues, screenshots, or commits.
+
+## License
+
+G-Chat is licensed under the GNU Affero General Public License v3.0. See [LICENSE](LICENSE).
+
+## Author
+
+Abhishek ([@abs004](https://github.com/abs004))

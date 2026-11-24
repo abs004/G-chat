@@ -8,7 +8,6 @@ import { API_BASE_URL } from "../constants/config.js";
 import { usePeopleOnline } from "../hooks/usePeopleOnline.js";
 import useFriends from "../hooks/useFriends.js";
 import usePushNotifications from "../hooks/usePushNotifications.js";
-import useRsvpStatus from "../hooks/useRsvpStatus.js";
 import useInstallPrompt from "../hooks/useInstallPrompt.js";
 import InstallBanner from "../components/install/InstallBanner.jsx";
 import InstallInstructionsSheet from "../components/install/InstallInstructionsSheet.jsx";
@@ -223,7 +222,6 @@ function NotificationModal({
   loading,
   error,
   pendingAction,
-  rsvpHint = false,
   onEnable,
   onPause,
   onResume,
@@ -299,13 +297,6 @@ function NotificationModal({
             Get notified when someone is waiting to chat with you, even when G-Chat isn't open.
           </p>
         </div>
-
-        {rsvpHint && (
-          <p className="text-xs text-emerald-400/90 leading-relaxed rounded-xl bg-emerald-500/[0.07] border border-emerald-500/20 px-3.5 py-3">
-            Your RSVP is saved. Notifications are how we'll remind you 10 minutes
-            before 8 PM.
-          </p>
-        )}
 
         {!supported ? (
           <div className="flex items-start gap-3 rounded-xl bg-white/[0.03] border border-white/[0.07] p-3.5">
@@ -452,155 +443,6 @@ function NotificationModal({
   );
 }
 
-// ── Nightly RSVP status ───────────────────────────────────────────────────────
-
-/**
- * One panel, four mutually exclusive states:
- *   - live online count (only once it reaches 5, to avoid flicker)
- *   - before the session: tonight + real RSVP count + server-anchored countdown
- *   - during the session: peak-hour copy (the main CTA is unchanged)
- *   - after the session: next meetup tomorrow + RSVP
- *
- * The parent reserves a fixed height, so switching states never moves the CTA.
- */
-function SessionStatusPanel({
-  showOnline,
-  peopleOnline,
-  phase,
-  isAfterWindow,
-  rsvpCount,
-  countdownLabel,
-  iRsvped,
-  pending,
-  error,
-  loading,
-  onRsvp,
-  onCancel,
-}) {
-  if (showOnline) {
-    return (
-      <div className="flex items-center gap-2">
-        <span className="relative flex h-2 w-2">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-        </span>
-        <span className="text-[#6B7280] text-sm">
-          {peopleOnline === null ? (
-            <span className="opacity-50">…</span>
-          ) : (
-            <>
-              <span className="text-emerald-400 font-medium">
-                {peopleOnline}
-              </span>{" "}
-              {peopleOnline === 1 ? "person" : "people"} online
-            </>
-          )}
-        </span>
-      </div>
-    );
-  }
-
-  if (phase === "unknown") {
-    // Never invent a number. A quiet placeholder keeps the height stable while
-    // the first request is in flight.
-    if (loading || !error) {
-      return (
-        <div
-          className="h-5 w-44 rounded-full bg-white/[0.04] animate-pulse"
-          aria-hidden="true"
-        />
-      );
-    }
-    return (
-      <p className="text-[#4B5563] text-xs">Couldn't load tonight's RSVP.</p>
-    );
-  }
-
-  if (phase === "live") {
-    return (
-      <p
-        role="status"
-        className="text-[#9CA3AF] text-sm leading-relaxed max-w-xs"
-      >
-        Peak hour is on. Start chatting.
-      </p>
-    );
-  }
-
-  const showTonight = !isAfterWindow;
-
-  return (
-    <>
-      <div className="flex flex-col items-center gap-1">
-        <p className="text-[#9CA3AF] text-sm">
-          {showTonight ? (
-            <>
-              Tonight 8 PM
-              {rsvpCount >= RSVP_JOINING_MIN_COUNT && (
-                <>
-                  {" · "}
-                  <span className="text-emerald-400 font-medium">
-                    {rsvpCount}
-                  </span>{" "}
-                  joining
-                </>
-              )}
-            </>
-          ) : (
-            "Next meetup tomorrow 8 PM"
-          )}
-        </p>
-        {showTonight && (
-          <p className="text-[#4B5563] text-xs tabular-nums" aria-live="off">
-            {countdownLabel ? `Starts in ${countdownLabel}` : "Starting now"}
-          </p>
-        )}
-      </div>
-
-      {iRsvped ? (
-        <div className="flex items-center gap-1.5">
-          <span
-            role="status"
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 text-sm font-semibold"
-          >
-            <Check size={16} strokeWidth={3} aria-hidden="true" />
-            You're in
-          </span>
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={pending}
-            aria-label="Cancel your RSVP for the 8 PM session"
-            className="min-h-[44px] px-3 text-xs font-medium text-[#6B7280] hover:text-white disabled:opacity-50 bg-transparent border-none cursor-pointer rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-          >
-            {pending ? "Cancelling…" : "Cancel"}
-          </button>
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={onRsvp}
-          disabled={pending}
-          aria-label="I'll be there at 8 PM. Get a reminder 10 minutes before."
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15 hover:border-emerald-500/50 disabled:opacity-60 disabled:cursor-not-allowed text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-        >
-          {pending ? <Spinner /> : null}
-          {pending ? "Saving…" : "I'll be there"}
-        </button>
-      )}
-
-      {error && (
-        <p
-          role="alert"
-          className="text-red-400 text-xs leading-relaxed max-w-xs text-center"
-        >
-          {error}
-        </p>
-      )}
-    </>
-  );
-}
-
 export default function ChatLanding() {
   const navigate = useNavigate();
   const { logout, isAdmin, avatarSeed, avatarOptions, nickname, authenticatedFetch, token } = useAuth();
@@ -624,21 +466,6 @@ export default function ChatLanding() {
   const peopleOnline = usePeopleOnline();
   const { friends } = useFriends();
   const onlineFriends = friends.filter((friend) => friend.online).length;
-  const [rsvpHint, setRsvpHint] = useState(false);
-  // Hysteresis: show the live count at >= 5, hide it only at <= 3, so a count
-  // hovering around the threshold cannot flicker between panels.
-  const [showOnlineIndicator, setShowOnlineIndicator] = useState(false);
-  const {
-    status: rsvpStatus,
-    loading: rsvpLoading,
-    error: rsvpError,
-    pending: rsvpPending,
-    phase: rsvpPhase,
-    isAfterWindow,
-    countdownLabel,
-    rsvp,
-    cancel: cancelRsvp,
-  } = useRsvpStatus();
   const {
     permission,
     isSubscribed,
@@ -682,12 +509,6 @@ export default function ChatLanding() {
     []
   );
 
-  useEffect(() => {
-    if (peopleOnline === null) return;
-    if (peopleOnline >= 5) setShowOnlineIndicator(true);
-    else if (peopleOnline <= 3) setShowOnlineIndicator(false);
-  }, [peopleOnline]);
-
   // Load the server-side pause state on page load so the bell can show
   // BellOff without opening the modal. Refresh again every time it opens.
   useEffect(() => {
@@ -701,25 +522,7 @@ export default function ChatLanding() {
     }
   }, [notificationOpen, token, refreshStatus, syncIfNeeded]);
 
-  const closeNotificationModal = useCallback(() => {
-    setNotificationOpen(false);
-    setRsvpHint(false);
-  }, []);
-
-  /**
-   * Saves the RSVP first, then (only for users who have not enabled push)
-   * opens the existing bell modal with an explanation. The RSVP is never
-   * blocked on the permission prompt.
-   */
-  const handleRsvp = async () => {
-    const saved = await rsvp();
-    if (!saved) return;
-
-    if (notificationsSupported && permission !== "granted") {
-      setRsvpHint(true);
-      setNotificationOpen(true);
-    }
-  };
+  const closeNotificationModal = useCallback(() => setNotificationOpen(false), []);
 
   const handleEnableNotifications = async () => {
     if (enablingNotifications) return;
@@ -807,10 +610,7 @@ export default function ChatLanding() {
           </button>
 
           <button
-            onClick={() => {
-              setRsvpHint(false);
-              setNotificationOpen(true);
-            }}
+            onClick={() => setNotificationOpen(true)}
             aria-label={
               notificationsPaused
                 ? "Notification settings (paused)"
@@ -1006,26 +806,28 @@ export default function ChatLanding() {
         </h1>
 
         {/* Description */}
-        <p className="text-[#6B7280] text-base sm:text-lg max-w-md mb-8 leading-relaxed">
+        <p className="text-[#6B7280] text-base sm:text-lg max-w-md mb-12 leading-relaxed">
           Random one-on-one chats with students from your campus. Anonymous, instant, and just for your college.
         </p>
 
-        {/* Session / RSVP status (fixed height so the CTA never jumps) */}
-        <div className="w-full max-w-md min-h-[104px] mb-4 flex flex-col items-center justify-center gap-3">
-          <SessionStatusPanel
-            showOnline={showOnlineIndicator}
-            peopleOnline={peopleOnline}
-            phase={rsvpPhase}
-            isAfterWindow={isAfterWindow}
-            rsvpCount={rsvpStatus?.rsvpCount ?? 0}
-            countdownLabel={countdownLabel}
-            iRsvped={rsvpStatus?.iRsvped === true}
-            pending={rsvpPending}
-            error={rsvpError}
-            loading={rsvpLoading}
-            onRsvp={handleRsvp}
-            onCancel={cancelRsvp}
-          />
+        {/* People Online indicator */}
+        <div className="flex items-center gap-2 mb-4">
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+          </span>
+          <span className="text-[#6B7280] text-sm">
+            {peopleOnline === null ? (
+              <span className="opacity-50">…</span>
+            ) : (
+              <>
+                <span className="text-emerald-400 font-medium">
+                  {peopleOnline}
+                </span>{" "}
+                {peopleOnline === 1 ? "person" : "people"} online
+              </>
+            )}
+          </span>
         </div>
 
         {/* CTA */}
@@ -1127,7 +929,6 @@ export default function ChatLanding() {
           loading={pushLoading}
           error={pushError}
           pendingAction={pauseAction}
-          rsvpHint={rsvpHint}
           onEnable={handleEnableNotifications}
           onPause={handlePause}
           onResume={handleResume}
