@@ -54,8 +54,10 @@ export const HAIR_COLOR_OPTIONS = [
 export const SKIN_TONE_OPTIONS = [
   { value: "f2d3b1", label: "Light" },
   { value: "ecad80", label: "Medium" },
+  { value: "c28851", label: "Light tan" },
   { value: "9e5622", label: "Tan" },
   { value: "763900", label: "Deep" },
+  
 ];
 
 export const AVATAR_CATEGORIES = [
