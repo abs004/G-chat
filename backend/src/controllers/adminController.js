@@ -3,7 +3,6 @@ import Conversation from "../models/Conversation.js";
 import Report from "../models/Report.js";
 import Message from "../models/Message.js";
 import Feedback from "../models/Feedback.js";
-import { scheduleMessageDeletion } from "../utils/messageCleanup.js";
 import { decryptMessage } from "../utils/crypto.js";
 import { maskProfanity } from "../utils/profanity.js";
 import { getIo } from "../sockets/socketRegistry.js";
@@ -99,6 +98,11 @@ export const handleGetReportMessages = async (req, res, next) => {
           }
         : null,
       createdAt: msg.createdAt,
+      // Admin reads intentionally include soft-deleted messages so moderation
+      // evidence survives a user unsending a message.
+      deletedByUser: msg.deletedByUser === true,
+      deletedAt: msg.deletedAt || null,
+      deletedBy: msg.deletedBy || null,
       sender: msg.sender?.email?.split("@")[0] ?? msg.sender,
     }));
 

@@ -273,7 +273,10 @@ const registerMessageHandlers = (socket, io) => {
         return rejectReaction(socket, "You're reacting too fast");
       }
 
-      const message = await Message.findById(messageId)
+      const message = await Message.findOne({
+        _id: messageId,
+        deletedByUser: { $ne: true },
+      })
         .select("conversation type")
         .lean();
 
@@ -351,7 +354,24 @@ const registerMessageHandlers = (socket, io) => {
       if (message.sender.toString() !== socket.userId) return;
       if (message.conversation.toString() !== conversationId) return;
 
-      await Message.findByIdAndDelete(messageId);
+      // Soft delete: keep the row for admin moderation, but hide it from users.
+      // Repeating the sender/conversation checks in the filter keeps this safe
+      // even if the document changed between the read above and this write.
+      await Message.updateOne(
+        {
+          _id: messageId,
+          sender: socket.userId,
+          conversation: conversationId,
+          deletedByUser: { $ne: true },
+        },
+        {
+          $set: {
+            deletedByUser: true,
+            deletedAt: new Date(),
+            deletedBy: socket.userId,
+          },
+        }
+      );
       io.to(conversationId).emit("message-unsent", { messageId });
     } catch (err) {
       console.error("[Socket] unsend-message error:", err.message);

@@ -387,8 +387,22 @@ function ChatModal({ conversationId, onClose, authenticatedFetch }) {
             <p className="text-center text-[#4B5563] text-sm py-8">No messages found.</p>
           )}
           {messages.map((msg) => (
-            <div key={msg._id} className="flex flex-col gap-1 bg-white/[0.03] border border-white/[0.06] rounded-xl px-4 py-3">
-              <span className="text-[0.65rem] text-[#4B5563] font-mono">{msg.sender}</span>
+            <div
+              key={msg._id}
+              className={`flex flex-col gap-1 rounded-xl px-4 py-3 border ${
+                msg.deletedByUser
+                  ? "bg-red-500/[0.04] border-red-500/20"
+                  : "bg-white/[0.03] border-white/[0.06]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[0.65rem] text-[#4B5563] font-mono">{msg.sender}</span>
+                {msg.deletedByUser && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-red-400">
+                    Deleted by user
+                  </span>
+                )}
+              </div>
               {msg.type === "gif" && msg.gif?.url ? (
                 <div className="flex flex-col gap-1.5">
                   <img
@@ -409,7 +423,14 @@ function ChatModal({ conversationId, onClose, authenticatedFetch }) {
               ) : (
                 <p className="text-[#E5E7EB] text-sm leading-relaxed break-words">{msg.content}</p>
               )}
-              <span className="text-[0.6rem] text-[#374151] self-end">{formatDate(msg.createdAt)}</span>
+              <div className="flex items-center gap-2 self-end flex-wrap justify-end">
+                {msg.deletedByUser && msg.deletedAt && (
+                  <span className="text-[0.6rem] text-red-400/80">
+                    Deleted {formatDate(msg.deletedAt)}
+                  </span>
+                )}
+                <span className="text-[0.6rem] text-[#374151]">{formatDate(msg.createdAt)}</span>
+              </div>
             </div>
           ))}
         </div>

@@ -6,6 +6,7 @@ import createApp from "./app.js";
 import initSocket from "./sockets/index.js";
 import env from "./config/env.js";
 import { startPrimeTimeNotifier } from "./jobs/primeTimeNotifier.js";
+import { startMessageCleanupJobs } from "./utils/messageCleanup.js";
 
 // ── Startup diagnostic ─────────────────────────────────────────────────────
 // Log which required vars are present so Render logs confirm the correct
@@ -56,6 +57,18 @@ mongoose
     server.listen(env.PORT, () => {
       console.log(`[Server] Listening on port ${env.PORT}`);
     });
+
+    // ── Message cleanup / retention ─────────────────────────────────────────
+    // Restore timers lost during a restart and start the 30-day soft-delete
+    // purge. Failures must not prevent the API from starting.
+    try {
+      await startMessageCleanupJobs();
+    } catch (err) {
+      console.error(
+        "[messageCleanup] Failed to start cleanup jobs:",
+        err?.message || "unknown error"
+      );
+    }
 
     // ── Daily prime-time notification ───────────────────────────────────────
     // Optional config; never crashes the server when vars are absent.

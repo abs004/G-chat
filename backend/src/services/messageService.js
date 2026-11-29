@@ -23,7 +23,11 @@ export const getConversationMessages = async (conversationId, viewerId) => {
     throw err;
   }
 
-  const messages = await Message.find({ conversation: conversationId }).sort({
+  const messages = await Message.find({
+    conversation: conversationId,
+    // `$ne` also matches older documents that predate the field.
+    deletedByUser: { $ne: true },
+  }).sort({
     createdAt: 1,
   });
 
