@@ -132,7 +132,7 @@ const authHeaders = (user) => ({
   Authorization: `Bearer ${tokenFor(user)}`,
 });
 
-test("offline for 10+ minutes sends one push to an opted-in offline friend", async () => {
+test("a genuine return sends one push immediately, even after a short absence", async () => {
   const subject = await createUser("subject");
   const friend = await createUser("friend");
   await makeFriendship(subject, friend);
@@ -151,31 +151,40 @@ test("offline for 10+ minutes sends one push to an opted-in offline friend", asy
   assert.deepEqual(sent, [{ recipientId: friend._id.toString() }]);
 });
 
-test("short reconnect does not count as offline", async () => {
+test("a reconnect inside the short grace does not count as offline", async () => {
   const subject = await createUser("short");
   const friend = await createUser("shortfriend");
   await makeFriendship(subject, friend);
   await subscribe(friend);
 
-  // Reconnect while still inside the 60-second grace period.
+  // Reconnect while still inside the reconnect grace period.
   notifier.registerUserOffline(subject._id.toString(), T0);
   const insideGrace = await notifier.handleUserConnected(
     subject._id.toString(),
-    T0 + 30_000
+    T0 + notifier.OFFLINE_GRACE_MS - 1000
   );
 
   assert.equal(insideGrace.shouldNotify, false);
   assert.equal(sent.length, 0);
+});
 
-  // Grace elapsed, but the absence was shorter than 10 minutes.
-  goOffline(subject, T0 + 60_000);
-  const shortAbsence = await notifier.handleUserConnected(
+test("a reconnect after the grace notifies immediately without a minimum absence", async () => {
+  const subject = await createUser("shortgrace");
+  const friend = await createUser("shortgracefriend");
+  await makeFriendship(subject, friend);
+  await subscribe(friend);
+
+  // The absence is only a few seconds past the short grace, far below the old
+  // 10-minute threshold. It must still be announced right away.
+  notifier.registerUserOffline(subject._id.toString(), T0);
+  const result = await notifier.handleUserConnected(
     subject._id.toString(),
-    T0 + 5 * 60 * 1000
+    T0 + notifier.OFFLINE_GRACE_MS + 1000
   );
 
-  assert.equal(shortAbsence.shouldNotify, false);
-  assert.equal(sent.length, 0);
+  assert.equal(result.shouldNotify, true);
+  assert.equal(result.sent, 1);
+  assert.deepEqual(sent, [{ recipientId: friend._id.toString() }]);
 });
 
 test("a missing offline record after a restart means no notification", async () => {
@@ -230,7 +239,7 @@ test("a server restart followed by mass reconnects sends zero notifications", as
   assert.equal(sent.length, 0);
 });
 
-test("per-recipient 30-minute cooldown blocks a repeat then allows it again", async () => {
+test("per-pair 30-minute cooldown blocks a repeat then allows it again", async () => {
   const subject = await createUser("cooldown");
   const friend = await createUser("cooldownfriend");
   await makeFriendship(subject, friend);
@@ -269,7 +278,7 @@ test("per-recipient 30-minute cooldown blocks a repeat then allows it again", as
   assert.equal(sent.length, 2);
 });
 
-test("one recipient gets at most one push even when two friends come online", async () => {
+test("per-pair cooldown suppresses one friend flapping but not a different friend", async () => {
   const recipient = await createUser("sharedrecipient");
   const friendA = await createUser("firstfriend");
   const friendB = await createUser("secondfriend");
@@ -286,7 +295,18 @@ test("one recipient gets at most one push even when two friends come online", as
   );
   assert.equal(first.sent, 1);
 
-  // Friend B comes online 5 minutes later: inside the recipient's cooldown.
+  // Friend A flaps again inside the cooldown: same pair is suppressed.
+  goOffline(friendA, firstAt + 1000);
+  const repeat = await notifier.handleUserConnected(
+    friendA._id.toString(),
+    firstAt + 2000
+  );
+  assert.equal(repeat.shouldNotify, true);
+  assert.equal(repeat.sent, 0);
+  assert.equal(sent.length, 1);
+
+  // Friend B comes online 5 minutes later. That is a different pair, so the
+  // first alert about B is not delayed by A's cooldown.
   const secondAt = firstAt + 5 * 60 * 1000;
   goOffline(friendB, secondAt - notifier.MIN_OFFLINE_MS - 1000);
   const second = await notifier.handleUserConnected(
@@ -295,26 +315,30 @@ test("one recipient gets at most one push even when two friends come online", as
   );
 
   assert.equal(second.shouldNotify, true);
-  assert.equal(second.sent, 0);
-  assert.equal(sent.length, 1);
+  assert.equal(second.sent, 1);
+  assert.equal(sent.length, 2);
 
-  // After 30 minutes from the first send, friend B is delivered again.
+  // After 30 minutes from A's first send, A can be delivered again.
   const thirdAt = firstAt + notifier.NOTIFY_COOLDOWN_MS + 60_000;
-  goOffline(friendB, thirdAt - notifier.MIN_OFFLINE_MS - 1000);
+  goOffline(friendA, thirdAt - notifier.MIN_OFFLINE_MS - 1000);
   const third = await notifier.handleUserConnected(
-    friendB._id.toString(),
+    friendA._id.toString(),
     thirdAt
   );
 
   assert.equal(third.sent, 1);
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 3);
   assert.deepEqual(
     sent.map((entry) => entry.recipientId),
-    [recipient._id.toString(), recipient._id.toString()]
+    [
+      recipient._id.toString(),
+      recipient._id.toString(),
+      recipient._id.toString(),
+    ]
   );
 });
 
-test("a skipped friend does not start the recipient cooldown", async () => {
+test("a skipped friend does not start the pair cooldown", async () => {
   const recipient = await createUser("skippedrecipient");
   const friendA = await createUser("skippedfirst");
   const friendB = await createUser("skippedsecond");
@@ -537,8 +561,8 @@ test("generic push content contains no nickname and opens /friends", async () =>
   assert.equal(captured.payload.tag, "friend-online");
   assert.equal(captured.payload.url, "/friends");
   assert.equal(captured.raw.includes(subject.nickname), false);
-  assert.equal(captured.options.TTL, 600);
-  assert.equal(captured.options.urgency, "normal");
+  assert.equal(captured.options.TTL, 60);
+  assert.equal(captured.options.urgency, "high");
 });
 
 test("GET /friends returns notifyOnline on by default and hides appear-offline status", async () => {
