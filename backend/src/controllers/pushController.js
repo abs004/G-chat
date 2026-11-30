@@ -461,16 +461,22 @@ export const sendFriendInvitePush = async (
  * older one instead of stacking.
  *
  * @param {string|import("mongoose").Types.ObjectId} recipientUserId
+ * @param {object|null} [preloadedSubscription] - subscription document already
+ *   fetched by the notifier's batched query. When omitted (e.g. a standalone
+ *   caller), it is loaded here.
  * @returns {Promise<boolean>} true when the push service accepted the send
  */
-export const sendFriendOnlinePush = async (recipientUserId) => {
+export const sendFriendOnlinePush = async (
+  recipientUserId,
+  preloadedSubscription = null
+) => {
   const recipientId = recipientUserId?.toString() || null;
   if (!recipientId) return false;
 
   try {
-    const subscriptionDoc = await PushSubscription.findOne({
-      userId: recipientId,
-    });
+    const subscriptionDoc =
+      preloadedSubscription ??
+      (await PushSubscription.findOne({ userId: recipientId }).lean());
     if (!isAttached(subscriptionDoc)) return false;
     if (isPaused(subscriptionDoc, now())) return false;
 
@@ -486,8 +492,10 @@ export const sendFriendOnlinePush = async (recipientUserId) => {
     try {
       await webpush.sendNotification(subscriptionDoc.subscription, payload, {
         // The alert is only useful while the friend is still likely around.
-        TTL: 600,
-        urgency: "normal",
+        // Keep it short so a stale "online" notification is not delivered late,
+        // and mark it high priority so the push service delivers it promptly.
+        TTL: 60,
+        urgency: "high",
       });
     } catch (err) {
       if (err.statusCode === 410 || err.statusCode === 404) {

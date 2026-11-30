@@ -57,12 +57,30 @@ const messageSchema = new mongoose.Schema(
       ],
       default: [],
     },
+    // ── User soft delete ─────────────────────────────────────────────────────
+    // Set when the sender unsends the message. User-facing queries exclude
+    // these rows; admin moderation reads keep them as evidence.
+    deletedByUser: {
+      type: Boolean,
+      default: false,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
   },
   { timestamps: true }
 );
 
 // Index for efficient history retrieval ordered by time
 messageSchema.index({ conversation: 1, createdAt: 1 });
+// Supports the 30-day soft-delete retention purge.
+messageSchema.index({ deletedByUser: 1, deletedAt: 1 });
 
 /**
  * Pre-save hook — second layer of defense.

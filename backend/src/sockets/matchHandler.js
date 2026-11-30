@@ -1,9 +1,6 @@
 import Conversation from "../models/Conversation.js";
 import User from "../models/User.js";
-import {
-  deleteConversationMessages,
-  scheduleMessageDeletion,
-} from "../utils/messageCleanup.js";
+import { scheduleMessageDeletion } from "../utils/messageCleanup.js";
 import { sendMatchNotification } from "../controllers/pushController.js";
 import { closeRoomGames } from "../games/index.js";
 
@@ -379,7 +376,7 @@ const registerMatchHandlers = async (socket, io) => {
       }
 
       socket.leave(conversationId);
-      // Schedule deletion after 15 min so messages are preserved if a report is filed
+      // Schedule deletion after the grace period so messages are preserved if a report is filed
       scheduleMessageDeletion(conversationId);
     }
     // Remove by socket.id (not userId) so a user with two open tabs
@@ -480,8 +477,8 @@ const registerMatchHandlers = async (socket, io) => {
             if (partnerSocket) addRecentPartner(partnerSocket, userId);
           }
 
-          // Schedule deletion after 15 min so a report filed during the grace period
-          // can still cancel deletion and preserve messages for review.
+          // Schedule deletion after the grace period so a report filed during the
+          // grace period can still cancel deletion and preserve messages for review.
           scheduleMessageDeletion(activeConversation._id);
         }
       } catch (err) {

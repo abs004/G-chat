@@ -83,12 +83,18 @@ const initSocket = (httpServer) => {
       return next(new Error("Authentication error: invalid token"));
     }
 
-    try {
-      const { banned, message } = await checkBanStatus(decoded.userId);
-      if (banned) return next(new Error(`Banned: ${message}`));
-    } catch {
-      // DB unreachable — fail open, do not block socket
+    // Run the ban check and the admin lookup together so socket setup needs a
+    // single DB round trip instead of two sequential ones. They are independent.
+    const [banResult, userResult] = await Promise.allSettled([
+      checkBanStatus(decoded.userId),
+      User.findById(decoded.userId).select("isAdmin").lean(),
+    ]);
+
+    if (banResult.status === "fulfilled" && banResult.value.banned) {
+      return next(new Error(`Banned: ${banResult.value.message}`));
     }
+    // A rejected ban check means the DB is unreachable — fail open, exactly as
+    // before, so a temporary outage cannot stop people connecting.
 
     socket.userId = decoded.userId;
 
@@ -96,14 +102,9 @@ const initSocket = (httpServer) => {
     // The JWT payload only contains { userId, email } and carries no role
     // claim, so !!decoded.isAdmin is always false. This mirrors the pattern
     // used by the requireAdmin HTTP middleware which calls User.findById as well.
-    // We select only the isAdmin field to keep the query lightweight.
-    try {
-      const userDoc = await User.findById(decoded.userId).select("isAdmin");
-      socket.isAdmin = !!(userDoc?.isAdmin);
-    } catch {
-      // DB unreachable — default to non-admin so we fail closed on privilege.
-      socket.isAdmin = false;
-    }
+    // On DB failure we default to non-admin so we fail closed on privilege.
+    socket.isAdmin =
+      userResult.status === "fulfilled" && !!(userResult.value?.isAdmin);
 
     next();
   });
@@ -117,19 +118,17 @@ const initSocket = (httpServer) => {
     const wasOnline = isOnline(socket.userId);
     addUserSocket(socket.userId, socket.id);
 
-    // TEMPORARY DEBUG (remove before committing).
-    console.log(
-      `[OnlineNotify][DEBUG] socket connected | user=${socket.userId} socket=${socket.id} wasOnline=${wasOnline}`
-    );
-
-    // A first socket after a long absence may notify opted-in friends. The
+    // A first socket after a genuine absence may notify opted-in friends. The
     // helper owns all grace/cooldown state; failures never affect the socket.
+    // Deliberately not awaited: the push send must stay off the connect
+    // handler's critical path.
     if (!wasOnline) {
-      handleUserConnected(socket.userId).catch(() => {});
-    } else {
-      console.log(
-        `[OnlineNotify][DEBUG] SKIP: notifier not called because user already had another socket | user=${socket.userId}`
-      );
+      handleUserConnected(socket.userId).catch((err) => {
+        console.error(
+          `[OnlineNotify] connect notification failed for user ${socket.userId}:`,
+          err?.message || err
+        );
+      });
     }
 
     // Broadcast the updated count to all currently connected admin sockets.
@@ -184,19 +183,11 @@ const initSocket = (httpServer) => {
       // The user disappears from presence only when their last socket drops.
       removeUserSocket(socket.userId, socket.id);
 
-      // TEMPORARY DEBUG (remove before committing).
       const stillOnline = isOnline(socket.userId);
-      console.log(
-        `[OnlineNotify][DEBUG] socket disconnected | user=${socket.userId} socket=${socket.id} stillOnline=${stillOnline}`
-      );
 
       // Start the offline grace period only after the final socket is gone.
       if (!stillOnline) {
         handleUserDisconnected(socket.userId);
-      } else {
-        console.log(
-          `[OnlineNotify][DEBUG] SKIP: offline tracking not started because another socket is still connected | user=${socket.userId}`
-        );
       }
 
       // Broadcast the updated counts to admins and all users.
