@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronLeft, UserPlus, Clock, Check } from "lucide-react";
+import { ChevronLeft, UserPlus, Check, X } from "lucide-react";
 import useChat from "../hooks/useChat.js";
 import useQuestionGame from "../hooks/useQuestionGame.js";
 import MatchingScreen from "../components/chat/MatchingScreen.jsx";
@@ -176,6 +176,7 @@ export default function Chat() {
     connectionStatus, setConnectionStatus, socket, socketRef,
     unsendMessage, reactToMessage,
     friendStatus, friendNotice, friendNoticeType, canFriendAction,
+    isSendingFriendRequest, isCancellingFriendRequest,
     sendFriendRequest, respondFriendRequest, cancelFriendRequest,
   } = useChat();
 
@@ -243,9 +244,13 @@ export default function Chat() {
   const [reportSuccess, setReportSuccess] = useState("");
 
   const handleFriendAction = () => {
-    if (!canFriendAction) return;
-    if (friendStatus === "sent") cancelFriendRequest();
-    else if (friendStatus === "none") sendFriendRequest();
+    if (!canFriendAction || isSendingFriendRequest) return;
+    if (friendStatus === "none") sendFriendRequest();
+  };
+
+  const handleCancelFriendRequest = () => {
+    if (!canFriendAction || isCancellingFriendRequest) return;
+    cancelFriendRequest();
   };
 
   const handleReportSubmit = async ({ reason, description }) => {
@@ -301,7 +306,10 @@ export default function Chat() {
           canReport={conversationId !== null}
           friendStatus={friendStatus}
           canFriendAction={canFriendAction}
+          isSendingFriendRequest={isSendingFriendRequest}
+          isCancellingFriendRequest={isCancellingFriendRequest}
           onFriendClick={handleFriendAction}
+          onCancelFriendClick={handleCancelFriendRequest}
           onReportClick={() => {
             setReportError("");
             setReportSuccess("");
@@ -334,44 +342,91 @@ export default function Chat() {
             </div>
             <div className="flex items-center gap-0">
               {friendStatus !== "received" && (
-                <button
-                  onClick={handleFriendAction}
-                  disabled={!canFriendAction || friendStatus === "friends"}
-                  aria-label={
-                    friendStatus === "sent"
-                      ? "Request sent — tap to cancel"
-                      : friendStatus === "friends"
-                        ? "Already friends"
-                        : "Send friend request"
-                  }
-                  title={
-                    friendStatus === "sent"
-                      ? "Request sent — tap to cancel"
-                      : friendStatus === "friends"
-                        ? "Already friends"
-                        : "Send friend request"
-                  }
-                  className={`flex items-center justify-center gap-1 p-3 rounded-xl transition-colors duration-200 ${!canFriendAction || friendStatus === "friends"
-                    ? "text-[#4B5563] cursor-not-allowed"
-                    : friendStatus === "sent"
-                      ? "text-[#9CA3AF] hover:bg-white/[0.05]"
-                      : "text-emerald-400 hover:bg-white/[0.05]"
-                    }`}
-                >
-                  {friendStatus === "none" && <UserPlus size={20} />}
+                <>
+                  <button
+                    onClick={handleFriendAction}
+                    disabled={
+                      !canFriendAction ||
+                      friendStatus === "friends" ||
+                      friendStatus === "sent" ||
+                      isSendingFriendRequest
+                    }
+                    aria-busy={isSendingFriendRequest}
+                    aria-label={
+                      isSendingFriendRequest
+                        ? "Sending friend request"
+                        : friendStatus === "sent"
+                          ? "Request sent"
+                          : friendStatus === "friends"
+                            ? "Already friends"
+                            : "Send friend request"
+                    }
+                    title={
+                      isSendingFriendRequest
+                        ? "Sending friend request"
+                        : friendStatus === "sent"
+                          ? "Request sent"
+                          : friendStatus === "friends"
+                            ? "Already friends"
+                            : "Send friend request"
+                    }
+                    className={`flex items-center justify-center gap-1 p-3 rounded-xl transition-colors duration-200 ${!canFriendAction || friendStatus === "friends" || friendStatus === "sent"
+                      ? "text-[#4B5563] cursor-not-allowed"
+                      : isSendingFriendRequest
+                        ? "text-emerald-400 cursor-wait"
+                        : "text-emerald-400 hover:bg-white/[0.05]"
+                      }`}
+                  >
+                    {isSendingFriendRequest ? (
+                      <span className="flex h-5 w-5 items-center justify-center">
+                        <span
+                          className="h-4 w-4 rounded-full border-2 border-current border-t-transparent animate-spin"
+                          aria-hidden="true"
+                        />
+                      </span>
+                    ) : friendStatus === "none" ? (
+                      <UserPlus size={20} />
+                    ) : friendStatus === "sent" ? (
+                      <>
+                        <Check size={17} />
+                        <span className="text-[10px] font-semibold">Sent</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check size={17} />
+                        <span className="text-[10px] font-semibold">Friends</span>
+                      </>
+                    )}
+                  </button>
                   {friendStatus === "sent" && (
-                    <>
-                      <Clock size={17} />
-                      <span className="text-[10px] font-semibold">Sent</span>
-                    </>
+                    <button
+                      type="button"
+                      onClick={handleCancelFriendRequest}
+                      disabled={!canFriendAction || isCancellingFriendRequest}
+                      aria-busy={isCancellingFriendRequest}
+                      aria-label={
+                        isCancellingFriendRequest
+                          ? "Cancelling friend request"
+                          : "Cancel friend request"
+                      }
+                      title="Cancel friend request"
+                      className={`ml-1 flex h-11 w-11 items-center justify-center rounded-xl transition-colors duration-200 ${
+                        !canFriendAction || isCancellingFriendRequest
+                          ? "text-[#4B5563] cursor-not-allowed"
+                          : "text-[#9CA3AF] hover:bg-white/[0.05] hover:text-white"
+                      }`}
+                    >
+                      {isCancellingFriendRequest ? (
+                        <span
+                          className="h-4 w-4 rounded-full border-2 border-current border-t-transparent animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <X size={18} />
+                      )}
+                    </button>
                   )}
-                  {friendStatus === "friends" && (
-                    <>
-                      <Check size={17} />
-                      <span className="text-[10px] font-semibold">Friends</span>
-                    </>
-                  )}
-                </button>
+                </>
               )}
               <button
                 onClick={() => {

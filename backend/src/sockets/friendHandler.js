@@ -502,19 +502,49 @@ const registerFriendHandlers = (socket, io) => {
   });
 
   // ── cancel-friend-request ────────────────────────────────────────────────
-  // Payload: { friendshipId }. Only the original requester may cancel.
-  socket.on("cancel-friend-request", async ({ friendshipId } = {}) => {
-    try {
-      if (!(await ensureNickname(socket))) return;
+  // Payload: { friendshipId } or { partnerUserId } (userId is also accepted).
+  // Only the original requester may cancel. The ack mirrors the result so the
+  // client can keep its spinner until the server has actually deleted it.
+  socket.on("cancel-friend-request", async (payload = {}, ack) => {
+    const respond = typeof ack === "function" ? ack : () => {};
+    const reject = (message, code = "GENERIC") => {
+      fail(socket, message, code);
+      respond({ ok: false, code });
+    };
 
-      if (!mongoose.isValidObjectId(friendshipId)) {
-        return fail(socket, "Friend request not found");
+    try {
+      if (!(await ensureNickname(socket))) {
+        respond({ ok: false, code: "GENERIC" });
+        return;
       }
 
       const me = socket.userId;
-      const friendship = await Friendship.findById(friendshipId);
+      const friendshipId = payload?.friendshipId;
+      const targetUserId = payload?.partnerUserId || payload?.userId;
+
+      let friendship = null;
+      if (mongoose.isValidObjectId(friendshipId)) {
+        friendship = await Friendship.findById(friendshipId);
+      }
+
+      // A stale/missing id can still be resolved from the pair, but only for a
+      // pending request the current user sent.
+      const usableById =
+        friendship &&
+        friendship.status === "pending" &&
+        friendship.requestedBy?.toString() === me;
+
+      if (!usableById && mongoose.isValidObjectId(targetUserId)) {
+        const pair = buildPair(me, targetUserId);
+        friendship = await Friendship.findOne({
+          pairKey: pair.pairKey,
+          status: "pending",
+          requestedBy: me,
+        });
+      }
+
       if (!friendship || friendship.status !== "pending") {
-        return fail(socket, "Friend request not found");
+        return reject("Friend request not found", "NOT_FOUND");
       }
 
       const members = [
@@ -522,10 +552,13 @@ const registerFriendHandlers = (socket, io) => {
         friendship.userB.toString(),
       ];
       if (!members.includes(me)) {
-        return fail(socket, "Friend request not found");
+        return reject("Friend request not found", "NOT_FOUND");
       }
       if (friendship.requestedBy.toString() !== me) {
-        return fail(socket, "Only the requester can cancel this request");
+        return reject(
+          "Only the requester can cancel this request",
+          "NOT_REQUESTER"
+        );
       }
 
       const deleted = await Friendship.findOneAndDelete({
@@ -533,19 +566,31 @@ const registerFriendHandlers = (socket, io) => {
         status: "pending",
         requestedBy: me,
       });
-      if (!deleted) return fail(socket, "Friend request not found");
+      if (!deleted) return reject("Friend request not found", "NOT_FOUND");
 
       const partnerId = members.find((id) => id !== me);
       if (partnerId) {
-        await emitToUserSockets(
-          io,
-          partnerId,
-          "friend-request-cancelled",
-          { friendshipId: friendship._id }
-        );
+        try {
+          await emitToUserSockets(
+            io,
+            partnerId,
+            "friend-request-cancelled",
+            { friendshipId: friendship._id }
+          );
+        } catch (notifyErr) {
+          // The delete already succeeded; a notification failure must not make
+          // the requester believe the cancellation failed.
+          console.error(
+            "[Socket] cancel-friend-request notify error:",
+            notifyErr?.message || "Unknown error"
+          );
+        }
       }
+
+      respond({ ok: true });
     } catch (err) {
       emitInternalError(socket, "cancel-friend-request", err);
+      respond({ ok: false, code: "GENERIC" });
     }
   });
 

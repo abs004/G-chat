@@ -48,8 +48,14 @@ const useChat = () => {
   const [friendshipId, setFriendshipId] = useState(null);
   const [friendNotice, setFriendNotice] = useState("");
   const [friendNoticeType, setFriendNoticeType] = useState("info");
+  const [isSendingFriendRequest, setIsSendingFriendRequest] = useState(false);
+  const [isCancellingFriendRequest, setIsCancellingFriendRequest] = useState(false);
   const friendRequestIdRef = useRef(null);
   const friendNoticeTimerRef = useRef(null);
+  const sendingFriendRequestRef = useRef(false);
+  const friendSendTimerRef = useRef(null);
+  const cancellingFriendRequestRef = useRef(false);
+  const friendCancelTimerRef = useRef(null);
 
   // ── Helper: emit leave-chat once and clear the ref ───────────────────────
   // Centralising emission here guarantees the ref is always nulled afterward
@@ -94,6 +100,49 @@ const useChat = () => {
     }, 3000);
   }, []);
 
+  const clearFriendNotice = useCallback(() => {
+    if (friendNoticeTimerRef.current) {
+      clearTimeout(friendNoticeTimerRef.current);
+      friendNoticeTimerRef.current = null;
+    }
+    setFriendNotice("");
+  }, []);
+
+  // ── Friend request sending guard ─────────────────────────────────────────
+  // send-friend-request has no socket acknowledgement: the server answers with
+  // friend-request-sent or friend-error. The ref blocks rapid taps
+  // synchronously (before React re-renders the disabled button) and the timer
+  // re-enables the button if neither event arrives.
+  const clearFriendSendTimer = useCallback(() => {
+    if (friendSendTimerRef.current) {
+      clearTimeout(friendSendTimerRef.current);
+      friendSendTimerRef.current = null;
+    }
+  }, []);
+
+  const stopSendingFriendRequest = useCallback(() => {
+    clearFriendSendTimer();
+    sendingFriendRequestRef.current = false;
+    setIsSendingFriendRequest(false);
+  }, [clearFriendSendTimer]);
+
+  // ── Friend request cancellation guard ────────────────────────────────────
+  // The server acknowledges cancel-friend-request, so the spinner stays up
+  // until the request is actually deleted. A 10s timer re-enables the controls
+  // if the ack never arrives.
+  const clearFriendCancelTimer = useCallback(() => {
+    if (friendCancelTimerRef.current) {
+      clearTimeout(friendCancelTimerRef.current);
+      friendCancelTimerRef.current = null;
+    }
+  }, []);
+
+  const stopCancellingFriendRequest = useCallback(() => {
+    clearFriendCancelTimer();
+    cancellingFriendRequestRef.current = false;
+    setIsCancellingFriendRequest(false);
+  }, [clearFriendCancelTimer]);
+
   const setFriendRequestState = useCallback((status, id = null) => {
     const normalizedId = id === null || id === undefined ? null : id.toString();
     friendRequestIdRef.current = normalizedId;
@@ -102,6 +151,8 @@ const useChat = () => {
   }, []);
 
   const resetFriendState = useCallback(() => {
+    stopSendingFriendRequest();
+    stopCancellingFriendRequest();
     friendRequestIdRef.current = null;
     setFriendStatus("none");
     setFriendshipId(null);
@@ -112,7 +163,7 @@ const useChat = () => {
       clearTimeout(friendNoticeTimerRef.current);
       friendNoticeTimerRef.current = null;
     }
-  }, []);
+  }, [stopSendingFriendRequest, stopCancellingFriendRequest]);
 
   // ── Socket event listeners ───────────────────────────────────────────────
   useEffect(() => {
@@ -187,14 +238,23 @@ const useChat = () => {
     };
 
     const onFriendRequestSent = ({ friendshipId: id } = {}) => {
+      // Also handles a late success after the 10s timeout: the button still
+      // moves to "Request sent" and any timeout error is cleared.
+      stopSendingFriendRequest();
+      stopCancellingFriendRequest();
+      clearFriendNotice();
       setFriendRequestState("sent", id ?? null);
     };
 
     const onFriendRequestReceived = ({ friendshipId: id } = {}) => {
+      stopSendingFriendRequest();
+      stopCancellingFriendRequest();
       setFriendRequestState("received", id ?? null);
     };
 
     const onFriendRequestAccepted = ({ friendshipId: id, friend } = {}) => {
+      stopSendingFriendRequest();
+      stopCancellingFriendRequest();
       setFriendRequestState("friends", id ?? null);
       showFriendNotice(
         `You and ${friend?.nickname || "your partner"} are now friends`,
@@ -206,6 +266,8 @@ const useChat = () => {
       const currentId = friendRequestIdRef.current;
       if (id && currentId && id.toString() !== currentId) return;
 
+      stopSendingFriendRequest();
+      stopCancellingFriendRequest();
       setFriendRequestState("none", null);
       showFriendNotice("Friend request declined.");
     };
@@ -214,16 +276,26 @@ const useChat = () => {
       const currentId = friendRequestIdRef.current;
       if (id && currentId && id.toString() !== currentId) return;
 
+      stopSendingFriendRequest();
+      stopCancellingFriendRequest();
       setFriendRequestState("none", null);
       showFriendNotice("Friend request cancelled.");
     };
 
     const onFriendError = ({ message, code } = {}) => {
+      // Any server rejection ends the in-flight send/cancel, including the
+      // duplicate and already-friends cases below.
+      stopSendingFriendRequest();
+      stopCancellingFriendRequest();
       if (code === "ALREADY_FRIENDS") {
+        clearFriendNotice();
         setFriendRequestState("friends", friendRequestIdRef.current);
         return;
       }
       if (code === "REQUEST_ALREADY_SENT") {
+        // The case after a 10s timeout: the original request did reach the
+        // server, so this is a success, not an error to show.
+        clearFriendNotice();
         setFriendRequestState("sent", friendRequestIdRef.current);
         return;
       }
@@ -305,7 +377,25 @@ const useChat = () => {
     resetFriendState,
     setFriendRequestState,
     showFriendNotice,
+    clearFriendNotice,
+    stopSendingFriendRequest,
+    stopCancellingFriendRequest,
   ]);
+
+  // Clear the friend-request safety timers if the page unmounts mid-action.
+  useEffect(
+    () => () => {
+      if (friendSendTimerRef.current) {
+        clearTimeout(friendSendTimerRef.current);
+        friendSendTimerRef.current = null;
+      }
+      if (friendCancelTimerRef.current) {
+        clearTimeout(friendCancelTimerRef.current);
+        friendCancelTimerRef.current = null;
+      }
+    },
+    []
+  );
 
   // ── Leave the matchmaking queue when this page unmounts ─────────────────
   // The socket is owned by SocketProvider and stays connected across route
@@ -533,9 +623,32 @@ const useChat = () => {
   const sendFriendRequest = useCallback(() => {
     if (!isActive || localEnded || !conversationId) return;
     if (friendStatus === "sent" || friendStatus === "friends") return;
+    // Synchronous guard: React has not re-rendered the disabled button yet
+    // when a second tap lands, so the ref must reject it here.
+    if (sendingFriendRequestRef.current) return;
+
+    sendingFriendRequestRef.current = true;
+    setIsSendingFriendRequest(true);
+
+    clearFriendSendTimer();
+    friendSendTimerRef.current = setTimeout(() => {
+      friendSendTimerRef.current = null;
+      if (!sendingFriendRequestRef.current) return;
+      sendingFriendRequestRef.current = false;
+      setIsSendingFriendRequest(false);
+      showFriendNotice("Couldn't send request, try again.", "error");
+    }, 10000);
 
     socketRef.current?.emit("send-friend-request", { conversationId });
-  }, [isActive, localEnded, conversationId, friendStatus, socketRef]);
+  }, [
+    isActive,
+    localEnded,
+    conversationId,
+    friendStatus,
+    socketRef,
+    clearFriendSendTimer,
+    showFriendNotice,
+  ]);
 
   const respondFriendRequest = useCallback((accept) => {
     if (!isActive || localEnded || !conversationId || !friendshipId) return;
@@ -563,22 +676,64 @@ const useChat = () => {
 
   const cancelFriendRequest = useCallback(() => {
     if (!isActive || localEnded || !conversationId) return;
-    if (!friendshipId) {
-      // Reload edge case: the server knows a request exists, but the client
-      // no longer has its friendshipId.
-      showFriendNotice("Request already sent. It will expire automatically.", "error");
+    // Synchronous guard so a second tap cannot emit a second cancel before the
+    // disabled attribute re-renders.
+    if (cancellingFriendRequestRef.current) return;
+    if (!friendshipId && !partnerUserId) {
+      showFriendNotice("Friend request not found.", "error");
       return;
     }
 
-    socketRef.current?.emit("cancel-friend-request", { friendshipId });
-    setFriendRequestState("none", null);
-    showFriendNotice("Friend request cancelled.");
+    const socket = socketRef.current;
+    if (!socket) {
+      showFriendNotice("Couldn't cancel request, try again.", "error");
+      return;
+    }
+
+    cancellingFriendRequestRef.current = true;
+    setIsCancellingFriendRequest(true);
+
+    const finishCancel = (ok) => {
+      // Ignore a late ack if the timeout/reset already took over.
+      if (!cancellingFriendRequestRef.current) return;
+
+      if (ok) {
+        stopCancellingFriendRequest();
+        setFriendRequestState("none", null);
+        showFriendNotice("Friend request cancelled.");
+        return;
+      }
+
+      // The server also emits friend-error with the specific message. Restore
+      // the sent state so the request and its cancel control stay usable.
+      stopCancellingFriendRequest();
+      setFriendRequestState("sent", friendshipId ?? null);
+    };
+
+    const payload = { partnerUserId: partnerUserId ?? undefined };
+    if (friendshipId) payload.friendshipId = friendshipId;
+
+    socket.emit("cancel-friend-request", payload, (response = {}) => {
+      finishCancel(Boolean(response?.ok));
+    });
+
+    clearFriendCancelTimer();
+    friendCancelTimerRef.current = setTimeout(() => {
+      friendCancelTimerRef.current = null;
+      if (!cancellingFriendRequestRef.current) return;
+      stopCancellingFriendRequest();
+      setFriendRequestState("sent", friendshipId ?? null);
+      showFriendNotice("Couldn't cancel request, try again.", "error");
+    }, 10000);
   }, [
     isActive,
     localEnded,
     conversationId,
     friendshipId,
+    partnerUserId,
     socketRef,
+    clearFriendCancelTimer,
+    stopCancellingFriendRequest,
     setFriendRequestState,
     showFriendNotice,
   ]);
@@ -615,6 +770,8 @@ const useChat = () => {
     friendshipId,
     friendNotice,
     friendNoticeType,
+    isSendingFriendRequest,
+    isCancellingFriendRequest,
     canFriendAction,
     sendFriendRequest,
     respondFriendRequest,

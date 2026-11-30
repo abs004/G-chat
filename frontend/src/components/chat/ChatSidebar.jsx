@@ -1,4 +1,4 @@
-import { UserPlus, Clock, Check } from "lucide-react";
+import { UserPlus, Check, X } from "lucide-react";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 
@@ -11,7 +11,10 @@ const ChatSidebar = ({
   canReport,
   friendStatus,
   canFriendAction,
+  isSendingFriendRequest,
+  isCancellingFriendRequest,
   onFriendClick,
+  onCancelFriendClick,
 }) => {
   const { avatarSeed, avatarOptions } = useAuth();
   
@@ -71,41 +74,93 @@ const ChatSidebar = ({
         Never share personal info — your phone, address, or full name.
       </p>
       {friendStatus !== "received" && (
-        <button
-          onClick={onFriendClick}
-          disabled={!canFriendAction || friendStatus === "friends"}
-          title={
-            friendStatus === "sent"
-              ? "Tap to cancel friend request"
-              : friendStatus === "friends"
-                ? "Already friends"
-                : "Send friend request"
-          }
-          className={`flex items-center gap-2 p-3 -mx-3 w-[calc(100%+1.5rem)] bg-transparent border-none rounded-xl text-xs font-semibold text-left transition-colors duration-200 ${
-            !canFriendAction || friendStatus === "friends"
-              ? "text-[#4B5563] cursor-not-allowed"
-              : friendStatus === "sent"
-                ? "text-[#9CA3AF] cursor-pointer hover:bg-white/[0.05]"
-                : "text-emerald-400 cursor-pointer hover:bg-emerald-500/10"
-          }`}
-        >
-          {friendStatus === "sent" ? (
-            <>
-              <Clock size={14} className="shrink-0" />
-              <span>Request sent</span>
-            </>
-          ) : friendStatus === "friends" ? (
-            <>
+        friendStatus === "sent" ? (
+          <div className="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1">
+            <button
+              type="button"
+              disabled
+              aria-label="Request sent"
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border-none bg-transparent p-3 text-left text-xs font-semibold text-[#4B5563] cursor-not-allowed"
+            >
               <Check size={14} className="shrink-0" />
-              <span>Friends</span>
-            </>
-          ) : (
-            <>
-              <UserPlus size={14} className="shrink-0" />
-              <span>Add friend</span>
-            </>
-          )}
-        </button>
+              <span className="truncate">Request sent</span>
+            </button>
+            <button
+              type="button"
+              onClick={onCancelFriendClick}
+              disabled={!canFriendAction || isCancellingFriendRequest}
+              aria-busy={isCancellingFriendRequest}
+              aria-label={
+                isCancellingFriendRequest
+                  ? "Cancelling friend request"
+                  : "Cancel friend request"
+              }
+              title="Cancel friend request"
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-none bg-transparent transition-colors duration-200 ${
+                !canFriendAction || isCancellingFriendRequest
+                  ? "text-[#4B5563] cursor-not-allowed"
+                  : "text-[#9CA3AF] cursor-pointer hover:bg-white/[0.05] hover:text-white"
+              }`}
+            >
+              {isCancellingFriendRequest ? (
+                <span
+                  className="h-4 w-4 rounded-full border-2 border-current border-t-transparent animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <X size={14} />
+              )}
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={onFriendClick}
+            disabled={
+              !canFriendAction ||
+              friendStatus === "friends" ||
+              isSendingFriendRequest
+            }
+            aria-busy={isSendingFriendRequest}
+            aria-label={
+              isSendingFriendRequest
+                ? "Sending friend request"
+                : friendStatus === "friends"
+                  ? "Already friends"
+                  : "Send friend request"
+            }
+            title={
+              isSendingFriendRequest
+                ? "Sending friend request"
+                : friendStatus === "friends"
+                  ? "Already friends"
+                  : "Send friend request"
+            }
+            className={`flex items-center gap-2 p-3 -mx-3 w-[calc(100%+1.5rem)] bg-transparent border-none rounded-xl text-xs font-semibold text-left transition-colors duration-200 ${
+              !canFriendAction || friendStatus === "friends"
+                ? "text-[#4B5563] cursor-not-allowed"
+                : isSendingFriendRequest
+                  ? "text-emerald-400 cursor-wait"
+                  : "text-emerald-400 cursor-pointer hover:bg-emerald-500/10"
+            }`}
+          >
+            {isSendingFriendRequest ? (
+              <span
+                className="h-4 w-4 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin"
+                aria-hidden="true"
+              />
+            ) : friendStatus === "friends" ? (
+              <>
+                <Check size={14} className="shrink-0" />
+                <span>Friends</span>
+              </>
+            ) : (
+              <>
+                <UserPlus size={14} className="shrink-0" />
+                <span>Add friend</span>
+              </>
+            )}
+          </button>
+        )
       )}
       <button
         onClick={onReportClick}
