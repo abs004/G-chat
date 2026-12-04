@@ -1,5 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Gamepad2 } from "lucide-react";
+import BotChatScreen from "./BotChatScreen.jsx";
+import BotOfferCard from "./BotOfferCard.jsx";
 
 const GameUnavailable = () => (
   <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-[#6B7280]">
@@ -24,7 +26,23 @@ const GameLoading = () => (
  * Optional mini game: gameOpen / onGameOpenChange are controlled by the parent.
  * `matched` shows a "Match found" overlay while the parent holds this screen briefly.
  */
-const MatchingScreen = ({ onCancel, matched = false, gameOpen = false, onGameOpenChange }) => {
+const MatchingScreen = ({
+  onCancel,
+  matched = false,
+  gameOpen = false,
+  onGameOpenChange,
+  botOffer = null,
+  botSession = null,
+  botMessages = [],
+  botTyping = false,
+  botReplyCount = 0,
+  botNotice = "",
+  onBotStart,
+  onBotDismiss,
+  onBotSend,
+  onBotLeave,
+  userId,
+}) => {
   const canPlay = typeof onGameOpenChange === "function";
   const playing = canPlay && gameOpen;
 
@@ -68,6 +86,17 @@ const MatchingScreen = ({ onCancel, matched = false, gameOpen = false, onGameOpe
             </button>
           </footer>
         </>
+      ) : botSession ? (
+        <BotChatScreen
+          session={botSession}
+          messages={botMessages}
+          botTyping={botTyping}
+          replyCount={botReplyCount}
+          userId={userId}
+          onSend={onBotSend}
+          onLeave={onBotLeave}
+          onOpenGame={canPlay ? () => onGameOpenChange(true) : undefined}
+        />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center">
           {/* Animated rings */}
@@ -105,9 +134,27 @@ const MatchingScreen = ({ onCancel, matched = false, gameOpen = false, onGameOpe
             ))}
           </div>
 
+          {botNotice && (
+            <div
+              role="status"
+              className="mb-6 w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] px-4 py-3 text-center text-sm leading-relaxed text-emerald-300"
+            >
+              {botNotice}
+            </div>
+          )}
+
+          {!matched && botOffer && onBotStart && onBotDismiss && (
+            <BotOfferCard
+              name={botOffer.name}
+              onStart={onBotStart}
+              onDismiss={onBotDismiss}
+            />
+          )}
+
           {canPlay && (
             <button
               onClick={() => onGameOpenChange(true)}
+              aria-label="Play Brick Breaker while you wait"
               className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-5 py-2.5 text-sm font-semibold text-emerald-400 transition-all duration-200 hover:bg-emerald-500/20"
             >
               <Gamepad2 size={16} />
@@ -117,6 +164,7 @@ const MatchingScreen = ({ onCancel, matched = false, gameOpen = false, onGameOpe
 
           <button
             onClick={onCancel}
+            aria-label="Cancel matchmaking"
             className="cursor-pointer rounded-xl border border-white/10 bg-white/5 px-6 py-2.5 text-sm font-medium text-[#9CA3AF] transition-all duration-200 hover:border-red-500/50 hover:bg-red-500/5 hover:text-red-400"
           >
             Cancel

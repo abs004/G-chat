@@ -3,6 +3,7 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 import { CornerDownLeft, Trash2 } from "lucide-react";
 import { ALLOWED_REACTIONS, reactionLabel } from "../../constants/reactions.js";
+import BotAvatar from "./BotAvatar.jsx";
 
 const SWIPE_THRESHOLD = 60;
 const SWIPE_MAX_TRANSLATE = 40;
@@ -131,7 +132,7 @@ const GifContent = ({ gif }) => {
  * - Desktop: shows a reply button on hover
  * - Mobile: swipe right to trigger reply
  */
-const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, onReply, unsendMessage, onReact }) => {
+const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, onReply, unsendMessage, onReact, botMode = false }) => {
   const { avatarSeed, avatarOptions } = useAuth();
   const formatTime = (dateStr) =>
     new Date(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -275,10 +276,10 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
   if (isOwn) {
     return (
       <div className="flex items-end gap-2 flex-row-reverse group"
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onContextMenu={handleContextMenu}
+        onTouchStart={botMode ? undefined : handleTouchStart}
+        onTouchMove={botMode ? undefined : handleTouchMove}
+        onTouchEnd={botMode ? undefined : handleTouchEnd}
+        onContextMenu={botMode ? undefined : handleContextMenu}
       >
         <img
           className="w-9 h-9 object-cover shrink-0"
@@ -289,13 +290,14 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
           style={{ transform: `translateX(${swipeX}px)`, transition: isSwiping ? "none" : "transform 0.2s ease" }}
         >
           {/* Reply icon that appears during swipe (left side for own messages) */}
-          {swipeX > 8 && (
+          {!botMode && swipeX > 8 && (
             <div className="absolute -left-7 bottom-3 text-emerald-400 opacity-70">
               <CornerDownLeft size={16} />
             </div>
           )}
 
           {/* Desktop hover actions (left side for own messages) */}
+          {!botMode && (
           <div className="absolute -left-16 bottom-2 hidden md:flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
             <button
               onClick={() => unsendMessage?.(message._id)}
@@ -312,9 +314,10 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
               <CornerDownLeft size={14} className="text-[#9CA3AF]" />
             </button>
           </div>
+          )}
 
           <div className="flex flex-col">
-            <ReplyQuote />
+            {!botMode && <ReplyQuote />}
             {message.type === "gif" ? (
               <GifContent gif={message.gif} />
             ) : (
@@ -323,38 +326,43 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
               </div>
             )}
           </div>
-          <ReactionChips message={message} onReact={onReact} align="end" />
+          {!botMode && <ReactionChips message={message} onReact={onReact} align="end" />}
           <span className="text-[0.65rem] text-[#4B5563] px-1">{formatTime(message.createdAt)}</span>
         </div>
 
-        {actionSheet}
+        {!botMode && actionSheet}
       </div>
     );
   }
 
   return (
     <div className="flex items-end gap-2 group"
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onContextMenu={handleContextMenu}
+      onTouchStart={botMode ? undefined : handleTouchStart}
+      onTouchMove={botMode ? undefined : handleTouchMove}
+      onTouchEnd={botMode ? undefined : handleTouchEnd}
+      onContextMenu={botMode ? undefined : handleContextMenu}
     >
-      <img
-        className="w-9 h-9 object-cover shrink-0"
-        src={getAvatarUrl(partnerAvatarSeed || "partner", partnerAvatarOptions)}
-        alt="stranger"
-      />
+      {botMode ? (
+        <BotAvatar />
+      ) : (
+        <img
+          className="w-9 h-9 object-cover shrink-0"
+          src={getAvatarUrl(partnerAvatarSeed || "partner", partnerAvatarOptions)}
+          alt="stranger"
+        />
+      )}
       <div className="flex flex-col gap-1 max-w-[80%] sm:max-w-[58%] relative"
         style={{ transform: `translateX(${swipeX}px)`, transition: isSwiping ? "none" : "transform 0.2s ease" }}
       >
         {/* Reply icon that appears during swipe (left side for received messages) */}
-        {swipeX > 8 && (
+        {!botMode && swipeX > 8 && (
           <div className="absolute -left-7 bottom-3 text-emerald-400 opacity-70">
             <CornerDownLeft size={16} />
           </div>
         )}
 
         {/* Desktop hover reply button (right side for received messages) */}
+        {!botMode && (
         <button
           onClick={() => onReply?.(message)}
           className="absolute -right-8 bottom-2 bg-[#1a1f26] border border-white/[0.08] rounded-lg p-1.5 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer hidden md:flex items-center justify-center"
@@ -362,6 +370,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
         >
           <CornerDownLeft size={14} className="text-[#9CA3AF]" />
         </button>
+        )}
 
         <div className="flex flex-col">
           {showNickname && partnerNickname && (
@@ -369,7 +378,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
               {partnerNickname}
             </span>
           )}
-          <ReplyQuote />
+          {!botMode && <ReplyQuote />}
           {message.type === "gif" ? (
             <GifContent gif={message.gif} />
           ) : (
@@ -378,11 +387,11 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
             </div>
           )}
         </div>
-        <ReactionChips message={message} onReact={onReact} align="start" />
+        {!botMode && <ReactionChips message={message} onReact={onReact} align="start" />}
         <span className="text-[0.65rem] text-[#4B5563] px-1">{formatTime(message.createdAt)}</span>
       </div>
 
-      {actionSheet}
+      {!botMode && actionSheet}
     </div>
   );
 };

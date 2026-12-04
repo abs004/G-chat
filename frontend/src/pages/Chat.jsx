@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, UserPlus, Check, X } from "lucide-react";
 import useChat from "../hooks/useChat.js";
+import useBot from "../hooks/useBot.js";
 import useQuestionGame from "../hooks/useQuestionGame.js";
 import MatchingScreen from "../components/chat/MatchingScreen.jsx";
 import ChatSidebar from "../components/chat/ChatSidebar.jsx";
@@ -12,6 +13,22 @@ import GifPickerSheet from "../components/chat/GifPickerSheet.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
+
+/**
+ * Brief confirmation shown when a real match interrupts a Umesh chat.
+ * Styled like the existing Settings toast.
+ */
+function BotMatchToast() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-[#04110C] shadow-xl sm:bottom-6"
+    >
+      A real student just joined, you&apos;re connected.
+    </div>
+  );
+}
 
 /**
  * Report modal for submitting user reports.
@@ -180,6 +197,17 @@ export default function Chat() {
     sendFriendRequest, respondFriendRequest, cancelFriendRequest,
   } = useChat();
 
+  // Umesh is only offered while the user is still in the matchmaking queue.
+  const bot = useBot({ waiting: isMatching });
+  const [showBotMatchToast, setShowBotMatchToast] = useState(false);
+
+  useEffect(() => {
+    if (bot.endedReason !== "match") return undefined;
+    setShowBotMatchToast(true);
+    const timer = setTimeout(() => setShowBotMatchToast(false), 3000);
+    return () => clearTimeout(timer);
+  }, [bot.endedReason]);
+
   const navigate = useNavigate();
   const { authenticatedFetch } = useAuth();
 
@@ -286,14 +314,39 @@ export default function Chat() {
     }
   };
 
+  const handleCancelMatchAndBot = () => {
+    // Leaving the queue also ends an open bot chat; the server drops the
+    // memory-only session and the local transcript is cleared immediately.
+    bot.leave();
+    handleCancelMatch();
+  };
+
   if (isMatching || holdMatched) {
     return (
-      <MatchingScreen
-        onCancel={handleCancelMatch}
-        matched={holdMatched && !isMatching}
-        gameOpen={gameOpen}
-        onGameOpenChange={setGameOpen}
-      />
+      <>
+        <MatchingScreen
+          onCancel={handleCancelMatchAndBot}
+          matched={holdMatched && !isMatching}
+          gameOpen={gameOpen}
+          onGameOpenChange={setGameOpen}
+          botOffer={bot.offerAvailable}
+          botSession={bot.session}
+          botMessages={bot.messages}
+          botTyping={bot.botTyping}
+          botReplyCount={bot.replyCount}
+          botNotice={
+            bot.limitNotice
+              ? "Umesh needs a break. You're still in the queue."
+              : ""
+          }
+          onBotStart={bot.start}
+          onBotDismiss={bot.dismissOffer}
+          onBotSend={bot.send}
+          onBotLeave={bot.leave}
+          userId={userId}
+        />
+        {showBotMatchToast && <BotMatchToast />}
+      </>
     );
   }
   if (!isMatching && !conversationId && !localEnded) return null;
@@ -604,6 +657,8 @@ export default function Chat() {
           success={reportSuccess}
         />
       )}
+
+      {showBotMatchToast && <BotMatchToast />}
 
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet" />

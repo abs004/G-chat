@@ -30,6 +30,15 @@ Registration is limited to `@gecskp.ac.in` addresses on the backend. The applica
 - User reporting with a reason and an optional description; reported conversations are kept for admin review.
 - A Brick Breaker mini game that can be opened while waiting in the matchmaking queue.
 
+### Umesh bot
+
+- Umesh is an optional, clearly labeled AI bot that appears only while a user is waiting in the matchmaking queue.
+- It must be enabled by an operator with `BOT_ENABLED=true`; it is disabled by default.
+- The user can accept or ignore the offer and can leave the bot chat at any time.
+- Bot chats are not stored in MongoDB; only a short in-memory history is kept and it expires after inactivity.
+- Umesh is an AI bot. G-Chat does not save your messages with it, but they are sent to third-party AI services (Google Gemini, or Groq if Gemini is unavailable), which may process them under their own terms. Please do not share personal details. When the Groq variables are not set, the disclosure mentions only Google Gemini.
+- The bot is never a user: it does not appear in the online count, friends, reports, push notifications, or the question game.
+
 ### Friends
 
 - Friend requests can be sent from an active chat and accepted or declined by the other participant.
@@ -89,9 +98,10 @@ Neither `package.json` declares a Node.js version; use a current Node.js LTS rel
 chat-app/
 |-- backend/
 |   |-- src/
-|   |   |-- config/        environment, database, GIFs, reactions
+|   |   |-- config/        environment, database, GIFs, reactions, bot
 |   |   |-- controllers/   auth, messages, friends, push, admin, GIFs
-|   |   |-- data/          question bank and Manglish profanity list
+|   |   |-- data/          question bank, Manglish profanity list, bot safety data
+|   |   |-- bot/           Umesh prompt, safety checks, providers, session service
 |   |   |-- games/         question game logic
 |   |   |-- jobs/          prime-time notifier
 |   |   |-- middleware/    auth, admin, nickname, error handling
@@ -148,7 +158,7 @@ npm run dev
 
 `npm run dev` runs `node --watch src/server.js`. The server reads `PORT` or defaults to `3000`.
 
-The repository does not include `.env.example` files, so the environment files must be created manually.
+The repository includes `backend/.env.example`, but the real environment files must be created manually.
 
 ### Frontend
 
@@ -189,6 +199,25 @@ npm run dev
 | `KLIPY_API_KEY` | No | Klipy API key. GIF search returns `503` until this is set. |
 | `NO_THERI_API_URL` | No | External Manglish profanity check endpoint. |
 | `NO_THERI_TIMEOUT_MS` | No | Timeout for the external profanity check; defaults to `4000`. |
+| `BOT_ENABLED` | No | Enables the Umesh bot. Defaults to `false`. |
+| `BOT_PROVIDER` | No | Primary bot AI provider, `gemini` or `groq`; defaults to `gemini`. |
+| `GEMINI_API_KEY` | No | Gemini API key. Leave empty to keep a Gemini-primary bot disabled. |
+| `BOT_MODEL` | No | Exact Gemini model id when Gemini is the primary provider. Required for a Gemini primary; there is no default. |
+| `BOT_FALLBACK_MODEL` | No | Optional fallback model id on the same provider, used once when the primary model fails for any reason (including timeouts); empty disables it. |
+| `BOT_FALLBACK_PROVIDER` | No | Optional second provider, for example `groq`, used when the primary provider fails. Empty disables cross-provider failover. |
+| `GROQ_API_KEY` | No | Groq API key. Groq is configured only when both this and `GROQ_MODEL` are set. |
+| `GROQ_MODEL` | No | Exact Groq model id, for example a current production model such as `openai/gpt-oss-120b`. Required for Groq (primary or fallback); no default. |
+| `BOT_OFFER_DELAY_SECONDS` | No | Seconds in the queue before the bot is offered; defaults to `20`. |
+| `BOT_MAX_REPLIES_PER_SESSION` | No | Maximum bot replies per session; defaults to `12`. |
+| `BOT_HISTORY_LIMIT` | No | Maximum conversation entries kept for model context; defaults to `24` (about 12 exchanges). The 500-character per-message cap still applies. |
+| `BOT_MAX_SESSIONS_PER_USER_PER_DAY` | No | Maximum bot sessions per user per Asia/Kolkata day; defaults to `5`. |
+| `BOT_MIN_MESSAGE_INTERVAL_MS` | No | Minimum gap between accepted bot messages; defaults to `1500`. |
+| `BOT_GLOBAL_DAILY_MODEL_CALLS` | No | Global model-call cap per Asia/Kolkata day; defaults to `500`. |
+| `BOT_TIMEOUT_MS` | No | Total budget for the whole provider failover chain in milliseconds, including the first attempt, retry, fallback model and fallback provider; defaults to `25000`. |
+| `BOT_ATTEMPT_TIMEOUT_MS` | No | Maximum time for a single model request in milliseconds; defaults to `10000`. |
+| `BOT_MAX_OUTPUT_TOKENS` | No | Maximum tokens per reply, including thinking tokens on Gemini 3/4 models; defaults to `1024`. |
+| `BOT_THINKING_LEVEL` | No | Thinking level for Gemini 3/4 models: `minimal`, `low`, `medium`, `high` or `xhigh`; defaults to `minimal`. Gemini 2.5 models keep using `thinkingBudget`. |
+| `BOT_SESSION_TTL_MINUTES` | No | In-memory bot session inactivity timeout; defaults to `30`. |
 
 ### Frontend (`frontend/.env`)
 

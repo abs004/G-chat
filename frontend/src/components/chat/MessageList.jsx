@@ -23,6 +23,7 @@ const MessageList = ({
   onDeclineInvite,
   onNextQuestion,
   onEndGame,
+  botMode = false,
 }) => {
   const bottomRef = useRef(null);
 
@@ -107,6 +108,7 @@ const MessageList = ({
             onReply={onReply}
             unsendMessage={unsendMessage}
             onReact={onReact}
+            botMode={botMode}
           />
         );
       })}
