@@ -17,6 +17,7 @@ import {
 
 const require = createRequire(import.meta.url);
 export const FALLBACK_REPLIES = require("../data/botFallbackReplies.json");
+export const CLOSING_REPLIES = require("../data/botClosingReplies.json");
 
 export const BOT_NAME = "Umesh";
 export const BOT_INTRO =
@@ -43,10 +44,19 @@ export const CRISIS_REPLY =
   "That sounds really heavy. I'm only a bot, so please talk to someone you trust or your campus counselor. In India you can call Tele-MANAS at 14416 (free, 24/7).";
 // NOTE: the Tele-MANAS number must be verified before launch.
 export const PROFANITY_REPLY = "ok ok, chill 😌 vere kaaryam para";
-export const LIMIT_FAREWELL =
-  "sheri, njan pokkotte. matching nadakkunnund, vannaal connect aavum 😌";
 export const NAP_REPLY =
   "Umesh is taking a nap 😴 you're still in the queue";
+
+// The typing indicator starts this long after the user's latest message.
+export const TYPING_START_DELAY_MS = 1000;
+// After the closing reply is delivered, the session ends this much later.
+export const CLOSING_END_DELAY_MS = 1500;
+
+export const WIND_DOWN_INSTRUCTION =
+  "This chat will end in two replies. Do not start new topics or ask new questions. Keep your replies short and warm, and let the conversation settle.";
+
+export const CLOSING_INSTRUCTION =
+  "This is your final message in this chat. In one or two short lines: react to what the user just said, then say goodbye in your own relaxed style, say you are going for a break, and say that matching is still running and they will be connected to a real student automatically as soon as one joins. Do not ask any question. Do not say or hint that nobody is online or that nobody will come.";
 
 // Circuit breaker: after this many consecutive failures of one provider it is
 // skipped for a cooldown period, then tried again.
@@ -86,6 +96,19 @@ export const pickFallbackReply = (lastIndex = -1, random = Math.random) => {
   return FALLBACK_REPLIES[index];
 };
 
+export const pickClosingReply = (lastIndex = -1, random = Math.random) => {
+  if (!CLOSING_REPLIES.length) {
+    return "sheri, njan oru break edukkunnu 😌 matching nadakkunnund, vannaal connect aavum";
+  }
+  if (CLOSING_REPLIES.length === 1) return CLOSING_REPLIES[0];
+
+  let index = Math.floor(random() * CLOSING_REPLIES.length);
+  if (index === lastIndex) {
+    index = (index + 1) % CLOSING_REPLIES.length;
+  }
+  return CLOSING_REPLIES[index];
+};
+
 const classifyProviderError = (err) => {
   if (!err) return "unknown";
   if (err.status) return `http-${err.status}`;
@@ -101,6 +124,7 @@ export class BotService {
     now = () => Date.now(),
     random = Math.random,
     typingDelay = defaultTypingDelay,
+    typingStartDelayMs = TYPING_START_DELAY_MS,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     isUserWaiting = () => true,
     logger = console,
@@ -111,6 +135,7 @@ export class BotService {
     this.now = now;
     this.random = random;
     this.typingDelay = typingDelay;
+    this.typingStartDelayMs = Math.max(0, typingStartDelayMs);
     this.sleep = sleep;
     this.isUserWaiting = isUserWaiting;
     this.logger = logger;
@@ -501,7 +526,14 @@ export class BotService {
       history: [{ role: "model", text: BOT_INTRO }],
       ended: false,
       typing: false,
+      // Pending "typing on" timer, its target time, and the time typing
+      // actually started for the current turn.
+      typingTimer: null,
+      typingTimerAt: 0,
+      typingStartedAt: 0,
+      typingWaiters: [],
       lastFallbackIndex: -1,
+      lastClosingIndex: -1,
       failedModelCalls: 0,
       ttlTimer: null,
       processing: false,
@@ -563,6 +595,9 @@ export class BotService {
     const queued = session.pendingMessages?.splice(0) || [];
     for (const entry of queued) entry.resolve({ status: "discarded" });
 
+    // Stop a pending typing-on timer and release any turn waiting for it.
+    this.clearTypingTimer(session);
+
     if (session.typing) {
       session.typing = false;
       this.safeEmit(id, "bot:typing", { on: false });
@@ -598,6 +633,109 @@ export class BotService {
     return text;
   }
 
+  nextClosing(session) {
+    const text = pickClosingReply(session.lastClosingIndex, this.random);
+    session.lastClosingIndex = CLOSING_REPLIES.indexOf(text);
+    return text;
+  }
+
+  // ── Typing indicator ──────────────────────────────────────────────────────
+
+  /** Turns typing on once for the current continuous typing period. */
+  startTyping(session) {
+    if (!this.isCurrent(session) || session.typing) return;
+    session.typing = true;
+    session.typingStartedAt = this.now();
+    this.safeEmit(session.userId, "bot:typing", { on: true });
+    this.resolveTypingWaiters(session);
+  }
+
+  resolveTypingWaiters(session) {
+    const waiters = session.typingWaiters?.splice(0) || [];
+    for (const resolve of waiters) resolve();
+  }
+
+  clearTypingTimer(session) {
+    if (session.typingTimer) {
+      clearTimeout(session.typingTimer);
+      session.typingTimer = null;
+    }
+    session.typingTimerAt = 0;
+    this.resolveTypingWaiters(session);
+  }
+
+  /**
+   * Schedules typing-on for a target time. A later pending target is kept; an
+   * earlier one is pushed out to the new target. Never emits a duplicate
+   * typing-on.
+   */
+  scheduleTypingAt(session, target, now = this.now()) {
+    if (!this.isCurrent(session) || session.typing) return;
+
+    if (session.typingTimer) {
+      if (session.typingTimerAt >= target) return;
+      clearTimeout(session.typingTimer);
+      session.typingTimer = null;
+    }
+
+    const delay = Math.max(0, target - now);
+    session.typingTimerAt = target;
+
+    if (delay === 0) {
+      session.typingTimerAt = 0;
+      this.startTyping(session);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      session.typingTimer = null;
+      session.typingTimerAt = 0;
+      this.startTyping(session);
+      // startTyping is a no-op when the session ended; still release waiters.
+      this.resolveTypingWaiters(session);
+    }, delay);
+    timer.unref?.();
+    session.typingTimer = timer;
+  }
+
+  /** Schedules typing one second after the user's latest message. */
+  scheduleTypingStart(session, now = this.now()) {
+    const target = Math.max(
+      (session.lastUserMessageAt ?? now) + this.typingStartDelayMs,
+      now
+    );
+    this.scheduleTypingAt(session, target, now);
+  }
+
+  /**
+   * Prepares typing for a turn. When typing is already on from the previous
+   * turn it stays continuous, but the next reply still respects its own
+   * one-second floor.
+   */
+  beginTurnTyping(session, userMessageAt, turnStartedAt) {
+    if (!this.isCurrent(session)) return;
+    const target = Math.max(
+      (userMessageAt ?? turnStartedAt) + this.typingStartDelayMs,
+      turnStartedAt
+    );
+
+    if (session.typing) {
+      session.typingStartedAt = target;
+      return;
+    }
+    this.scheduleTypingAt(session, target, turnStartedAt);
+  }
+
+  /** Resolves once typing is on, or immediately when the session ended. */
+  waitForTyping(session) {
+    if (!this.isCurrent(session) || session.typing) return Promise.resolve();
+    if (!session.typingTimer) this.scheduleTypingStart(session);
+    if (session.typing) return Promise.resolve();
+    return new Promise((resolve) => {
+      session.typingWaiters.push(resolve);
+    });
+  }
+
   safeEmit(userId, event, payload) {
     try {
       this.emitToUser(userId, event, payload);
@@ -611,34 +749,51 @@ export class BotService {
   }
 
   /**
-   * Emits bot:typing, waits, then emits bot:message unless the session ended
-   * during the delay (match, leave, TTL, etc.).
+   * Waits for the typing indicator (one second after the user's message),
+   * then the length-based typing delay, then emits bot:message and turns
+   * typing off unless the next queued turn starts immediately.
    *
    * `record: false` keeps scripted safety/limit replies out of the model
    * history, so the model never sees the text that triggered them.
+   * `count: false` keeps scripted safety replies out of the reply cap.
+   * `final: true` always turns typing off after the message.
    *
    * @returns {Promise<boolean>} true when the message was delivered
    */
-  async deliver(session, text, { record = true } = {}) {
+  async deliver(
+    session,
+    text,
+    { record = true, count = true, final = false } = {}
+  ) {
     if (!this.isCurrent(session)) return false;
 
-    session.typing = true;
-    this.safeEmit(session.userId, "bot:typing", { on: true });
+    await this.waitForTyping(session);
+    if (!this.isCurrent(session)) return false;
 
-    const delay = Math.max(0, this.typingDelay(text));
-    await this.sleep(delay);
+    const typingStartedAt = session.typingStartedAt ?? this.now();
+    const target = typingStartedAt + Math.max(0, this.typingDelay(text));
+    const wait = target - this.now();
+    if (wait > 0) await this.sleep(wait);
 
     // The match/leave may have happened while "typing". Discard the reply.
     if (!this.isCurrent(session)) return false;
 
-    session.typing = false;
     this.safeEmit(session.userId, "bot:message", {
       id: randomUUID(),
       text,
     });
-    this.safeEmit(session.userId, "bot:typing", { on: false });
 
-    session.replies += 1;
+    // Keep typing on across an immediately queued turn. A final reply always
+    // turns it off.
+    const hasQueuedTurn = (session.pendingMessages?.length || 0) > 0;
+    if (final || !hasQueuedTurn) {
+      if (session.typing) {
+        session.typing = false;
+        this.safeEmit(session.userId, "bot:typing", { on: false });
+      }
+    }
+
+    if (count) session.replies += 1;
     this.stats.repliesSent += 1;
     if (record) this.addHistory(session, "model", text);
     this.touchSession(session);
@@ -694,13 +849,20 @@ export class BotService {
     session.lastUserMessageAt = now;
     this.touchSession(session, now);
 
-    return this.enqueueMessage(session, text);
+    // Start the one-second typing timer as soon as the message is accepted.
+    // A message that arrives during an in-flight turn is queued; its own turn
+    // starts typing after the current reply.
+    if (!session.processing) {
+      this.scheduleTypingStart(session, now);
+    }
+
+    return this.enqueueMessage(session, text, now);
   }
 
   /** Adds one accepted message to the session queue and starts draining it. */
-  enqueueMessage(session, text) {
+  enqueueMessage(session, text, at = this.now()) {
     return new Promise((resolve) => {
-      session.pendingMessages.push({ text, resolve });
+      session.pendingMessages.push({ text, at, resolve });
 
       if (session.processing) return;
 
@@ -723,10 +885,18 @@ export class BotService {
       while (this.isCurrent(session) && session.pendingMessages.length > 0) {
         const batch = session.pendingMessages.splice(0);
         const text = batch.map((entry) => entry.text).join("\n");
+        const userMessageAt = batch.reduce(
+          (latest, entry) => Math.max(latest, entry.at ?? latest),
+          0
+        );
+        const turnStartedAt = this.now();
 
         let result;
         try {
-          result = await this.processTurn(session, text);
+          result = await this.processTurn(session, text, {
+            userMessageAt,
+            turnStartedAt,
+          });
         } catch {
           result = { status: "error" };
         }
@@ -739,41 +909,61 @@ export class BotService {
       // The session may have ended with messages still queued.
       const remaining = session.pendingMessages.splice(0);
       for (const entry of remaining) entry.resolve({ status: "discarded" });
+
+      // A turn abandoned by an unexpected error must not leave typing stuck on.
+      if (this.isCurrent(session) && session.typing) {
+        this.clearTypingTimer(session);
+        session.typing = false;
+        this.safeEmit(session.userId, "bot:typing", { on: false });
+      }
     }
   }
 
   /** Runs one coalesced user turn through safety checks and the provider. */
-  async processTurn(session, text) {
+  async processTurn(
+    session,
+    text,
+    { userMessageAt = this.now(), turnStartedAt = this.now() } = {}
+  ) {
     const id = session.userId;
 
-    // Reply cap: friendly goodbye, then end with reason "limit". Neither the
-    // triggering text nor the farewell becomes model history.
-    if (session.replies >= this.config.maxRepliesPerSession) {
-      const delivered = await this.deliver(session, LIMIT_FAREWELL, {
-        record: false,
-      });
-      if (delivered) this.endSession(id, "limit", session);
-      return { status: "limit" };
-    }
+    // Typing starts one second after the latest user message. The model call
+    // below runs concurrently with this timer.
+    this.beginTurnTyping(session, userMessageAt, turnStartedAt);
 
     // Crisis: fixed message, no model call, session stays open. The text must
-    // never reach the model through later history.
+    // never reach the model through later history. It does not count toward
+    // the reply cap and never triggers a closure.
     if (containsCrisisLanguage(text)) {
-      await this.deliver(session, CRISIS_REPLY, { record: false });
+      await this.deliver(session, CRISIS_REPLY, {
+        record: false,
+        count: false,
+      });
       return { status: "crisis" };
     }
 
-    // Profanity: fixed line, no model call. Local filter only.
+    // Profanity: fixed line, no model call. Local filter only. It does not
+    // count toward the reply cap and never triggers a closure.
     if (containsProfanity(text)) {
-      await this.deliver(session, PROFANITY_REPLY, { record: false });
+      await this.deliver(session, PROFANITY_REPLY, {
+        record: false,
+        count: false,
+      });
       return { status: "profanity" };
     }
 
     this.addHistory(session, "user", text);
 
+    const maxReplies = this.config.maxRepliesPerSession;
+    const remaining = maxReplies - session.replies;
+    // The next reply is the last allowed one; two replies remain before that.
+    const isClosing = remaining <= 1;
+    const isWindDown = remaining === 2;
+
     let replyText = null;
     let usedFallback = false;
     let failedModelCall = false;
+    let closingFallback = false;
 
     // Every provider open, or the global cap reached: skip the model and use a
     // neutral line. An all-open circuit still counts as a failed turn for the
@@ -789,8 +979,16 @@ export class BotService {
             text: entry.text.slice(0, HISTORY_MESSAGE_MAX_CHARS),
           }));
 
+        // Wind-down and closing instructions apply to this call only.
+        let systemPrompt = SYSTEM_PROMPT;
+        if (isClosing) {
+          systemPrompt = `${systemPrompt}\n\n${CLOSING_INSTRUCTION}`;
+        } else if (isWindDown) {
+          systemPrompt = `${systemPrompt}\n\n${WIND_DOWN_INSTRUCTION}`;
+        }
+
         replyText = await this.generateWithFailover({
-          systemPrompt: SYSTEM_PROMPT,
+          systemPrompt,
           history,
           historyLimit: this.config.historyLimit,
           intro: BOT_INTRO,
@@ -817,18 +1015,53 @@ export class BotService {
       const checked = prepareBotReply(replyText);
       this.logOutputCheck(checked);
 
-      if (checked.ok) {
+      // A closing reply must not ask a question, even when it passes the
+      // normal output checks.
+      if (checked.ok && !(isClosing && checked.text.includes("?"))) {
         replyText = checked.text;
       } else {
         // Never send a reply that failed the safety/output checks.
         replyText = null;
         usedFallback = true;
-        failedModelCall = true;
+        if (isClosing) {
+          closingFallback = true;
+        } else {
+          failedModelCall = true;
+        }
       }
     } else {
       if (!usedFallback) failedModelCall = true;
       replyText = null;
       usedFallback = true;
+      if (isClosing) closingFallback = true;
+    }
+
+    // Closing turn: deliver a closing line, then end the session. A failed or
+    // rejected model reply is replaced by a canned closure.
+    if (isClosing) {
+      if (!replyText) {
+        replyText = this.nextClosing(session);
+        closingFallback = true;
+        usedFallback = true;
+      }
+
+      // Canned closures and the triggering text are never stored.
+      if (closingFallback) this.removePendingUserHistory(session, text);
+
+      const delivered = await this.deliver(session, replyText, {
+        record: !closingFallback,
+        count: true,
+        final: true,
+      });
+      if (!delivered) return { status: "discarded" };
+
+      // Let the closing message sit for a moment before the session ends. A
+      // match or leave during this wait wins and the end becomes a no-op.
+      await this.sleep(CLOSING_END_DELAY_MS);
+      if (!this.isCurrent(session)) return { status: "discarded" };
+      this.endSession(id, "limit", session);
+
+      return { status: closingFallback ? "fallback" : "reply" };
     }
 
     // A fallback turn has no real model reply, so drop the pending user turn.
@@ -844,6 +1077,8 @@ export class BotService {
       if (session.failedModelCalls >= NAP_FAILURE_THRESHOLD) {
         const delivered = await this.deliver(session, NAP_REPLY, {
           record: false,
+          count: false,
+          final: true,
         });
         if (delivered) this.endSession(id, "limit", session);
         return { status: "nap" };
@@ -862,6 +1097,7 @@ export class BotService {
 
     const delivered = await this.deliver(session, replyText, {
       record: !usedFallback,
+      count: true,
     });
     if (!delivered) return { status: "discarded" };
 

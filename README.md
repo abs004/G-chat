@@ -208,7 +208,7 @@ npm run dev
 | `GROQ_API_KEY` | No | Groq API key. Groq is configured only when both this and `GROQ_MODEL` are set. |
 | `GROQ_MODEL` | No | Exact Groq model id, for example a current production model such as `openai/gpt-oss-120b`. Required for Groq (primary or fallback); no default. |
 | `BOT_OFFER_DELAY_SECONDS` | No | Seconds in the queue before the bot is offered; defaults to `20`. |
-| `BOT_MAX_REPLIES_PER_SESSION` | No | Maximum bot replies per session; defaults to `12`. |
+| `BOT_MAX_REPLIES_PER_SESSION` | No | Maximum counted conversational replies per session; defaults to `25`. Crisis and profanity replies do not count. Set `4` locally for a quick wind-down and closing test. |
 | `BOT_HISTORY_LIMIT` | No | Maximum conversation entries kept for model context; defaults to `24` (about 12 exchanges). The 500-character per-message cap still applies. |
 | `BOT_MAX_SESSIONS_PER_USER_PER_DAY` | No | Maximum bot sessions per user per Asia/Kolkata day; defaults to `5`. |
 | `BOT_MIN_MESSAGE_INTERVAL_MS` | No | Minimum gap between accepted bot messages; defaults to `1500`. |

@@ -10,12 +10,16 @@ import {
   BOT_INTRO,
   BotService,
   CIRCUIT_OPEN_MS,
+  CLOSING_END_DELAY_MS,
+  CLOSING_INSTRUCTION,
+  CLOSING_REPLIES,
   CRISIS_REPLY,
   FALLBACK_REPLIES,
   HISTORY_MESSAGE_MAX_CHARS,
-  LIMIT_FAREWELL,
   NAP_REPLY,
   PROFANITY_REPLY,
+  TYPING_START_DELAY_MS,
+  WIND_DOWN_INSTRUCTION,
   buildDisclosure,
   pickFallbackReply,
 } from "../src/bot/botService.js";
@@ -90,6 +94,7 @@ const makeService = (configOverrides = {}, providerOverrides = {}) => {
     emit: (userId, event, payload) =>
       events.push({ userId, event, payload }),
     typingDelay: () => 0,
+    typingStartDelayMs: 0,
     sleep: () => Promise.resolve(),
     random: () => 0,
     logger: { info() {}, warn() {} },
@@ -97,6 +102,43 @@ const makeService = (configOverrides = {}, providerOverrides = {}) => {
 
   return { service, provider, events };
 };
+
+// Keeps the real one-second typing start and real setTimeout-based sleep so
+// fake-timer tests can observe the indicator timing.
+const makeTimedService = (
+  configOverrides = {},
+  providerOverrides = {},
+  serviceOverrides = {}
+) => {
+  const events = [];
+  const provider = {
+    calls: 0,
+    async generateReply() {
+      provider.calls += 1;
+      return "sheri, continue";
+    },
+    ...providerOverrides,
+  };
+
+  const service = new BotService({
+    config: makeConfig(configOverrides),
+    provider,
+    emit: (userId, event, payload) =>
+      events.push({ userId, event, payload, at: Date.now() }),
+    random: () => 0,
+    logger: { info() {}, warn() {} },
+    ...serviceOverrides,
+  });
+
+  return { service, provider, events };
+};
+
+const typingEvents = (events, on = true) =>
+  events.filter(
+    (entry) => entry.event === "bot:typing" && entry.payload.on === on
+  );
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 const messages = (events) =>
   events.filter((entry) => entry.event === "bot:message");
@@ -349,7 +391,7 @@ test("profane input skips the model", async () => {
 });
 
 test("reply cap, daily session cap, global call cap and interval are enforced", async () => {
-  // Reply cap.
+  // Reply cap: the last allowed reply is the closing turn and ends the chat.
   {
     const { service, provider, events } = makeService({
       BOT_MAX_REPLIES_PER_SESSION: "2",
@@ -357,13 +399,13 @@ test("reply cap, daily session cap, global call cap and interval are enforced", 
     service.startSession("cap-user");
     assert.equal((await service.handleUserMessage("cap-user", "one")).status, "reply");
     assert.equal((await service.handleUserMessage("cap-user", "two")).status, "reply");
-    assert.equal(
-      (await service.handleUserMessage("cap-user", "three")).status,
-      "limit"
-    );
     assert.equal(provider.calls, 2);
     assert.ok(ended(events).some((entry) => entry.payload.reason === "limit"));
     assert.equal(service.sessions.has("cap-user"), false);
+    assert.equal(
+      (await service.handleUserMessage("cap-user", "three")).status,
+      "no-session"
+    );
   }
 
   // Daily session cap.
@@ -457,43 +499,360 @@ test("safety helpers catch crisis, blocked phrases, markdown and length", () => 
   assert.equal(prepareBotReply("dead app").ok, false);
 });
 
-test("a match during the typing delay also discards the reply", async () => {
-  let releaseSleep;
-  let sleepStarted;
-  const sleeping = new Promise((resolve) => {
-    sleepStarted = resolve;
-  });
+test("typing starts one second after the user message and a fast reply waits for the typing delay", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const { service, events } = makeTimedService(
+      {},
+      { generateReply: async () => "hello" },
+      { typingDelay: () => 500 }
+    );
+    service.startSession("typing-start-user");
+    const pending = service.handleUserMessage("typing-start-user", "hi");
 
-  const events = [];
-  const service = new BotService({
-    config: makeConfig(),
-    provider: { async generateReply() { return "this must be discarded"; } },
-    emit: (userId, event, payload) =>
-      events.push({ userId, event, payload }),
-    typingDelay: () => 1000,
-    sleep: () => {
-      sleepStarted();
-      return new Promise((resolve) => {
-        releaseSleep = resolve;
-      });
-    },
-    random: () => 0,
-    logger: { info() {}, warn() {} },
-  });
+    await flush();
+    t.mock.timers.tick(999);
+    assert.equal(typingEvents(events).length, 0, "typing must not start early");
+    assert.equal(messages(events).length, 0);
 
-  service.startSession("typing-user");
-  const pending = service.handleUserMessage("typing-user", "hello");
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(typingEvents(events).length, 1);
+    const startedAt = typingEvents(events)[0].at;
+    assert.equal(startedAt, TYPING_START_DELAY_MS);
 
-  await sleeping;
-  assert.ok(events.some((e) => e.event === "bot:typing" && e.payload.on === true));
+    t.mock.timers.tick(499);
+    assert.equal(messages(events).length, 0, "reply waits for the typing delay");
+    t.mock.timers.tick(1);
+    await pending;
 
-  service.handleMatched("typing-user");
-  releaseSleep();
+    assert.equal(messages(events).length, 1);
+    assert.equal(messages(events)[0].at - startedAt, 500);
+    assert.equal(typingEvents(events, false).length, 1);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
 
-  const result = await pending;
-  assert.equal(result.status, "discarded");
-  assert.equal(messages(events).length, 0);
-  assert.ok(ended(events).some((entry) => entry.payload.reason === "match"));
+test("a slow model reply keeps typing on until delivery with no duplicate typing-on", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const { service, events } = makeTimedService(
+      {},
+      {
+        generateReply: () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve("slow reply"), 2000)
+          ),
+      },
+      { typingDelay: () => 500 }
+    );
+    service.startSession("slow-typing-user");
+    const pending = service.handleUserMessage("slow-typing-user", "hi");
+
+    await flush();
+    t.mock.timers.tick(TYPING_START_DELAY_MS);
+    await flush();
+    assert.equal(typingEvents(events).length, 1);
+    assert.equal(messages(events).length, 0);
+
+    t.mock.timers.tick(999); // t=1999, the model is still running
+    await flush();
+    assert.equal(typingEvents(events).length, 1, "no duplicate typing-on");
+    assert.equal(typingEvents(events, false).length, 0, "typing stays on");
+    assert.equal(messages(events).length, 0);
+
+    t.mock.timers.tick(1); // the model resolves at t=2000
+    await pending;
+
+    assert.equal(typingEvents(events).length, 1);
+    assert.equal(messages(events).length, 1);
+    assert.equal(messages(events)[0].at, 2000);
+    assert.equal(typingEvents(events, false).length, 1);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test("queued messages keep the typing indicator continuous across the batch", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    let releaseFirst;
+    let firstStarted;
+    const firstStartedPromise = new Promise((resolve) => {
+      firstStarted = resolve;
+    });
+    let calls = 0;
+
+    const { service, events } = makeTimedService(
+      {},
+      {
+        generateReply: async () => {
+          calls += 1;
+          if (calls === 1) {
+            firstStarted();
+            await new Promise((resolve) => {
+              releaseFirst = resolve;
+            });
+            return "first reply";
+          }
+          return "second reply";
+        },
+      },
+      { typingDelay: () => 0 }
+    );
+
+    service.startSession("queued-typing-user");
+    const first = service.handleUserMessage("queued-typing-user", "one");
+    await flush();
+    t.mock.timers.tick(TYPING_START_DELAY_MS);
+    await flush();
+    assert.equal(typingEvents(events).length, 1);
+
+    // The second message arrives while the first reply is still in progress.
+    const second = service.handleUserMessage("queued-typing-user", "two");
+    await firstStartedPromise;
+    t.mock.timers.tick(500);
+    assert.equal(typingEvents(events, false).length, 0);
+
+    releaseFirst();
+    await flush();
+
+    // The first message was delivered, but typing stays on for the queued turn.
+    assert.equal(messages(events).length, 1);
+    assert.equal(typingEvents(events, false).length, 0);
+    assert.equal(typingEvents(events).length, 1);
+
+    // The queued turn starts at max(second message + 1s, now) = t=2000.
+    t.mock.timers.tick(499);
+    await flush();
+    assert.equal(messages(events).length, 1);
+    t.mock.timers.tick(1);
+    await Promise.all([first, second]);
+
+    assert.equal(messages(events).length, 2);
+    assert.equal(typingEvents(events).length, 1);
+    assert.equal(typingEvents(events, false).length, 1);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test("crisis and profanity replies do not count toward the cap and never close the chat", async () => {
+  const { service, events } = makeService({ BOT_MAX_REPLIES_PER_SESSION: "1" });
+  service.startSession("safety-cap-user");
+
+  assert.equal(
+    (await service.handleUserMessage("safety-cap-user", "I want to die")).status,
+    "crisis"
+  );
+  assert.equal(
+    (await service.handleUserMessage("safety-cap-user", "fuck this")).status,
+    "profanity"
+  );
+
+  const session = service.sessions.get("safety-cap-user");
+  assert.equal(session.replies, 0);
+  assert.equal(session.ended, false);
+  assert.equal(ended(events).length, 0);
+  assert.equal(messages(events).length, 2);
+  assert.equal(messages(events)[0].payload.text, CRISIS_REPLY);
+  assert.equal(messages(events)[1].payload.text, PROFANITY_REPLY);
+});
+
+test("wind-down text is added exactly when two replies remain", async () => {
+  const prompts = [];
+  const { service } = makeService(
+    { BOT_MAX_REPLIES_PER_SESSION: "4" },
+    {
+      generateReply: async ({ systemPrompt }) => {
+        prompts.push(systemPrompt);
+        return `reply ${prompts.length}`;
+      },
+    }
+  );
+
+  service.startSession("winddown-user");
+  for (let turn = 1; turn <= 3; turn += 1) {
+    assert.equal(
+      (await service.handleUserMessage("winddown-user", `message ${turn}`))
+        .status,
+      "reply"
+    );
+  }
+
+  assert.equal(prompts.length, 3);
+  assert.equal(prompts[0].includes(WIND_DOWN_INSTRUCTION), false);
+  assert.equal(prompts[1].includes(WIND_DOWN_INSTRUCTION), false);
+  assert.equal(prompts[2].includes(WIND_DOWN_INSTRUCTION), true);
+  assert.equal(prompts[2].includes(CLOSING_INSTRUCTION), false);
+  assert.equal(service.sessions.has("winddown-user"), true);
+});
+
+test("the final turn uses the closing instruction and ends about 1.5s after the closing reply", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const prompts = [];
+    const { service, events } = makeTimedService(
+      { BOT_MAX_REPLIES_PER_SESSION: "2" },
+      {
+        generateReply: async ({ systemPrompt }) => {
+          prompts.push(systemPrompt);
+          return `reply ${prompts.length}`;
+        },
+      },
+      { typingDelay: () => 0 }
+    );
+    service.startSession("closing-user");
+
+    const first = service.handleUserMessage("closing-user", "one");
+    await flush();
+    t.mock.timers.tick(TYPING_START_DELAY_MS);
+    await first;
+
+    assert.equal(prompts[0].includes(WIND_DOWN_INSTRUCTION), true);
+    assert.equal(prompts[0].includes(CLOSING_INSTRUCTION), false);
+    assert.equal(ended(events).length, 0);
+
+    const second = service.handleUserMessage("closing-user", "two");
+    await flush();
+    t.mock.timers.tick(TYPING_START_DELAY_MS);
+    await flush();
+
+    assert.equal(prompts[1].includes(CLOSING_INSTRUCTION), true);
+    assert.equal(messages(events).length, 2);
+    assert.equal(messages(events)[1].payload.text, "reply 2");
+    assert.equal(ended(events).length, 0, "the session stays open briefly");
+
+    t.mock.timers.tick(CLOSING_END_DELAY_MS - 1);
+    await flush();
+    assert.equal(ended(events).length, 0);
+    t.mock.timers.tick(1);
+    await second;
+
+    assert.equal(ended(events).length, 1);
+    assert.equal(ended(events)[0].payload.reason, "limit");
+    assert.equal(service.sessions.has("closing-user"), false);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test("a failed or question-mark closing reply falls back to botClosingReplies.json", async () => {
+  // Model failure on the closing turn.
+  {
+    let calls = 0;
+    const { service, events } = makeService(
+      { BOT_MAX_REPLIES_PER_SESSION: "2" },
+      {
+        generateReply: async () => {
+          calls += 1;
+          if (calls === 1) return "first reply";
+          throw new Error("boom");
+        },
+      }
+    );
+    service.startSession("closing-fail-user");
+    assert.equal(
+      (await service.handleUserMessage("closing-fail-user", "one")).status,
+      "reply"
+    );
+
+    const session = service.sessions.get("closing-fail-user");
+    const result = await service.handleUserMessage("closing-fail-user", "two");
+
+    assert.equal(result.status, "fallback");
+    const closing = messages(events).at(-1).payload.text;
+    assert.ok(CLOSING_REPLIES.includes(closing));
+    assert.equal(service.sessions.has("closing-fail-user"), false);
+    assert.equal(
+      session.history.some((entry) => CLOSING_REPLIES.includes(entry.text)),
+      false
+    );
+  }
+
+  // A question mark is rejected even when the normal output checks pass.
+  {
+    let calls = 0;
+    const { service, events } = makeService(
+      { BOT_MAX_REPLIES_PER_SESSION: "2" },
+      {
+        generateReply: async () => {
+          calls += 1;
+          if (calls === 1) return "first reply";
+          return "sheri, pokatte?";
+        },
+      }
+    );
+    service.startSession("closing-question-user");
+    await service.handleUserMessage("closing-question-user", "one");
+    const result = await service.handleUserMessage(
+      "closing-question-user",
+      "two"
+    );
+
+    assert.equal(result.status, "fallback");
+    const closing = messages(events).at(-1).payload.text;
+    assert.ok(CLOSING_REPLIES.includes(closing));
+    assert.equal(closing.includes("?"), false);
+    assert.equal(service.sessions.has("closing-question-user"), false);
+  }
+});
+
+test("a match during typing or during the closing turn discards cleanly", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    // Match before the typing timer fires.
+    {
+      const { service, events } = makeTimedService(
+        {},
+        { generateReply: async () => "must not be sent" },
+        { typingDelay: () => 0 }
+      );
+      service.startSession("match-typing-user");
+      const pending = service.handleUserMessage("match-typing-user", "hi");
+      await flush();
+
+      t.mock.timers.tick(500);
+      service.handleMatched("match-typing-user");
+      t.mock.timers.tick(TYPING_START_DELAY_MS);
+
+      const result = await pending;
+      assert.equal(result.status, "discarded");
+      assert.equal(messages(events).length, 0);
+      assert.equal(typingEvents(events).length, 0);
+      assert.equal(ended(events).length, 1);
+      assert.equal(ended(events)[0].payload.reason, "match");
+    }
+
+    // Match while the closing reply is waiting to end the session.
+    {
+      const { service, events } = makeTimedService(
+        { BOT_MAX_REPLIES_PER_SESSION: "1" },
+        { generateReply: async () => "sheri, njan break edukkunnu" },
+        { typingDelay: () => 0 }
+      );
+      service.startSession("match-closing-user");
+      const pending = service.handleUserMessage("match-closing-user", "hi");
+      await flush();
+      t.mock.timers.tick(TYPING_START_DELAY_MS);
+      await flush();
+
+      assert.equal(messages(events).length, 1);
+      assert.equal(ended(events).length, 0);
+
+      service.handleMatched("match-closing-user");
+      t.mock.timers.tick(CLOSING_END_DELAY_MS);
+      const result = await pending;
+
+      assert.equal(result.status, "discarded");
+      assert.equal(ended(events).length, 1);
+      assert.equal(ended(events)[0].payload.reason, "match");
+      assert.equal(service.sessions.has("match-closing-user"), false);
+    }
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test("daily counters use the Asia/Kolkata date", () => {
@@ -1164,7 +1523,7 @@ test("messages sent during an in-flight reply become one user turn", async () =>
   assert.equal(userTurns[0].text, "hello\nworld");
 });
 
-test("crisis, profanity and farewell replies leave history unchanged", async () => {
+test("crisis and profanity replies leave history unchanged", async () => {
   const histories = [];
   const { service } = makeService(
     {},
@@ -1198,24 +1557,6 @@ test("crisis, profanity and farewell replies leave history unchanged", async () 
     lastHistory.some((entry) => entry.text.includes("fuck this")),
     false
   );
-
-  // Farewell: neither the triggering text nor the farewell is recorded.
-  const { service: limitService, events: limitEvents } = makeService({
-    BOT_MAX_REPLIES_PER_SESSION: "1",
-  });
-  limitService.startSession("farewell-user");
-  await limitService.handleUserMessage("farewell-user", "hello");
-  const limitSession = limitService.sessions.get("farewell-user");
-  const beforeLimit = limitSession.history.map((entry) => ({ ...entry }));
-
-  await limitService.handleUserMessage("farewell-user", "one more");
-  assert.ok(
-    messages(limitEvents).some(
-      (entry) => entry.payload.text === LIMIT_FAREWELL
-    )
-  );
-  assert.deepEqual(limitSession.history, beforeLimit);
-  assert.equal(limitService.sessions.has("farewell-user"), false);
 });
 
 test("history roles stay real and alternate after a failed provider call", async () => {
@@ -1442,6 +1783,7 @@ test("timeout and output defaults match the documented values", () => {
   assert.equal(defaults.maxOutputTokens, 1024);
   assert.equal(defaults.thinkingLevel, "minimal");
   assert.equal(defaults.historyLimit, 24);
+  assert.equal(defaults.maxRepliesPerSession, 25);
   assert.equal(defaults.fallbackModel, "");
   assert.equal(defaults.fallbackProvider, "");
   assert.equal(defaults.groqApiKey, "");
@@ -2127,6 +2469,7 @@ test("no API key or user message text appears in provider or service logs", asyn
     emit: (userId, event, payload) =>
       events.push({ userId, event, payload }),
     typingDelay: () => 0,
+    typingStartDelayMs: 0,
     sleep: () => Promise.resolve(),
     random: () => 0,
     logger,
@@ -2139,6 +2482,22 @@ test("no API key or user message text appears in provider or service logs", asyn
   const serialized = JSON.stringify(logs);
   assert.equal(serialized.includes("groq-super-secret"), false);
   assert.equal(serialized.includes("TOP_SECRET_USER_TEXT"), false);
+});
+
+test("closing replies are short, unique, never questions and never mention nobody coming", () => {
+  assert.ok(CLOSING_REPLIES.length >= 8);
+  assert.equal(new Set(CLOSING_REPLIES).size, CLOSING_REPLIES.length);
+
+  for (const line of CLOSING_REPLIES) {
+    assert.equal(line.includes("?"), false, `unexpected question: ${line}`);
+    assert.equal(line.length <= 120, true, `too long: ${line}`);
+    assert.equal(containsBlockedPhrase(line), false, `blocked: ${line}`);
+    assert.equal(
+      /aarum varilla|nobody|no one/i.test(line),
+      false,
+      `nobody talk: ${line}`
+    );
+  }
 });
 
 test("fallback replies are short, neutral, unique and never questions", () => {
