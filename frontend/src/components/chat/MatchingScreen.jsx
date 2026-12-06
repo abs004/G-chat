@@ -36,11 +36,13 @@ const MatchingScreen = ({
   botMessages = [],
   botTyping = false,
   botReplyCount = 0,
+  botEnded = false,
   botNotice = "",
   onBotStart,
   onBotDismiss,
   onBotSend,
   onBotLeave,
+  onBotBackToWaiting,
   userId,
 }) => {
   const canPlay = typeof onGameOpenChange === "function";
@@ -92,10 +94,12 @@ const MatchingScreen = ({
           messages={botMessages}
           botTyping={botTyping}
           replyCount={botReplyCount}
+          ended={botEnded}
           userId={userId}
           onSend={onBotSend}
           onLeave={onBotLeave}
           onOpenGame={canPlay ? () => onGameOpenChange(true) : undefined}
+          onBackToWaiting={onBotBackToWaiting}
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center">

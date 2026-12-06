@@ -202,11 +202,16 @@ export default function Chat() {
   const [showBotMatchToast, setShowBotMatchToast] = useState(false);
 
   useEffect(() => {
-    if (bot.endedReason !== "match") return undefined;
+    // "match" is the normal bot interruption. A real match that arrives while
+    // the signed-off transcript is still showing ("limit") gets the same toast.
+    const isMatch = bot.endedReason === "match";
+    const isMatchAfterLimit = bot.endedReason === "limit" && Boolean(conversationId);
+    if (!isMatch && !isMatchAfterLimit) return undefined;
+
     setShowBotMatchToast(true);
     const timer = setTimeout(() => setShowBotMatchToast(false), 3000);
     return () => clearTimeout(timer);
-  }, [bot.endedReason]);
+  }, [bot.endedReason, conversationId]);
 
   const navigate = useNavigate();
   const { authenticatedFetch } = useAuth();
@@ -334,6 +339,7 @@ export default function Chat() {
           botMessages={bot.messages}
           botTyping={bot.botTyping}
           botReplyCount={bot.replyCount}
+          botEnded={bot.endedReason === "limit" && Boolean(bot.session)}
           botNotice={
             bot.limitNotice
               ? "Umesh needs a break. You're still in the queue."
@@ -343,6 +349,7 @@ export default function Chat() {
           onBotDismiss={bot.dismissOffer}
           onBotSend={bot.send}
           onBotLeave={bot.leave}
+          onBotBackToWaiting={bot.backToWaiting}
           userId={userId}
         />
         {showBotMatchToast && <BotMatchToast />}

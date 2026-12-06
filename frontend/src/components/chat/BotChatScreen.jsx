@@ -18,9 +18,11 @@ const BotChatScreen = ({
   botTyping,
   replyCount = 0,
   userId,
+  ended = false,
   onSend,
   onLeave,
   onOpenGame,
+  onBackToWaiting,
 }) => {
   const [input, setInput] = useState("");
 
@@ -28,7 +30,7 @@ const BotChatScreen = ({
   const maxReplies = Number(session?.maxReplies) || 0;
   const remaining =
     maxReplies > 0 ? Math.max(0, maxReplies - replyCount) : null;
-  const showLimitHint = remaining !== null && remaining <= 3;
+  const showLimitHint = !ended && remaining !== null && remaining <= 3;
 
   // MessageList/MessageBubble already understand this shape; no bot document
   // is ever created and no extra fields are persisted.
@@ -49,6 +51,7 @@ const BotChatScreen = ({
   };
 
   const handleSend = () => {
+    if (ended) return;
     const text = input.trim();
     if (!text) return;
     const sent = onSend?.(text);
@@ -80,8 +83,12 @@ const BotChatScreen = ({
               </span>
             </div>
             <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#6B7280]">
-              <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-              Still matching...
+              <span
+                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  ended ? "bg-[#6B7280]" : "animate-pulse bg-emerald-500"
+                }`}
+              />
+              {ended ? "Signed off" : "Still matching..."}
             </p>
           </div>
         </div>
@@ -131,36 +138,58 @@ const BotChatScreen = ({
         {latestBotMessage}
       </div>
 
-      {/* Fixed-height slot so the typing indicator cannot shift the input. */}
-      <div className="flex min-h-[32px] shrink-0 items-center px-3 pb-2 sm:px-6">
-        {botTyping ? (
-          <div className="flex items-center gap-2 text-sm font-medium text-emerald-500/80">
-            <span>{name} is typing</span>
-            <div className="flex gap-1" aria-hidden="true">
-              <span
-                className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500/80"
-                style={{ animationDelay: "0ms" }}
-              />
-              <span
-                className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500/80"
-                style={{ animationDelay: "150ms" }}
-              />
-              <span
-                className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500/80"
-                style={{ animationDelay: "300ms" }}
-              />
-            </div>
-          </div>
-        ) : showLimitHint ? (
-          <p className="text-xs text-[#9CA3AF]" role="status">
-            {remaining > 0
-              ? `${name} has ${remaining} ${
-                  remaining === 1 ? "reply" : "replies"
-                } left in this chat.`
-              : `${name} will wrap up this chat after your next message.`}
+      {ended ? (
+        // The ended state replaces the typing slot, so the input does not move
+        // when the chat closes. The note is announced once when it appears.
+        <div className="shrink-0 border-t border-white/[0.06] px-3 pb-3 pt-3 sm:px-6">
+          <p
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs leading-relaxed text-[#9CA3AF]"
+          >
+            {name} has signed off. You&apos;re still in the queue, and
+            you&apos;ll be connected automatically when a real student joins.
           </p>
-        ) : null}
-      </div>
+          <button
+            type="button"
+            onClick={onBackToWaiting}
+            className="mt-2 flex min-h-[44px] w-full items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-xs font-semibold text-emerald-400 transition-colors duration-200 hover:bg-emerald-500/20"
+          >
+            Back to waiting
+          </button>
+        </div>
+      ) : (
+        // Fixed-height slot so the typing indicator cannot shift the input.
+        <div className="flex min-h-[32px] shrink-0 items-center px-3 pb-2 sm:px-6">
+          {botTyping ? (
+            <div className="flex items-center gap-2 text-sm font-medium text-emerald-500/80">
+              <span>{name} is typing</span>
+              <div className="flex gap-1" aria-hidden="true">
+                <span
+                  className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500/80"
+                  style={{ animationDelay: "0ms" }}
+                />
+                <span
+                  className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500/80"
+                  style={{ animationDelay: "150ms" }}
+                />
+                <span
+                  className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-500/80"
+                  style={{ animationDelay: "300ms" }}
+                />
+              </div>
+            </div>
+          ) : showLimitHint ? (
+            <p className="text-xs text-[#9CA3AF]" role="status">
+              {remaining > 0
+                ? `${name} has ${remaining} ${
+                    remaining === 1 ? "reply" : "replies"
+                  } left in this chat.`
+                : `${name} will wrap up this chat after your next message.`}
+            </p>
+          ) : null}
+        </div>
+      )}
 
       <ChatInputBar
         botMode
@@ -168,7 +197,7 @@ const BotChatScreen = ({
         onInputChange={handleChange}
         onKeyDown={handleKeyDown}
         onSend={handleSend}
-        isActive
+        isActive={!ended}
         localEnded={false}
       />
     </div>

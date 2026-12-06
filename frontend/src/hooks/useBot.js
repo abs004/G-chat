@@ -157,20 +157,28 @@ const useBot = ({ waiting = false } = {}) => {
       const reason =
         typeof payload.reason === "string" ? payload.reason : "error";
 
+      // The server session is gone for every reason, so sending is closed even
+      // while a "limit" transcript is still on screen.
       sessionRef.current = null;
-      setSession(null);
-      setMessages([]);
       setBotTyping(false);
-      setReplyCount(0);
       setOffer(null);
       setEndedReason(reason);
 
       if (reason === "limit") {
-        // Do not offer the bot again during this same queue wait.
+        // Keep the transcript and the closing message visible. The ended chat
+        // screen shows a note and a "Back to waiting" button; it must not
+        // auto-return. Do not offer the bot again during this queue wait.
         dismissedRef.current = true;
         setDismissed(true);
         setLimitNotice(true);
+        return;
       }
+
+      // "match" switches straight to the real chat; every other reason returns
+      // to the plain waiting screen quietly.
+      setSession(null);
+      setMessages([]);
+      setReplyCount(0);
     };
 
     const onDisconnect = () => {
@@ -287,6 +295,16 @@ const useBot = ({ waiting = false } = {}) => {
     setOffer(null);
   }, []);
 
+  // Leaves the ended transcript for the plain waiting screen without leaving
+  // the queue. The bot stays dismissed for the rest of this queue wait.
+  const backToWaiting = useCallback(() => {
+    dismissedRef.current = true;
+    setDismissed(true);
+    setOffer(null);
+    dropActiveSession();
+    setEndedReason(null);
+  }, [dropActiveSession]);
+
   return {
     // Offer (only meaningful while the user is still in the queue)
     offerAvailable: waiting ? offer : null,
@@ -303,6 +321,7 @@ const useBot = ({ waiting = false } = {}) => {
     send,
     leave,
     dismissOffer,
+    backToWaiting,
   };
 };
 
