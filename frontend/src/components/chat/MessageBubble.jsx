@@ -1,7 +1,7 @@
-import { useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
-import { CornerDownLeft, Trash2 } from "lucide-react";
+import { CornerDownLeft, ShieldAlert, Trash2 } from "lucide-react";
 import { ALLOWED_REACTIONS, reactionLabel } from "../../constants/reactions.js";
 import BotAvatar from "./BotAvatar.jsx";
 
@@ -17,7 +17,13 @@ const groupReactions = (reactions) => {
     if (!emoji) continue;
 
     const group = groups.get(emoji) || { emoji, count: 0, mine: false };
-    group.count += 1;
+    // Campus Thread sends aggregated counts; 1v1 sends one entry per reactor.
+    // Support both so the same chip component serves each surface.
+    const increment =
+      Number.isFinite(Number(reaction.count)) && Number(reaction.count) > 0
+        ? Number(reaction.count)
+        : 1;
+    group.count += increment;
     if (reaction.mine) group.mine = true;
     groups.set(emoji, group);
   }
@@ -64,9 +70,45 @@ const ReactionChips = ({ message, onReact, align = "start" }) => {
   );
 };
 
-/** The six quick reactions at the top of the action sheet (44px targets). */
-const QuickReactions = ({ myReaction, onPick }) => (
-  <div role="group" aria-label="React to message" className="grid grid-cols-6 gap-1.5">
+/** One row/button inside the shared action sheet or the thread context menu. */
+const ActionMenuButton = ({ action, compact = false }) => {
+  const tone =
+    action.tone === "danger"
+      ? compact
+        ? "text-red-400 hover:bg-red-500/10"
+        : "bg-red-500/10 hover:bg-red-500/20 text-red-400"
+      : compact
+        ? "text-[#E5E7EB] hover:bg-white/[0.06]"
+        : "bg-white/[0.05] hover:bg-white/[0.08] text-white";
+
+  return (
+    <button
+      type="button"
+      role={compact ? "menuitem" : undefined}
+      onClick={action.onSelect}
+      className={
+        compact
+          ? `flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors border-none cursor-pointer ${tone}`
+          : `w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer ${tone}`
+      }
+    >
+      {compact && action.icon}
+      <span>{action.label}</span>
+    </button>
+  );
+};
+
+/**
+ * The six quick reactions at the top of the action sheet (44px targets).
+ * Compact mode is used inside the narrower desktop context menu, where three
+ * columns fit without shrinking the targets too far below 44px.
+ */
+const QuickReactions = ({ myReaction, onPick, compact = false }) => (
+  <div
+    role="group"
+    aria-label="React to message"
+    className={`grid gap-1.5 ${compact ? "grid-cols-3" : "grid-cols-6"}`}
+  >
     {ALLOWED_REACTIONS.map((emoji) => {
       const active = myReaction === emoji;
 
@@ -81,7 +123,9 @@ const QuickReactions = ({ myReaction, onPick }) => (
               ? `Remove ${reactionLabel(emoji)} reaction`
               : `React with ${reactionLabel(emoji)}`
           }
-          className={`flex h-11 min-w-0 items-center justify-center rounded-xl border text-xl transition-colors cursor-pointer ${
+          className={`flex min-w-0 items-center justify-center rounded-xl border text-xl transition-colors cursor-pointer ${
+            compact ? "h-10" : "h-11"
+          } ${
             active
               ? "border-emerald-500/50 bg-emerald-500/20"
               : "border-white/[0.08] bg-white/[0.05] hover:bg-white/[0.09]"
@@ -132,7 +176,26 @@ const GifContent = ({ gif }) => {
  * - Desktop: shows a reply button on hover
  * - Mobile: swipe right to trigger reply
  */
-const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partnerAvatarOptions, partnerNickname, onReply, unsendMessage, onReact, botMode = false }) => {
+const MessageBubble = ({
+  message,
+  isOwn,
+  showNickname,
+  partnerAvatarSeed,
+  partnerAvatarOptions,
+  partnerNickname,
+  onReply,
+  unsendMessage,
+  onReact,
+  botMode = false,
+  // Thread-only additions. The 1v1 chat leaves these at their defaults so its
+  // long-press sheet and hover controls keep working exactly as before.
+  onOpenProfile = null,
+  menuActions = null,
+  actionMenuLayout = "sheet",
+  keyboardMenu = false,
+  disableTextSelection = false,
+  unsendLabel = "Delete",
+}) => {
   const { avatarSeed, avatarOptions } = useAuth();
   const formatTime = (dateStr) =>
     new Date(dateStr).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -178,38 +241,234 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
     touchStartY.current = null;
   };
 
-  // ── Long press state (Mobile Action Sheet) ──────────────────────────────────
-  const [showActionSheet, setShowActionSheet] = useState(false);
-  const pressTimer = useRef(null);
+  // ── Moderation state and menu gating ────────────────────────────────────────
+  // Moderator-removed messages are rendered from server-shaped data. Regular
+  // users receive no content at all (placeholder only); admins receive the
+  // original body plus a dimmed evidence badge.
+  const isModerated = message.moderated === true;
+  const showRemovedPlaceholder = isModerated && message.adminView !== true;
+  const showRemovedOriginal = isModerated && message.adminView === true;
+  const interactionsDisabled = botMode || isModerated;
 
-  const handleTouchStart = (e) => {
-    onTouchStart(e);
-    // Long-press opens the actions sheet for both own and received messages,
-    // so either side can add a reaction.
-    pressTimer.current = setTimeout(() => {
-      setShowActionSheet(true);
-    }, 500);
-  };
-
-  const handleTouchMove = (e) => {
-    onTouchMove(e);
-    if (pressTimer.current) clearTimeout(pressTimer.current);
-  };
-
-  const handleTouchEnd = (e) => {
-    onTouchEnd(e);
-    if (pressTimer.current) clearTimeout(pressTimer.current);
-  };
-
-  const handleContextMenu = (e) => {
-    e.preventDefault();
-    setShowActionSheet(true);
-  };
-
+  // Thread menus are opt-in. The same sheet is reused, but on desktop it is
+  // rendered as a cursor-positioned menu instead of the 1v1 bottom sheet.
+  const canOpenMenu = !botMode && !isModerated;
+  const contextMenuEnabled = !botMode && (canOpenMenu || disableTextSelection);
   const myReaction =
     (Array.isArray(message.reactions) ? message.reactions : []).find(
       (reaction) => reaction?.mine
     )?.emoji || null;
+
+  // ── Long press / context menu state ─────────────────────────────────────────
+  const [showActionSheet, setShowActionSheet] = useState(false);
+  const [menuPoint, setMenuPoint] = useState(null);
+  const [menuPosition, setMenuPosition] = useState(null);
+  const pressTimer = useRef(null);
+  const menuRef = useRef(null);
+
+  const clearPressTimer = () => {
+    if (pressTimer.current) {
+      clearTimeout(pressTimer.current);
+      pressTimer.current = null;
+    }
+  };
+
+  const openActionMenu = (point = null) => {
+    setMenuPoint(point);
+    setMenuPosition(point);
+    setShowActionSheet(true);
+  };
+
+  const closeActionMenu = () => setShowActionSheet(false);
+
+  const handleTouchStart = (e) => {
+    // Swipe-to-reply stays available for normal messages, but not on the
+    // moderator placeholder.
+    if (!botMode && !isModerated) onTouchStart(e);
+    if (!canOpenMenu) return;
+    // Interactive controls (avatar, nickname, reaction chips, links, inputs)
+    // keep their normal tap behaviour instead of starting a long press.
+    if (
+      disableTextSelection &&
+      e.target?.closest?.(
+        "button, a, input, textarea, select, [role='button']"
+      )
+    ) {
+      return;
+    }
+
+    clearPressTimer();
+    pressTimer.current = setTimeout(() => {
+      pressTimer.current = null;
+      openActionMenu(null);
+    }, 500);
+  };
+
+  const handleTouchMove = (e) => {
+    if (!botMode && !isModerated) onTouchMove(e);
+    // Any finger movement cancels the long-press, so list scrolling wins.
+    clearPressTimer();
+  };
+
+  const handleTouchEnd = (e) => {
+    if (!botMode && !isModerated) onTouchEnd(e);
+    clearPressTimer();
+  };
+
+  const handleContextMenu = (e) => {
+    // Suppress the browser menu only on the bubble. Thread menus open at the
+    // cursor; the 1v1 sheet keeps its existing bottom-sheet behaviour.
+    e.preventDefault();
+    if (!canOpenMenu) return;
+    openActionMenu(
+      actionMenuLayout === "context"
+        ? { x: e.clientX, y: e.clientY }
+        : null
+    );
+  };
+
+  const handleBubbleKeyDown = (e) => {
+    if (!keyboardMenu || !canOpenMenu) return;
+    const wantsMenu =
+      e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey);
+    if (!wantsMenu) return;
+
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    openActionMenu(
+      actionMenuLayout === "context"
+        ? {
+            x: rect.left + Math.min(rect.width, 48),
+            y: rect.bottom - 4,
+          }
+        : null
+    );
+  };
+
+  const handleOpenProfile = (event) => {
+    if (!onOpenProfile) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const hasPointer = Boolean(event.clientX || event.clientY);
+    onOpenProfile(
+      message,
+      hasPointer
+        ? { x: event.clientX, y: event.clientY }
+        : { x: rect.left, y: rect.bottom }
+    );
+  };
+
+  const useContextPosition =
+    actionMenuLayout === "context" &&
+    Boolean(menuPoint) &&
+    typeof window !== "undefined" &&
+    window.matchMedia("(min-width: 768px)").matches;
+  const extraMenuActions = Array.isArray(menuActions) ? menuActions : [];
+  const messageRootStyle = disableTextSelection
+    ? {
+        WebkitTouchCallout: "none",
+        WebkitUserSelect: "none",
+        userSelect: "none",
+      }
+    : undefined;
+
+  // A long press must never leave a timer behind after the row unmounts.
+  useEffect(
+    () => () => {
+      if (pressTimer.current) clearTimeout(pressTimer.current);
+    },
+    []
+  );
+
+  // Close the menu on Escape or any scroll outside the menu itself.
+  useEffect(() => {
+    if (!showActionSheet) return;
+
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setShowActionSheet(false);
+    };
+    const onScroll = (event) => {
+      if (
+        menuRef.current &&
+        event.target instanceof Node &&
+        menuRef.current.contains(event.target)
+      ) {
+        return;
+      }
+      setShowActionSheet(false);
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [showActionSheet]);
+
+  // Keep the desktop menu inside the viewport and move focus into it so the
+  // keyboard shortcut path is immediately usable.
+  useLayoutEffect(() => {
+    if (!showActionSheet || !menuRef.current) return;
+
+    if (useContextPosition && menuPoint) {
+      const rect = menuRef.current.getBoundingClientRect();
+      const margin = 8;
+      const left = Math.max(
+        margin,
+        Math.min(menuPoint.x, window.innerWidth - rect.width - margin)
+      );
+      const top = Math.max(
+        margin,
+        Math.min(menuPoint.y, window.innerHeight - rect.height - margin)
+      );
+      setMenuPosition({ x: left, y: top });
+    }
+
+    menuRef.current.focus({ preventScroll: true });
+  }, [showActionSheet, useContextPosition, menuPoint]);
+
+  const moderationMeta = showRemovedOriginal ? (
+    <div className="flex flex-wrap items-center gap-1.5 px-1 mb-0.5 text-[0.58rem] text-red-400/80">
+      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-semibold">
+        <ShieldAlert size={10} /> Removed by moderator
+      </span>
+      {message.removedBy && <span>by {message.removedBy}</span>}
+      {message.removedAt && (
+        <span>{new Date(message.removedAt).toLocaleString()}</span>
+      )}
+      {message.removedReason && <span>· {message.removedReason}</span>}
+    </div>
+  ) : message.deletedByUser && message.adminView === true ? (
+    <div className="flex flex-wrap items-center gap-1.5 px-1 mb-0.5 text-[0.58rem] text-red-400/80">
+      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-semibold">
+        Deleted by user
+      </span>
+      {message.deletedAt && (
+        <span>{new Date(message.deletedAt).toLocaleString()}</span>
+      )}
+    </div>
+  ) : null;
+
+  const renderedContent = showRemovedPlaceholder ? (
+    <div className="max-w-full min-w-0 px-4 py-2.5 rounded-2xl border border-dashed border-white/[0.12] bg-white/[0.03] text-[#6B7280] text-xs italic flex items-center gap-1.5">
+      <ShieldAlert size={13} className="shrink-0" />
+      Message removed by moderator
+    </div>
+  ) : message.type === "gif" ? (
+    <div className={showRemovedOriginal ? "opacity-60" : ""}>
+      <GifContent gif={message.gif} />
+    </div>
+  ) : (
+    <div
+      className={`max-w-full min-w-0 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+        isOwn
+          ? "rounded-2xl rounded-br-sm bg-emerald-500 text-white shadow-[0_2px_8px_rgba(16,185,129,0.25)]"
+          : "rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.07] text-[#E5E7EB]"
+      } ${showRemovedOriginal ? "opacity-60" : ""}`}
+    >
+      {message.content}
+    </div>
+  );
 
   const handleReactionPick = (emoji) => {
     setShowActionSheet(false);
@@ -219,71 +478,167 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
 
   // ── Reply quote preview ──────────────────────────────────────────────────────
   const ReplyQuote = () => {
-    if (!message.replyTo?.content) return null;
-    const label = (message.replyTo.senderIsYou === isOwn) ? "You" : (partnerNickname || "Partner");
-    const preview = message.replyTo.content?.length > 60
-      ? message.replyTo.content.slice(0, 60) + "…"
-      : message.replyTo.content;
+    const reply = message.replyTo;
+    if (!reply) return null;
+    if (!reply.content && !reply.removed) return null;
+    // 1v1 stores `senderIsYou` from the sender's perspective; Campus Thread
+    // shapes it per viewer. `nickname` is the thread snapshot, used when the
+    // quoted message belongs to a third person.
+    const authorIsYou = reply.viewerRelative
+      ? reply.senderIsYou === true
+      : reply.senderIsYou === isOwn;
+    const label = authorIsYou
+      ? "You"
+      : (reply.nickname || partnerNickname || "Partner");
+    const preview = reply.content?.length > 60
+      ? reply.content.slice(0, 60) + "…"
+      : reply.content;
     return (
       <div className="flex items-stretch gap-0 mb-1">
         <div className="w-0.5 rounded-full bg-emerald-500 shrink-0" />
         <div className="bg-white/[0.05] rounded-lg px-3 py-1.5 ml-1.5 text-xs text-[#9CA3AF] leading-relaxed">
           <span className="text-emerald-400 font-semibold text-[0.65rem] block">{label}</span>
-          {preview}
+          {reply.removed ? (
+            <span className="italic text-[#6B7280]">Message removed</span>
+          ) : (
+            preview
+          )}
         </div>
       </div>
     );
   };
 
-  // ── Action sheet (shared by own and received messages) ─────────────────────
+  // ── Action sheet / context menu ─────────────────────────────────────────────
+  // Base actions are identical to 1v1; thread-specific actions (Report, Remove)
+  // are injected through `menuActions` by the Campus Thread page.
+  const menuItems = [];
+  if (!isModerated) {
+    menuItems.push({
+      key: "reply",
+      label: "Reply",
+      icon: <CornerDownLeft size={16} />,
+      onSelect: () => {
+        closeActionMenu();
+        onReply?.(message);
+      },
+    });
+
+    if (isOwn) {
+      menuItems.push({
+        key: "unsend",
+        label: unsendLabel,
+        icon: <Trash2 size={16} />,
+        tone: "danger",
+        onSelect: () => {
+          closeActionMenu();
+          unsendMessage?.(message._id);
+        },
+      });
+    }
+  }
+
+  for (const action of extraMenuActions) {
+    if (!action) continue;
+    menuItems.push({
+      ...action,
+      onSelect: () => {
+        closeActionMenu();
+        action.onSelect?.();
+      },
+    });
+  }
+
+  const reactionsMenu = !isModerated ? (
+    <QuickReactions
+      myReaction={myReaction}
+      onPick={handleReactionPick}
+      compact={useContextPosition}
+    />
+  ) : null;
+
   const actionSheet = showActionSheet ? (
     <>
       <div
-        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
-        onClick={() => setShowActionSheet(false)}
+        className={`fixed inset-0 z-40 ${
+          useContextPosition ? "bg-transparent" : "bg-black/60 backdrop-blur-sm"
+        }`}
+        onClick={closeActionMenu}
+        aria-hidden="true"
       />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Message actions"
-        className="fixed bottom-0 left-0 right-0 z-50 bg-[#111418] border-t border-white/[0.08] rounded-t-2xl p-4 flex flex-col gap-2 shadow-2xl animate-in slide-in-from-bottom-full duration-200"
-      >
-        <QuickReactions myReaction={myReaction} onPick={handleReactionPick} />
-        <button
-          onClick={() => { setShowActionSheet(false); onReply?.(message); }}
-          className="w-full bg-white/[0.05] hover:bg-white/[0.08] text-white py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer"
+      {useContextPosition ? (
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label="Message actions"
+          tabIndex={-1}
+          style={{ left: menuPosition?.x ?? 8, top: menuPosition?.y ?? 8 }}
+          className="fixed z-50 w-52 max-w-[calc(100vw-1rem)] rounded-xl border border-white/[0.08] bg-[#111418] p-1.5 shadow-2xl outline-none"
+          onContextMenu={(e) => e.preventDefault()}
         >
-          Reply
-        </button>
-        {isOwn && (
+          {reactionsMenu && (
+            <div className="px-0.5 pb-1.5">{reactionsMenu}</div>
+          )}
+          {reactionsMenu && (
+            <div className="my-1 h-px bg-white/[0.07]" />
+          )}
+          <div className="flex flex-col gap-0.5">
+            {menuItems.map((action) => (
+              <ActionMenuButton key={action.key} action={action} compact />
+            ))}
+          </div>
+          <div className="my-1 h-px bg-white/[0.07]" />
           <button
-            onClick={() => { setShowActionSheet(false); unsendMessage?.(message._id); }}
-            className="w-full bg-red-500/10 hover:bg-red-500/20 text-red-400 py-3.5 rounded-xl text-sm font-semibold transition-colors border-none cursor-pointer"
+            type="button"
+            role="menuitem"
+            onClick={closeActionMenu}
+            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm font-medium text-[#9CA3AF] hover:bg-white/[0.06] transition-colors border-none cursor-pointer"
           >
-            Delete
+            Cancel
           </button>
-        )}
-        <button
-          onClick={() => setShowActionSheet(false)}
-          className="w-full bg-transparent text-[#6B7280] hover:text-white mt-2 py-2 rounded-xl text-sm font-medium transition-colors border-none cursor-pointer"
+        </div>
+      ) : (
+        <div
+          ref={menuRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Message actions"
+          tabIndex={-1}
+          className="fixed bottom-0 left-0 right-0 z-50 bg-[#111418] border-t border-white/[0.08] rounded-t-2xl p-4 flex flex-col gap-2 shadow-2xl outline-none animate-in slide-in-from-bottom-full duration-200"
         >
-          Cancel
-        </button>
-      </div>
+          {reactionsMenu}
+          {menuItems.map((action) => (
+            <ActionMenuButton key={action.key} action={action} />
+          ))}
+          <button
+            type="button"
+            onClick={closeActionMenu}
+            className="w-full bg-transparent text-[#6B7280] hover:text-white mt-2 py-2 rounded-xl text-sm font-medium transition-colors border-none cursor-pointer"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
     </>
   ) : null;
 
   if (isOwn) {
     return (
-      <div className="flex items-end gap-2 flex-row-reverse group"
-        onTouchStart={botMode ? undefined : handleTouchStart}
-        onTouchMove={botMode ? undefined : handleTouchMove}
-        onTouchEnd={botMode ? undefined : handleTouchEnd}
-        onContextMenu={botMode ? undefined : handleContextMenu}
+      <div
+        className="flex items-end gap-2 flex-row-reverse group outline-none rounded-2xl focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D0F12]"
+        onTouchStart={interactionsDisabled ? undefined : handleTouchStart}
+        onTouchMove={interactionsDisabled ? undefined : handleTouchMove}
+        onTouchEnd={interactionsDisabled ? undefined : handleTouchEnd}
+        onContextMenu={contextMenuEnabled ? handleContextMenu : undefined}
+        onKeyDown={handleBubbleKeyDown}
+        tabIndex={keyboardMenu && canOpenMenu ? 0 : undefined}
+        aria-haspopup={keyboardMenu && canOpenMenu ? "menu" : undefined}
+        style={messageRootStyle}
       >
+        {/* Own avatar always comes from the live profile, exactly like the
+            1v1 chat; thread messages never override it with a stored snapshot. */}
         <img
           className="w-9 h-9 object-cover shrink-0"
-          src={getAvatarUrl(avatarSeed || message.sender, avatarOptions)}
+          src={getAvatarUrl(avatarSeed, avatarOptions)}
           alt="me"
         />
         <div className="flex flex-col gap-1 max-w-[80%] sm:max-w-[58%] items-end relative"
@@ -297,12 +652,13 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
           )}
 
           {/* Desktop hover actions (left side for own messages) */}
-          {!botMode && (
+          {!interactionsDisabled && (
           <div className="absolute -left-16 bottom-2 hidden md:flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
             <button
               onClick={() => unsendMessage?.(message._id)}
               className="bg-[#1a1f26] border border-white/[0.08] rounded-lg p-1.5 cursor-pointer flex items-center justify-center hover:bg-white/[0.05]"
-              aria-label="Delete"
+              aria-label={unsendLabel}
+              title={unsendLabel}
             >
               <Trash2 size={14} className="text-[#9CA3AF] hover:text-red-400 transition-colors" />
             </button>
@@ -316,34 +672,50 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
           </div>
           )}
 
-          <div className="flex flex-col">
-            {!botMode && <ReplyQuote />}
-            {message.type === "gif" ? (
-              <GifContent gif={message.gif} />
-            ) : (
-              <div className="max-w-full min-w-0 px-4 py-2.5 rounded-2xl rounded-br-sm bg-emerald-500 text-white text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] shadow-[0_2px_8px_rgba(16,185,129,0.25)]">
-                {message.content}
-              </div>
-            )}
+          <div className="flex flex-col items-end">
+            {moderationMeta}
+            {!botMode && !showRemovedPlaceholder && <ReplyQuote />}
+            {renderedContent}
           </div>
-          {!botMode && <ReactionChips message={message} onReact={onReact} align="end" />}
+          {!botMode && !isModerated && <ReactionChips message={message} onReact={onReact} align="end" />}
           <span className="text-[0.65rem] text-[#4B5563] px-1">{formatTime(message.createdAt)}</span>
         </div>
 
-        {!botMode && actionSheet}
+        {!interactionsDisabled && actionSheet}
       </div>
     );
   }
 
   return (
-    <div className="flex items-end gap-2 group"
-      onTouchStart={botMode ? undefined : handleTouchStart}
-      onTouchMove={botMode ? undefined : handleTouchMove}
-      onTouchEnd={botMode ? undefined : handleTouchEnd}
-      onContextMenu={botMode ? undefined : handleContextMenu}
+    <div
+      className="flex items-end gap-2 group outline-none rounded-2xl focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D0F12]"
+      onTouchStart={interactionsDisabled ? undefined : handleTouchStart}
+      onTouchMove={interactionsDisabled ? undefined : handleTouchMove}
+      onTouchEnd={interactionsDisabled ? undefined : handleTouchEnd}
+      onContextMenu={contextMenuEnabled ? handleContextMenu : undefined}
+      onKeyDown={handleBubbleKeyDown}
+      tabIndex={keyboardMenu && canOpenMenu ? 0 : undefined}
+      aria-haspopup={keyboardMenu && canOpenMenu ? "menu" : undefined}
+      style={messageRootStyle}
     >
       {botMode ? (
         <BotAvatar />
+      ) : onOpenProfile ? (
+        <button
+          type="button"
+          onClick={handleOpenProfile}
+          className="shrink-0 bg-transparent border-none p-0 cursor-pointer"
+          aria-label={`View ${partnerNickname || "member"} profile`}
+        >
+          <img
+            className="w-9 h-9 object-cover shrink-0"
+            src={getAvatarUrl(
+              partnerAvatarSeed || "partner",
+              partnerAvatarOptions
+            )}
+            alt=""
+          />
+        </button>
       ) : (
         <img
           className="w-9 h-9 object-cover shrink-0"
@@ -362,7 +734,7 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
         )}
 
         {/* Desktop hover reply button (right side for received messages) */}
-        {!botMode && (
+        {!interactionsDisabled && (
         <button
           onClick={() => onReply?.(message)}
           className="absolute -right-8 bottom-2 bg-[#1a1f26] border border-white/[0.08] rounded-lg p-1.5 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer hidden md:flex items-center justify-center"
@@ -374,24 +746,29 @@ const MessageBubble = ({ message, isOwn, showNickname, partnerAvatarSeed, partne
 
         <div className="flex flex-col">
           {showNickname && partnerNickname && (
-            <span className="text-[0.7rem] font-semibold text-emerald-400 px-1 mb-0.5">
-              {partnerNickname}
-            </span>
+            onOpenProfile ? (
+              <button
+                type="button"
+                onClick={handleOpenProfile}
+                className="self-start text-left text-[0.7rem] font-semibold text-emerald-400 px-1 mb-0.5 bg-transparent border-none cursor-pointer hover:underline"
+              >
+                {partnerNickname}
+              </button>
+            ) : (
+              <span className="text-[0.7rem] font-semibold text-emerald-400 px-1 mb-0.5">
+                {partnerNickname}
+              </span>
+            )
           )}
-          {!botMode && <ReplyQuote />}
-          {message.type === "gif" ? (
-            <GifContent gif={message.gif} />
-          ) : (
-            <div className="min-w-0 max-w-full px-4 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.07] text-[#E5E7EB] text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              {message.content}
-            </div>
-          )}
+          {moderationMeta}
+          {!botMode && !showRemovedPlaceholder && <ReplyQuote />}
+          {renderedContent}
         </div>
-        {!botMode && <ReactionChips message={message} onReact={onReact} align="start" />}
+        {!botMode && !isModerated && <ReactionChips message={message} onReact={onReact} align="start" />}
         <span className="text-[0.65rem] text-[#4B5563] px-1">{formatTime(message.createdAt)}</span>
       </div>
 
-      {!botMode && actionSheet}
+      {!interactionsDisabled && actionSheet}
     </div>
   );
 };

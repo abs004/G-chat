@@ -1,6 +1,12 @@
 import Message from "../models/Message.js";
 import Conversation from "../models/Conversation.js";
 import Report from "../models/Report.js";
+import ThreadMessage from "../models/ThreadMessage.js";
+import Friendship from "../models/Friendship.js";
+import {
+  THREAD_RETENTION_MS as THREAD_RETENTION,
+  THREAD_FRIEND_REQUEST_TTL_MS,
+} from "../config/thread.js";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -10,14 +16,20 @@ export const DELETION_DELAY_MS = 5 * MINUTE_MS;
 export const REPORT_RETENTION_MS = 7 * DAY_MS;
 export const SOFT_DELETE_RETENTION_MS = 30 * DAY_MS;
 
+// Campus Thread history is limited to the last 72 hours.
+export const THREAD_RETENTION_MS = THREAD_RETENTION;
+const THREAD_PURGE_INTERVAL_MS = 15 * MINUTE_MS;
+
 const SOFT_DELETE_PURGE_INTERVAL_MS = 6 * HOUR_MS;
 
 const DELETION_DELAY_LABEL = `${Math.round(DELETION_DELAY_MS / MINUTE_MS)} min`;
 const REPORT_RETENTION_LABEL = `${Math.round(REPORT_RETENTION_MS / DAY_MS)} days`;
 const SOFT_DELETE_RETENTION_LABEL = `${Math.round(SOFT_DELETE_RETENTION_MS / DAY_MS)} days`;
+const THREAD_RETENTION_LABEL = `${Math.round(THREAD_RETENTION_MS / HOUR_MS)} hours`;
 
 const deletionTimers = new Map();
 let softDeletePurgeTimer = null;
+let threadPurgeTimer = null;
 
 const conversationKey = (conversationId) => conversationId?.toString();
 
@@ -145,6 +157,143 @@ export const purgeExpiredSoftDeletedMessages = async () => {
   } catch (error) {
     console.error("[messageCleanup] Failed to purge expired soft-deleted messages:", error.message);
     return { deletedCount: 0, conversationsRemoved: 0, error };
+  }
+};
+
+/**
+ * Hard-deletes Campus Thread messages older than 72 hours.
+ *
+ * Pending reports protect the reported message as moderation evidence. A
+ * message referenced by a friend request is also kept so the request continues
+ * to work after the public 72-hour window has passed. This job only ever
+ * touches the separate ThreadMessage collection, so 1v1 history and its
+ * cleanup timers are unaffected.
+ */
+export const purgeExpiredThreadMessages = async () => {
+  const cutoff = new Date(Date.now() - THREAD_RETENTION_MS);
+
+  try {
+    const expired = await ThreadMessage.find({ createdAt: { $lt: cutoff } })
+      .select("_id")
+      .lean();
+
+    if (expired.length === 0) {
+      return { deletedCount: 0 };
+    }
+
+    const ids = expired.map((message) => message._id);
+    const protectedIds = new Set();
+
+    const [pendingReports, referencedByRequests] = await Promise.all([
+      Report.find({
+        threadMessageId: { $in: ids },
+        status: "pending",
+      })
+        .select("threadMessageId")
+        .lean(),
+      Friendship.find({
+        threadMessageId: { $in: ids },
+        status: "pending",
+      })
+        .select("threadMessageId")
+        .lean(),
+    ]);
+
+    for (const report of pendingReports) {
+      if (report.threadMessageId) {
+        protectedIds.add(report.threadMessageId.toString());
+      }
+    }
+    for (const friendship of referencedByRequests) {
+      if (friendship.threadMessageId) {
+        protectedIds.add(friendship.threadMessageId.toString());
+      }
+    }
+
+    const deletableIds = ids.filter(
+      (id) => !protectedIds.has(id.toString())
+    );
+
+    let deletedCount = 0;
+    if (deletableIds.length > 0) {
+      const result = await ThreadMessage.deleteMany({
+        _id: { $in: deletableIds },
+      });
+      deletedCount = result.deletedCount;
+    }
+
+    console.log(
+      `[messageCleanup] Purged ${deletedCount} thread message(s) older than ${THREAD_RETENTION_LABEL}`
+    );
+    return { deletedCount };
+  } catch (error) {
+    console.error(
+      "[messageCleanup] Failed to purge expired thread messages:",
+      error.message
+    );
+    return { deletedCount: 0, error };
+  }
+};
+
+/**
+ * Expires stale pending friend requests explicitly.
+ *
+ * The Mongo TTL index on `pendingExpiresAt` is the primary mechanism, but TTL
+ * monitors only run about once a minute and can be delayed. This job makes the
+ * 1v1 (10 minute) and thread (72 hour) windows deterministic and gives tests a
+ * direct hook.
+ *
+ * It also extends legacy thread-origin requests that were created with the old
+ * 10-minute expiry so they get the intended 72-hour window. Only requests that
+ * are still pending and whose current expiry is earlier than `createdAt + 72h`
+ * are touched.
+ */
+export const expirePendingFriendRequests = async (now = new Date()) => {
+  try {
+    const { deletedCount } = await Friendship.deleteMany({
+      status: "pending",
+      pendingExpiresAt: { $lte: now },
+    });
+
+    const legacyRequests = await Friendship.find({
+      status: "pending",
+      origin: "thread",
+      pendingExpiresAt: { $gt: now },
+    })
+      .select("_id createdAt pendingExpiresAt")
+      .lean();
+
+    let normalizedCount = 0;
+    for (const request of legacyRequests) {
+      if (!request.createdAt) continue;
+      const intended = new Date(
+        request.createdAt.getTime() + THREAD_FRIEND_REQUEST_TTL_MS
+      );
+      if (intended.getTime() > new Date(request.pendingExpiresAt).getTime()) {
+        await Friendship.updateOne(
+          { _id: request._id, status: "pending" },
+          { $set: { pendingExpiresAt: intended } }
+        );
+        normalizedCount += 1;
+      }
+    }
+
+    if (deletedCount > 0 || normalizedCount > 0) {
+      console.log(
+        `[messageCleanup] Expired ${deletedCount} pending friend request(s), normalized ${normalizedCount} thread request(s)`
+      );
+    }
+
+    return {
+      deletedCount,
+      normalizedCount,
+    };
+  } catch (error) {
+    console.error(
+      "[messageCleanup] Failed to expire pending friend requests:",
+      error.message
+    );
+    return { deletedCount: 0, normalizedCount: 0, error };
   }
 };
 
@@ -375,6 +524,8 @@ export const resumePendingCleanups = async () => {
 export const startMessageCleanupJobs = async () => {
   await resumePendingCleanups();
   await purgeExpiredSoftDeletedMessages();
+  await purgeExpiredThreadMessages();
+  await expirePendingFriendRequests();
 
   if (softDeletePurgeTimer) {
     clearInterval(softDeletePurgeTimer);
@@ -388,8 +539,29 @@ export const startMessageCleanupJobs = async () => {
 
   softDeletePurgeTimer.unref?.();
 
+  if (threadPurgeTimer) {
+    clearInterval(threadPurgeTimer);
+  }
+
+  threadPurgeTimer = setInterval(() => {
+    purgeExpiredThreadMessages().catch((err) => {
+      console.error("[messageCleanup] Thread purge failed:", err.message);
+    });
+    expirePendingFriendRequests().catch((err) => {
+      console.error(
+        "[messageCleanup] Pending friend-request expiry failed:",
+        err.message
+      );
+    });
+  }, THREAD_PURGE_INTERVAL_MS);
+
+  threadPurgeTimer.unref?.();
+
   console.log(
     `[messageCleanup] Soft-delete purge job started (retention=${SOFT_DELETE_RETENTION_LABEL})`
+  );
+  console.log(
+    `[messageCleanup] Thread purge job started (retention=${THREAD_RETENTION_LABEL})`
   );
 };
 
@@ -397,6 +569,11 @@ export const stopMessageCleanupJobs = () => {
   if (softDeletePurgeTimer) {
     clearInterval(softDeletePurgeTimer);
     softDeletePurgeTimer = null;
+  }
+
+  if (threadPurgeTimer) {
+    clearInterval(threadPurgeTimer);
+    threadPurgeTimer = null;
   }
 
   for (const timer of deletionTimers.values()) {

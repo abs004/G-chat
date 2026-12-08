@@ -1,0 +1,502 @@
+import mongoose from "mongoose";
+import ThreadMessage from "../models/ThreadMessage.js";
+import User from "../models/User.js";
+import { encryptMessage } from "../utils/crypto.js";
+import { maskProfanity } from "../utils/profanity.js";
+import { validatePlaintextContent } from "../utils/messageValidation.js";
+import { validateGifAttachment } from "../utils/gifValidation.js";
+import { GIF_MESSAGE_PLACEHOLDER } from "../config/gifs.js";
+import {
+  isAllowedReaction,
+  toClientReactionSummary,
+} from "../config/reactions.js";
+import { buildReactionPipeline } from "../utils/reactionPipeline.js";
+import {
+  THREAD_RETENTION_MS,
+  THREAD_SLOW_MODE_INTERVAL_MS,
+  getThreadHistory,
+  getThreadSettings,
+  getThreadState,
+  isWithinThreadWindow,
+  loadThreadIdentities,
+  toClientThreadMessage,
+} from "../services/threadService.js";
+
+export const THREAD_ROOM = "thread";
+
+// Token bucket: ~1 message/second sustained, with a burst of 5.
+export const THREAD_RATE_CAPACITY = 5;
+export const THREAD_RATE_REFILL_PER_SECOND = 1;
+
+const buckets = new Map();
+const lastSentAt = new Map();
+
+// Reactions have their own budget so they cannot consume the message quota.
+const THREAD_REACTION_RATE_WINDOW_MS = 10 * 1000;
+const THREAD_MAX_REACTIONS_PER_WINDOW = 20;
+const reactionLog = new Map();
+
+const consumeThreadQuota = (userId, now = Date.now()) => {
+  const key = userId?.toString();
+  if (!key) return false;
+
+  const bucket = buckets.get(key) || {
+    tokens: THREAD_RATE_CAPACITY,
+    lastRefill: now,
+  };
+
+  const elapsedSeconds = Math.max(0, now - bucket.lastRefill) / 1000;
+  bucket.tokens = Math.min(
+    THREAD_RATE_CAPACITY,
+    bucket.tokens + elapsedSeconds * THREAD_RATE_REFILL_PER_SECOND
+  );
+  bucket.lastRefill = now;
+
+  if (bucket.tokens < 1) {
+    buckets.set(key, bucket);
+    return false;
+  }
+
+  bucket.tokens -= 1;
+  buckets.set(key, bucket);
+  return true;
+};
+
+const consumeReactionQuota = (userId, now = Date.now()) => {
+  const key = userId?.toString();
+  if (!key) return false;
+
+  const recent = (reactionLog.get(key) || []).filter(
+    (timestamp) => now - timestamp < THREAD_REACTION_RATE_WINDOW_MS
+  );
+
+  if (recent.length >= THREAD_MAX_REACTIONS_PER_WINDOW) {
+    reactionLog.set(key, recent);
+    return false;
+  }
+
+  recent.push(now);
+  reactionLog.set(key, recent);
+  return true;
+};
+
+/** Clears in-memory rate-limit state (used by tests). */
+export const resetThreadRateLimits = () => {
+  buckets.clear();
+  lastSentAt.clear();
+  reactionLog.clear();
+};
+
+const reject = (socket, ack, message, code = "THREAD_ERROR") => {
+  socket.emit("thread-error", { message, code });
+  ack?.({ ok: false, code, message });
+};
+
+const rejectBanned = (socket, ack) =>
+  reject(socket, ack, "You can't access Campus Thread right now.", "THREAD_BANNED");
+
+const rejectMuted = (socket, ack) =>
+  reject(
+    socket,
+    ack,
+    "You're muted in Campus Thread right now.",
+    "THREAD_MUTED"
+  );
+
+const rejectRateLimited = (socket, ack, message = "You're sending messages too fast") =>
+  reject(socket, ack, message, "THREAD_RATE_LIMITED");
+
+/**
+ * Delivers an event to every socket currently in the thread room, shaping the
+ * payload per recipient. This is what lets `mine` be correct without ever
+ * sending `sender` to clients.
+ */
+const emitToThreadRoom = async (io, event, buildPayload) => {
+  if (io && typeof io.in === "function") {
+    try {
+      const sockets = await io.in(THREAD_ROOM).fetchSockets();
+      for (const recipient of sockets) {
+        recipient.emit(event, buildPayload(recipient));
+      }
+      return;
+    } catch {
+      // Fall through to the simpler room broadcast below.
+    }
+  }
+
+  if (io && typeof io.to === "function") {
+    io.to(THREAD_ROOM).emit(event, buildPayload({ userId: null }));
+  }
+};
+
+const joinThreadRoom = async (socket) => {
+  if (socket?.rooms && typeof socket.rooms.has === "function" && socket.rooms.has(THREAD_ROOM)) {
+    return;
+  }
+  if (typeof socket?.join === "function") {
+    await socket.join(THREAD_ROOM);
+  }
+};
+
+/**
+ * Broadcasts a moderator removal to the thread room.
+ *
+ * Payloads are shaped per recipient: regular users receive a neutral
+ * placeholder with no content/GIF/quote/reactions, while admin sockets receive
+ * the original body plus removal metadata. This is the only place a removed
+ * message is re-broadcast, so the original text never reaches a non-admin
+ * client after removal.
+ */
+export const broadcastThreadMessageModerated = async (
+  io,
+  doc,
+  moderatorNickname = null
+) => {
+  if (!doc) return;
+
+  const identities = await loadThreadIdentities([
+    doc.sender,
+    doc.deletedByAdminId,
+  ]);
+  const authorIdentity = doc.sender
+    ? identities.get(doc.sender.toString()) || null
+    : null;
+
+  await emitToThreadRoom(io, "thread-message-moderated", (recipient) =>
+    toClientThreadMessage(doc, recipient.userId, authorIdentity, null, {
+      viewerIsAdmin: recipient.isAdmin === true,
+      moderatorNickname,
+    })
+  );
+};
+
+/**
+ * Validates the optional reply quote supplied by a client.
+ *
+ * Only the quoted message id is trusted: the content, author and nickname are
+ * read from the stored row so a sender cannot put words in someone else's
+ * mouth. `sender` is retained server-side for per-viewer "You" labelling and
+ * stripped by threadService before any client payload is built.
+ */
+const buildReplyToField = async (replyTo) => {
+  if (!replyTo || typeof replyTo !== "object" || Array.isArray(replyTo)) {
+    return null;
+  }
+  if (
+    typeof replyTo.messageId !== "string" ||
+    !mongoose.isValidObjectId(replyTo.messageId)
+  ) {
+    return null;
+  }
+
+  const quoted = await ThreadMessage.findOne({
+    _id: replyTo.messageId,
+    deletedByUser: { $ne: true },
+    deletedByAdmin: { $ne: true },
+  })
+    .select("sender nickname handle content type createdAt")
+    .lean();
+
+  if (!quoted || !isWithinThreadWindow(quoted.createdAt)) return null;
+
+  // Quote the author's CURRENT nickname (1v1 renders identities live); the
+  // stored message nickname is only used if the account no longer exists.
+  const quotedAuthor = quoted.sender
+    ? await User.findById(quoted.sender).select("nickname").lean()
+    : null;
+
+  return {
+    messageId: quoted._id,
+    sender: quoted.sender,
+    // Reuse the stored ciphertext; it is decrypted only when shaped for a
+    // client, same as the main body.
+    content: quoted.content || null,
+    type: quoted.type === "gif" ? "gif" : "text",
+    nickname:
+      quotedAuthor?.nickname || quoted.nickname || quoted.handle || "Anonymous",
+  };
+};
+
+/**
+ * Registers the public Campus Thread socket handlers.
+ *
+ * The bot/Umesh handlers are intentionally NOT touched or called here: no bot
+ * logic can read from or post to this room.
+ */
+const registerThreadHandlers = (socket, io) => {
+  socket.on("join-thread", async (_payload, ack) => {
+    try {
+      const [state, settings] = await Promise.all([
+        getThreadState(socket.userId),
+        getThreadSettings(),
+      ]);
+
+      if (!state.canRead) return rejectBanned(socket, ack);
+
+      await joinThreadRoom(socket);
+
+      ack?.({
+        ok: true,
+        nickname: state.nickname,
+        avatarSeed: state.avatarSeed,
+        avatarOptions: state.avatarOptions,
+        slowMode: settings.slowMode,
+        slowModeSeconds: Math.round(THREAD_SLOW_MODE_INTERVAL_MS / 1000),
+        mutedUntil: state.mutedUntil,
+        canPost: state.canPost,
+        canRead: state.canRead,
+        // Server-authoritative moderation flag. The client only uses it to
+        // decide whether to show the admin Remove action; the REST route
+        // re-checks requireAdmin on every request.
+        isAdmin: socket.isAdmin === true,
+      });
+    } catch (err) {
+      console.error("[Thread] join-thread error:", err?.message || err);
+      reject(socket, ack, "Couldn't open Campus Thread. Please try again.", "THREAD_ERROR");
+    }
+  });
+
+  socket.on("leave-thread", () => {
+    try {
+      socket.leave?.(THREAD_ROOM);
+    } catch (err) {
+      console.error("[Thread] leave-thread error:", err?.message || err);
+    }
+  });
+
+  socket.on("get-thread-history", async ({ before } = {}, ack) => {
+    try {
+      const state = await getThreadState(socket.userId);
+      if (!state.canRead) return rejectBanned(socket, ack);
+
+      const page = await getThreadHistory({
+        before,
+        viewerId: socket.userId,
+        viewerIsAdmin: socket.isAdmin === true,
+      });
+
+      ack?.({ ok: true, ...page });
+    } catch (err) {
+      console.error("[Thread] get-thread-history error:", err?.message || err);
+      reject(socket, ack, "Couldn't load thread history.", "THREAD_ERROR");
+    }
+  });
+
+  socket.on(
+    "send-thread-message",
+    async ({ content, type, gif, replyTo } = {}, ack) => {
+      try {
+        const state = await getThreadState(socket.userId);
+        if (!state.canRead) return rejectBanned(socket, ack);
+        if (!state.canPost) return rejectMuted(socket, ack);
+
+        if (!consumeThreadQuota(socket.userId)) {
+          return rejectRateLimited(socket, ack);
+        }
+
+        const isGif = type === "gif";
+        let trimmed;
+        let gifField = null;
+
+        if (isGif) {
+          try {
+            gifField = validateGifAttachment(gif);
+          } catch (err) {
+            return reject(socket, ack, err.message, "THREAD_VALIDATION");
+          }
+          trimmed = GIF_MESSAGE_PLACEHOLDER;
+        } else {
+          try {
+            trimmed = validatePlaintextContent(content);
+          } catch (err) {
+            return reject(socket, ack, err.message, "THREAD_VALIDATION");
+          }
+        }
+
+        const settings = await getThreadSettings();
+        const now = Date.now();
+
+        if (settings.slowMode) {
+          const previous = lastSentAt.get(socket.userId?.toString()) || 0;
+          const remaining = THREAD_SLOW_MODE_INTERVAL_MS - (now - previous);
+          if (previous && remaining > 0) {
+            return rejectRateLimited(
+              socket,
+              ack,
+              `Slow mode is on. Try again in ${Math.ceil(remaining / 1000)}s.`
+            );
+          }
+        }
+
+        const masked = maskProfanity(trimmed);
+        const replyToField = await buildReplyToField(replyTo);
+
+        const message = await ThreadMessage.create({
+          sender: socket.userId,
+          nickname: state.nickname || "Anonymous",
+          avatarSeed: state.avatarSeed || "default",
+          avatarOptions: state.avatarOptions || {},
+          content: encryptMessage(masked),
+          type: isGif ? "gif" : "text",
+          ...(gifField ? { gif: gifField } : {}),
+          ...(replyToField ? { replyTo: replyToField } : {}),
+        });
+
+        lastSentAt.set(socket.userId?.toString(), now);
+        await joinThreadRoom(socket);
+
+        // `state` was read from the live User profile a moment ago. Use it so
+        // every recipient sees the sender's current nickname/avatar, exactly
+        // like the 1v1 chat does, rather than only the stored snapshot.
+        const authorIdentity = {
+          nickname: state.nickname,
+          avatarSeed: state.avatarSeed,
+          avatarOptions: state.avatarOptions,
+        };
+
+        await emitToThreadRoom(io, "thread-message", (recipient) =>
+          toClientThreadMessage(
+            message.toObject(),
+            recipient.userId,
+            authorIdentity,
+            null,
+            { viewerIsAdmin: recipient.isAdmin === true }
+          )
+        );
+
+        ack?.({ ok: true, messageId: message._id, createdAt: message.createdAt });
+      } catch (err) {
+        console.error("[Thread] send-thread-message error:", err?.message || err);
+        reject(socket, ack, "Failed to send message.", "THREAD_ERROR");
+      }
+    }
+  );
+
+  // ── react-thread-message ──────────────────────────────────────────────────
+  // Payload: { messageId, emoji }. emoji === null removes the reaction. The
+  // stored reactor ids are never sent to clients; every recipient gets
+  // [{ emoji, count, mine }] shaped for them.
+  socket.on("react-thread-message", async ({ messageId, emoji } = {}, ack) => {
+    const respond = typeof ack === "function" ? ack : () => {};
+    const rejectReaction = (message, code = "THREAD_REACTION_FAILED") => {
+      socket.emit("thread-error", { message, code });
+      respond({ ok: false, code, message });
+    };
+
+    try {
+      const state = await getThreadState(socket.userId);
+      if (!state.canRead) {
+        rejectReaction("You can't access Campus Thread right now.", "THREAD_BANNED");
+        return;
+      }
+      if (!state.canPost) {
+        rejectReaction("You're muted in Campus Thread right now.", "THREAD_MUTED");
+        return;
+      }
+
+      if (
+        typeof messageId !== "string" ||
+        !mongoose.isValidObjectId(messageId)
+      ) {
+        rejectReaction("This message can't be reacted to");
+        return;
+      }
+
+      if (emoji !== null && !isAllowedReaction(emoji)) {
+        rejectReaction("This message can't be reacted to");
+        return;
+      }
+
+      if (!consumeReactionQuota(socket.userId)) {
+        rejectReaction("You're reacting too fast");
+        return;
+      }
+
+      const message = await ThreadMessage.findOne({
+        _id: messageId,
+        deletedByUser: { $ne: true },
+        deletedByAdmin: { $ne: true },
+      })
+        .select("createdAt")
+        .lean();
+
+      if (!message || !isWithinThreadWindow(message.createdAt)) {
+        rejectReaction("This message can't be reacted to");
+        return;
+      }
+
+      const updated = await ThreadMessage.findOneAndUpdate(
+        { _id: message._id },
+        buildReactionPipeline(
+          new mongoose.Types.ObjectId(socket.userId),
+          emoji
+        ),
+        // Mongoose 9 requires opting in to aggregation-pipeline updates.
+        { returnDocument: "after", updatePipeline: true }
+      );
+
+      if (!updated) {
+        rejectReaction("This message can't be reacted to");
+        return;
+      }
+
+      await emitToThreadRoom(io, "thread-message-reaction", (recipient) => ({
+        messageId: updated._id.toString(),
+        reactions: toClientReactionSummary(updated.reactions, recipient.userId),
+      }));
+
+      respond({ ok: true });
+    } catch (err) {
+      console.error("[Thread] react-thread-message error:", err?.message || err);
+      rejectReaction("Failed to update reaction");
+    }
+  });
+
+  socket.on("unsend-thread-message", async ({ messageId } = {}, ack) => {
+    try {
+      if (typeof messageId !== "string" || !mongoose.isValidObjectId(messageId)) {
+        return reject(socket, ack, "Message not found.", "THREAD_NOT_FOUND");
+      }
+
+      const message = await ThreadMessage.findById(messageId).select(
+        "sender deletedByUser deletedByAdmin"
+      );
+      if (!message || message.deletedByUser || message.deletedByAdmin) {
+        return reject(socket, ack, "Message not found.", "THREAD_NOT_FOUND");
+      }
+      if (message.sender.toString() !== socket.userId?.toString()) {
+        return reject(socket, ack, "You can only unsend your own messages.", "THREAD_FORBIDDEN");
+      }
+
+      await ThreadMessage.updateOne(
+        {
+          _id: messageId,
+          sender: socket.userId,
+          deletedByUser: { $ne: true },
+          deletedByAdmin: { $ne: true },
+        },
+        {
+          $set: {
+            deletedByUser: true,
+            deletedAt: new Date(),
+            deletedBy: socket.userId,
+          },
+        }
+      );
+
+      await emitToThreadRoom(io, "thread-message-unsent", () => ({
+        messageId,
+      }));
+
+      ack?.({ ok: true });
+    } catch (err) {
+      console.error("[Thread] unsend-thread-message error:", err?.message || err);
+      reject(socket, ack, "Failed to unsend message.", "THREAD_ERROR");
+    }
+  });
+};
+
+/** Exported for cleanup tests / future maintenance tooling. */
+export const THREAD_WINDOW_MS = THREAD_RETENTION_MS;
+
+export default registerThreadHandlers;

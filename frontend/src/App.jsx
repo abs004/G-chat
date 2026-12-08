@@ -7,6 +7,7 @@ import Login from "./pages/Login.jsx";
 import Signup from "./pages/Signup.jsx";
 import ChatLanding from "./pages/ChatLanding.jsx";
 import Chat from "./pages/Chat.jsx";
+import CampusThread from "./pages/CampusThread.jsx";
 import Friends from "./pages/Friends.jsx";
 import VerificationPending from "./pages/VerificationPending.jsx";
 import VerifyEmail from "./pages/VerifyEmail.jsx";
@@ -166,6 +167,16 @@ const router = createBrowserRouter(
         element={
           <NicknameRoute>
             <Friends />
+          </NicknameRoute>
+        }
+      />
+      <Route
+        path="/campus-thread"
+        element={
+          <NicknameRoute>
+            <MaintenanceRoute>
+              <CampusThread />
+            </MaintenanceRoute>
           </NicknameRoute>
         }
       />

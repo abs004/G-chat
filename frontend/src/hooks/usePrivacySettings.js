@@ -19,6 +19,13 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
   const [friendOnlineLoading, setFriendOnlineLoading] = useState(true);
   const [friendOnlineSaving, setFriendOnlineSaving] = useState(false);
 
+  // ── Campus Thread: friend requests from thread messages ────────────────────
+  // Stored as an opt-OUT so older accounts default to accepting requests.
+  const [threadFriendRequestsOptOut, setThreadFriendRequestsOptOut] =
+    useState(false);
+  const [threadRequestsLoading, setThreadRequestsLoading] = useState(true);
+  const [threadRequestsSaving, setThreadRequestsSaving] = useState(false);
+
   useEffect(() => {
     let active = true;
 
@@ -33,10 +40,16 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
         const friendValue =
           data?.data?.friendOnlineNotifications ??
           data?.friendOnlineNotifications;
+        const threadOptOut =
+          data?.data?.threadFriendRequestsOptOut ??
+          data?.threadFriendRequestsOptOut;
         if (active && res.ok) {
           if (typeof value === "boolean") setAppearOffline(value);
           if (typeof friendValue === "boolean") {
             setFriendOnlineNotifications(friendValue);
+          }
+          if (typeof threadOptOut === "boolean") {
+            setThreadFriendRequestsOptOut(threadOptOut);
           }
         }
       } catch {
@@ -45,6 +58,7 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
         if (active) {
           setAppearOfflineLoading(false);
           setFriendOnlineLoading(false);
+          setThreadRequestsLoading(false);
         }
       }
     })();
@@ -134,6 +148,51 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
     }
   };
 
+  const handleToggleThreadFriendRequests = async () => {
+    if (threadRequestsSaving || threadRequestsLoading) return;
+
+    // UI shows "allow" (checked) but the API stores the inverse opt-out.
+    const nextOptOut = !threadFriendRequestsOptOut;
+    setThreadRequestsSaving(true);
+    setThreadFriendRequestsOptOut(nextOptOut);
+
+    try {
+      const res = await authenticatedFetch(`${API_BASE_URL}/profile`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ threadFriendRequestsOptOut: nextOptOut }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data.message || "Failed to update thread request setting"
+        );
+      }
+
+      const saved =
+        data?.data?.threadFriendRequestsOptOut ??
+        data?.threadFriendRequestsOptOut ??
+        nextOptOut;
+      setThreadFriendRequestsOptOut(saved === true);
+      onNotify?.(
+        saved
+          ? "Thread friend requests off."
+          : "Thread friend requests on."
+      );
+    } catch (err) {
+      setThreadFriendRequestsOptOut(!nextOptOut);
+      onNotify?.(
+        err.message || "Failed to update thread request setting",
+        "error"
+      );
+    } finally {
+      setThreadRequestsSaving(false);
+    }
+  };
+
   return {
     appearOffline,
     appearOfflineLoading,
@@ -141,7 +200,11 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
     friendOnlineNotifications,
     friendOnlineLoading,
     friendOnlineSaving,
+    threadFriendRequestsOptOut,
+    threadRequestsLoading,
+    threadRequestsSaving,
     handleToggleAppearOffline,
     handleToggleFriendOnlineNotifications,
+    handleToggleThreadFriendRequests,
   };
 }

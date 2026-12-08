@@ -6,6 +6,12 @@ import {
   handleGetReports,
   handleGetReportMessages,
   handleUpdateReportStatus,
+  handleGetThreadReportContext,
+  handleAdminDeleteThreadMessage,
+  handleGetThreadSettings,
+  handleUpdateThreadSettings,
+  handleSetThreadBan,
+  handleSetThreadMute,
   handleGetUsers,
   handleBanUser,
   handleUnbanUser,
@@ -25,7 +31,15 @@ router.get("/stats", handleGetStats);
 // ── Reports ───────────────────────────────────────────────────────────────────
 router.get("/reports", handleGetReports);
 router.get("/reports/:conversationId/messages", handleGetReportMessages);
+router.get("/reports/thread/:messageId", handleGetThreadReportContext);
 router.patch("/reports/:reportId", handleUpdateReportStatus);
+
+// ── Campus Thread moderation ─────────────────────────────────────────────────
+router.get("/thread/settings", handleGetThreadSettings);
+router.patch("/thread/settings", handleUpdateThreadSettings);
+router.patch("/thread/messages/:messageId/delete", handleAdminDeleteThreadMessage);
+router.patch("/users/:userId/thread-ban", handleSetThreadBan);
+router.patch("/users/:userId/thread-mute", handleSetThreadMute);
 
 // ── Users ─────────────────────────────────────────────────────────────────────
 router.get("/users", handleGetUsers);

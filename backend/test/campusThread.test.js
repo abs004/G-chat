@@ -1,0 +1,1325 @@
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import jwt from "jsonwebtoken";
+
+import { requestJson, startTestServer } from "./helpers/harness.js";
+
+let ctx;
+let ThreadMessage;
+let ThreadSettings;
+let ThreadFriendRequestDecline;
+let Report;
+let Friendship;
+let Conversation;
+let Message;
+let User;
+let registerThreadHandlers;
+let registerFriendHandlers;
+let resetThreadRateLimits;
+let getThreadHistory;
+let setThreadSettings;
+let purgeExpiredThreadMessages;
+let expirePendingFriendRequests;
+let deleteConversationMessages;
+let encryptMessage;
+let decryptMessage;
+let registerIo;
+let handleGetThreadFriendRequests;
+let handleGetThreadReportContext;
+let handleGetReports;
+
+let seq = 0;
+let socketSeq = 0;
+let liveSockets = new Set();
+
+const io = {
+  sockets: { sockets: new Map() },
+  in(room) {
+    return {
+      fetchSockets: async () =>
+        [...liveSockets].filter((socket) => socket.rooms.has(room)),
+    };
+  },
+  to(room) {
+    return {
+      emit: (event, payload) => {
+        for (const socket of liveSockets) {
+          if (socket.rooms.has(room)) socket.emit(event, payload);
+        }
+      },
+    };
+  },
+  async fetchSockets() {
+    return [...liveSockets];
+  },
+};
+
+before(async () => {
+  ctx = await startTestServer();
+
+  ({ default: ThreadMessage } = await import("../src/models/ThreadMessage.js"));
+  ({ default: ThreadSettings } = await import("../src/models/ThreadSettings.js"));
+  ({ default: ThreadFriendRequestDecline } = await import(
+    "../src/models/ThreadFriendRequestDecline.js"
+  ));
+  ({ default: Report } = await import("../src/models/Report.js"));
+  ({ default: Friendship } = await import("../src/models/Friendship.js"));
+  ({ default: Conversation } = await import("../src/models/Conversation.js"));
+  ({ default: Message } = await import("../src/models/Message.js"));
+  User = ctx.User;
+  ({ default: registerThreadHandlers } = await import(
+    "../src/sockets/threadHandler.js"
+  ));
+  ({ default: registerFriendHandlers } = await import(
+    "../src/sockets/friendHandler.js"
+  ));
+  ({ resetThreadRateLimits } = await import("../src/sockets/threadHandler.js"));
+  ({ getThreadHistory } = await import("../src/services/threadService.js"));
+  ({ purgeExpiredThreadMessages, expirePendingFriendRequests, deleteConversationMessages } = await import(
+    "../src/utils/messageCleanup.js"
+  ));
+  ({ setThreadSettings } = await import("../src/services/threadService.js"));
+  ({ encryptMessage, decryptMessage } = await import("../src/utils/crypto.js"));
+  ({ registerIo } = await import("../src/sockets/socketRegistry.js"));
+  ({ handleGetThreadFriendRequests } = await import(
+    "../src/controllers/friendController.js"
+  ));
+  ({ handleGetThreadReportContext, handleGetReports } = await import(
+    "../src/controllers/adminController.js"
+  ));
+  registerIo(io);
+});
+
+after(async () => {
+  await ctx.close();
+});
+
+beforeEach(async () => {
+  liveSockets = new Set();
+  io.sockets.sockets.clear();
+
+  await Promise.all([
+    ThreadMessage.deleteMany({}),
+    ThreadSettings.deleteMany({}),
+    ThreadFriendRequestDecline.deleteMany({}),
+    Report.deleteMany({}),
+    Friendship.deleteMany({}),
+    Conversation.deleteMany({}),
+    Message.deleteMany({}),
+    User.deleteMany({}),
+  ]);
+
+  resetThreadRateLimits();
+});
+
+const createUser = async (label, overrides = {}) => {
+  seq += 1;
+  const nickname = `${label}${seq}`;
+  return User.create({
+    email: `${label}-${seq}@gecskp.ac.in`,
+    password: "irrelevant",
+    isVerified: true,
+    nickname,
+    nicknameNormalized: nickname.toLowerCase(),
+    avatarSeed: "test-seed",
+    ...overrides,
+  });
+};
+
+const createThreadMessage = async (
+  sender,
+  content = "hello",
+  {
+    createdAt = null,
+    nickname = null,
+    avatarSeed = null,
+    type = "text",
+    gif = null,
+    replyTo = null,
+  } = {}
+) => {
+  const doc = await ThreadMessage.create({
+    sender: sender._id,
+    nickname: nickname || sender.nickname || `Tester${seq}`,
+    avatarSeed: avatarSeed || sender.avatarSeed || "test-seed",
+    avatarOptions: {},
+    content: encryptMessage(content),
+    type,
+    ...(gif ? { gif } : {}),
+    ...(replyTo ? { replyTo } : {}),
+  });
+
+  if (createdAt) {
+    await ThreadMessage.collection.updateOne(
+      { _id: doc._id },
+      { $set: { createdAt } }
+    );
+    doc.createdAt = createdAt;
+  }
+
+  return doc;
+};
+
+const createMockResponse = () => {
+  const result = { statusCode: 200, body: null };
+  result.res = {
+    status(code) {
+      result.statusCode = code;
+      return this;
+    },
+    json(body) {
+      result.body = body;
+      return body;
+    },
+  };
+  return result;
+};
+
+const sortedPairKey = (userA, userB) => {
+  const ids = [userA._id.toString(), userB._id.toString()].sort();
+  return { userA: ids[0], userB: ids[1], pairKey: `${ids[0]}_${ids[1]}` };
+};
+
+const authHeaders = (user) => ({
+  Authorization: `Bearer ${jwt.sign(
+    { userId: user._id.toString(), email: user.email },
+    "test-jwt-secret",
+    { expiresIn: "15m" }
+  )}`,
+});
+
+const connect = (user, { thread = true, friends = false } = {}) => {
+  socketSeq += 1;
+  const socket = {
+    id: `thread-socket-${socketSeq}`,
+    connected: true,
+    userId: user._id.toString(),
+    nickname: user.nickname,
+    isAdmin: user.isAdmin === true,
+    rooms: new Set(),
+    handlers: new Map(),
+    emitted: [],
+    on(event, handler) {
+      this.handlers.set(event, handler);
+    },
+    emit(event, payload) {
+      this.emitted.push({ event, payload });
+    },
+    join(room) {
+      this.rooms.add(room);
+      liveSockets.add(this);
+    },
+    leave(room) {
+      this.rooms.delete(room);
+    },
+    trigger(event, payload, ack) {
+      const handler = this.handlers.get(event);
+      assert.ok(handler, `socket handler "${event}" is registered`);
+      return handler(payload, ack);
+    },
+  };
+
+  liveSockets.add(socket);
+  io.sockets.sockets.set(socket.id, socket);
+
+  if (thread) registerThreadHandlers(socket, io);
+  if (friends) registerFriendHandlers(socket, io);
+
+  return socket;
+};
+
+const emitWithAck = (socket, event, payload) =>
+  new Promise((resolve) => socket.trigger(event, payload, resolve));
+
+test("posting stores an encrypted message and broadcasts without any user id", async () => {
+  const alice = await createUser("thread-alice");
+  const bob = await createUser("thread-bob");
+
+  const aliceSocket = connect(alice);
+  const bobSocket = connect(bob);
+
+  const bobJoin = await emitWithAck(bobSocket, "join-thread", {});
+  assert.equal(bobJoin.ok, true);
+  assert.equal(bobJoin.nickname, bob.nickname);
+  assert.equal(bobJoin.avatarSeed, bob.avatarSeed);
+  assert.ok(!("handle" in bobJoin), "the random handle is gone");
+
+  const ack = await emitWithAck(aliceSocket, "send-thread-message", {
+    content: "hello campus",
+  });
+
+  assert.equal(ack.ok, true);
+  assert.ok(ack.messageId);
+
+  const stored = await ThreadMessage.findById(ack.messageId).lean();
+  assert.equal(decryptMessage(stored.content), "hello campus");
+  assert.equal(stored.nickname, alice.nickname);
+  assert.equal(stored.avatarSeed, alice.avatarSeed);
+  assert.equal(stored.handle, undefined);
+
+  const received = bobSocket.emitted.find(
+    (entry) => entry.event === "thread-message"
+  );
+  assert.ok(received, "the other room member receives the message");
+
+  assert.deepEqual(
+    Object.keys(received.payload).sort(),
+    [
+      "_id",
+      "adminView",
+      "avatarOptions",
+      "avatarSeed",
+      "content",
+      "createdAt",
+      "deletedByUser",
+      "gif",
+      "mine",
+      "moderated",
+      "nickname",
+      "reactions",
+      "replyTo",
+      "type",
+    ].sort()
+  );
+  assert.equal(received.payload.mine, false);
+  assert.equal(received.payload.nickname, alice.nickname);
+  assert.equal(received.payload.avatarSeed, alice.avatarSeed);
+  assert.ok(
+    !JSON.stringify(received.payload).includes(alice._id.toString()),
+    "no account id appears in the thread payload"
+  );
+});
+
+test("per-user rate limit allows a burst of five then rejects", async () => {
+  const alice = await createUser("rate-alice");
+  const socket = connect(alice);
+
+  const results = [];
+  for (let i = 0; i < 6; i += 1) {
+    results.push(await emitWithAck(socket, "send-thread-message", { content: `m${i}` }));
+  }
+
+  assert.equal(results.slice(0, 5).every((r) => r.ok), true);
+  assert.equal(results[5].ok, false);
+  assert.equal(results[5].code, "THREAD_RATE_LIMITED");
+  assert.equal(await ThreadMessage.countDocuments({ sender: alice._id }), 5);
+});
+
+test("history only includes messages from the last 72 hours", async () => {
+  const alice = await createUser("history-alice");
+  const viewer = await createUser("history-viewer");
+
+  const tooOld = await createThreadMessage(alice, "too old", {
+    createdAt: new Date(Date.now() - 73 * 60 * 60 * 1000),
+  });
+  const inside = await createThreadMessage(alice, "inside window", {
+    createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000),
+  });
+  const newest = await createThreadMessage(alice, "newest");
+
+  const page = await getThreadHistory({ viewerId: viewer._id });
+
+  const ids = page.messages.map((message) => String(message._id));
+  assert.equal(ids.includes(String(tooOld._id)), false);
+  assert.equal(ids.includes(String(inside._id)), true);
+  assert.equal(ids.includes(String(newest._id)), true);
+  assert.equal(page.messages.at(-1).content, "newest");
+});
+
+test("history uses the sender's current profile identity and falls back to the stored snapshot", async () => {
+  const author = await createUser("identity-author");
+  const viewer = await createUser("identity-viewer");
+
+  const message = await createThreadMessage(author, "identity check", {
+    nickname: "Old Thread Nick",
+    avatarSeed: "old-thread-seed",
+  });
+
+  // The 1v1 chat renders the current profile, so thread history must too.
+  await User.updateOne(
+    { _id: author._id },
+    {
+      $set: {
+        nickname: "Current Thread Nick",
+        avatarSeed: "current-thread-seed",
+        avatarOptions: { hair: "short01" },
+      },
+    }
+  );
+
+  let page = await getThreadHistory({ viewerId: viewer._id });
+  let shaped = page.messages.find((m) => String(m._id) === String(message._id));
+  assert.equal(shaped.nickname, "Current Thread Nick");
+  assert.equal(shaped.avatarSeed, "current-thread-seed");
+  assert.deepEqual(shaped.avatarOptions, { hair: "short01" });
+  assert.ok(
+    !JSON.stringify(page).includes(author._id.toString()),
+    "history never exposes the sender id"
+  );
+
+  // A deleted account cannot be resolved live; the post-time snapshot keeps
+  // the row readable without leaking the account.
+  await User.deleteOne({ _id: author._id });
+  page = await getThreadHistory({ viewerId: viewer._id });
+  shaped = page.messages.find((m) => String(m._id) === String(message._id));
+  assert.equal(shaped.nickname, "Old Thread Nick");
+  assert.equal(shaped.avatarSeed, "old-thread-seed");
+});
+
+test("thread friend-request cards and admin context use the requester's current profile", async () => {
+  const requester = await createUser("card-requester");
+  const recipient = await createUser("card-recipient");
+
+  const message = await createThreadMessage(requester, "request me", {
+    nickname: "Stale Thread Nick",
+    avatarSeed: "stale-thread-seed",
+  });
+
+  const pair = sortedPairKey(requester, recipient);
+  await Friendship.create({
+    ...pair,
+    status: "pending",
+    requestedBy: requester._id,
+    origin: "thread",
+    threadMessageId: message._id,
+    threadNickname: "Stale Thread Nick",
+    threadAvatarSeed: "stale-thread-seed",
+    threadAvatarOptions: { hair: "stale" },
+    threadPreview: "request me",
+  });
+
+  await User.updateOne(
+    { _id: requester._id },
+    {
+      $set: {
+        nickname: "Fresh Thread Nick",
+        avatarSeed: "fresh-thread-seed",
+        avatarOptions: { hair: "short01" },
+      },
+    }
+  );
+
+  const cardResponse = createMockResponse();
+  await handleGetThreadFriendRequests(
+    { user: { userId: recipient._id } },
+    cardResponse.res,
+    (err) => {
+      throw err;
+    }
+  );
+
+  const card = cardResponse.body.data.requests[0];
+  assert.equal(card.nickname, "Fresh Thread Nick");
+  assert.equal(card.avatarSeed, "fresh-thread-seed");
+  assert.deepEqual(card.avatarOptions, { hair: "short01" });
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(card, "preview"),
+    false,
+    "the recipient payload has no message preview field"
+  );
+  assert.ok(
+    !JSON.stringify(cardResponse.body).includes("request me"),
+    "the recipient payload never includes the triggering message text"
+  );
+  assert.ok(
+    !JSON.stringify(cardResponse.body).includes(requester._id.toString()),
+    "the friend card never exposes the requester id"
+  );
+
+  await Report.create({
+    reporter: recipient._id,
+    reported: requester._id,
+    threadMessageId: message._id,
+    reason: "harassment",
+  });
+
+  const adminResponse = createMockResponse();
+  await handleGetThreadReportContext(
+    { params: { messageId: message._id.toString() } },
+    adminResponse.res,
+    (err) => {
+      throw err;
+    }
+  );
+
+  const reported = adminResponse.body.messages.find(
+    (m) => m.context === "reported"
+  );
+  assert.equal(reported.nickname, "Fresh Thread Nick");
+  assert.equal(reported.avatarSeed, "fresh-thread-seed");
+  assert.deepEqual(reported.avatarOptions, { hair: "short01" });
+  assert.equal(
+    adminResponse.body.threadFriendRequest.nickname,
+    "Fresh Thread Nick"
+  );
+  assert.equal(
+    adminResponse.body.threadFriendRequest.avatarSeed,
+    "fresh-thread-seed"
+  );
+  // Moderation still needs the conversation context the request came from.
+  assert.equal(adminResponse.body.threadFriendRequest.preview, "request me");
+});
+
+test("purge deletes expired thread messages but keeps pending report evidence", async () => {
+  const reporter = await createUser("purge-reporter");
+  const sender = await createUser("purge-sender");
+
+  const reported = await createThreadMessage(sender, "reported", {
+    createdAt: new Date(Date.now() - 100 * 60 * 60 * 1000),
+  });
+  const plain = await createThreadMessage(sender, "plain", {
+    createdAt: new Date(Date.now() - 100 * 60 * 60 * 1000),
+  });
+  const fresh = await createThreadMessage(sender, "fresh");
+
+  await Report.create({
+    reporter: reporter._id,
+    reported: sender._id,
+    threadMessageId: reported._id,
+    reason: "harassment",
+  });
+
+  const result = await purgeExpiredThreadMessages();
+
+  assert.equal(result.deletedCount, 1);
+  assert.ok(await ThreadMessage.findById(reported._id), "reported evidence is kept");
+  assert.equal(await ThreadMessage.findById(plain._id), null);
+  assert.ok(await ThreadMessage.findById(fresh._id), "messages inside 72h are kept");
+});
+
+test("unsend soft-deletes the message and removes it from history", async () => {
+  const alice = await createUser("unsend-alice");
+  const bob = await createUser("unsend-bob");
+
+  const message = await createThreadMessage(alice, "kill me");
+  const socket = connect(alice);
+
+  const ack = await emitWithAck(socket, "unsend-thread-message", {
+    messageId: message._id.toString(),
+  });
+  assert.equal(ack.ok, true);
+
+  const stored = await ThreadMessage.findById(message._id).lean();
+  assert.ok(stored, "the row remains for moderation");
+  assert.equal(stored.deletedByUser, true);
+  assert.ok(stored.deletedAt instanceof Date);
+  assert.equal(stored.deletedBy.toString(), alice._id.toString());
+
+  const page = await getThreadHistory({ viewerId: bob._id });
+  assert.equal(
+    page.messages.some((m) => String(m._id) === String(message._id)),
+    false
+  );
+});
+
+test("admins can remove any thread message and users only receive a placeholder", async () => {
+  const admin = await createUser("thread-admin", { isAdmin: true });
+  const author = await createUser("remove-author");
+  const viewer = await createUser("remove-viewer");
+
+  const gif = {
+    url: "https://static.klipy.com/ii/secret.gif",
+    previewUrl: "https://static.klipy.com/ii/secret-preview.jpg",
+    width: 200,
+    height: 150,
+    provider: "klipy",
+  };
+  const message = await createThreadMessage(author, "highly sensitive text", {
+    type: "gif",
+    gif,
+  });
+  const reply = await createThreadMessage(viewer, "quoting the secret", {
+    replyTo: {
+      messageId: message._id,
+      sender: author._id,
+      content: message.content,
+      type: "gif",
+      nickname: author.nickname,
+    },
+  });
+  await ThreadMessage.updateOne(
+    { _id: message._id },
+    { $set: { reactions: [{ user: viewer._id, emoji: "👍" }] } }
+  );
+
+  const report = await Report.create({
+    reporter: viewer._id,
+    reported: author._id,
+    threadMessageId: message._id,
+    reason: "harassment",
+  });
+
+  const adminSocket = connect(admin);
+  const viewerSocket = connect(viewer);
+  await emitWithAck(adminSocket, "join-thread", {});
+  await emitWithAck(viewerSocket, "join-thread", {});
+
+  // Non-admins get a rejection and the message is untouched.
+  const forbidden = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/delete`,
+    { method: "PATCH", headers: authHeaders(viewer) }
+  );
+  assert.equal(forbidden.status, 403);
+  assert.equal(
+    (await ThreadMessage.findById(message._id)).deletedByAdmin,
+    false
+  );
+
+  const removed = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/delete`,
+    {
+      method: "PATCH",
+      headers: authHeaders(admin),
+      body: { reason: "doxxing" },
+    }
+  );
+  assert.equal(removed.status, 200);
+
+  // Content is retained for moderation, never deleted.
+  const stored = await ThreadMessage.findById(message._id).lean();
+  assert.equal(decryptMessage(stored.content), "highly sensitive text");
+  assert.equal(stored.deletedByAdmin, true);
+  assert.equal(stored.deletedByUser, false);
+  assert.equal(stored.deletedByAdminId.toString(), admin._id.toString());
+  assert.equal(stored.deletedByAdminReason, "doxxing");
+
+  // A reply that quoted this message no longer stores the copied text either.
+  const storedReply = await ThreadMessage.findById(reply._id).lean();
+  assert.equal(storedReply.replyTo.content, null);
+  assert.equal(storedReply.replyTo.type, "text");
+
+  // The pending report records the action taken.
+  const updatedReport = await Report.findById(report._id).lean();
+  assert.equal(updatedReport.actionTaken, "thread_message_removed");
+  assert.equal(updatedReport.actionTakenBy.toString(), admin._id.toString());
+  assert.equal(updatedReport.actionTakenReason, "doxxing");
+
+  // Live broadcast: regular users get a content-free placeholder.
+  const viewerBroadcast = viewerSocket.emitted
+    .filter((entry) => entry.event === "thread-message-moderated")
+    .at(-1)?.payload;
+  assert.ok(viewerBroadcast, "the removal is broadcast to the room");
+  assert.equal(String(viewerBroadcast._id), String(message._id));
+  assert.equal(viewerBroadcast.moderated, true);
+  assert.equal(viewerBroadcast.adminView, false);
+  assert.equal(viewerBroadcast.content, null);
+  assert.equal(viewerBroadcast.gif, null);
+  assert.equal(viewerBroadcast.type, "text");
+  assert.equal(viewerBroadcast.replyTo, null);
+  assert.deepEqual(viewerBroadcast.reactions, []);
+  assert.ok(
+    !JSON.stringify(viewerBroadcast).includes("highly sensitive text")
+  );
+  assert.ok(!JSON.stringify(viewerBroadcast).includes(gif.url));
+
+  // Admin sockets still receive the original evidence and removal metadata.
+  const adminBroadcast = adminSocket.emitted
+    .filter((entry) => entry.event === "thread-message-moderated")
+    .at(-1)?.payload;
+  assert.ok(adminBroadcast);
+  assert.equal(adminBroadcast.adminView, true);
+  assert.equal(adminBroadcast.content, "highly sensitive text");
+  assert.equal(adminBroadcast.gif.url, gif.url);
+  assert.equal(adminBroadcast.removedBy, admin.nickname);
+  assert.equal(adminBroadcast.removedReason, "doxxing");
+  assert.ok(adminBroadcast.removedAt);
+
+  // History for regular users returns the placeholder, including quoted text
+  // from replies that were stored before the removal.
+  let page = await getThreadHistory({ viewerId: viewer._id });
+  const userShaped = page.messages.find(
+    (m) => String(m._id) === String(message._id)
+  );
+  assert.equal(userShaped.content, null);
+  assert.equal(userShaped.gif, null);
+  assert.equal(userShaped.moderated, true);
+  assert.deepEqual(userShaped.reactions, []);
+  const replyShaped = page.messages.find(
+    (m) => String(m._id) === String(reply._id)
+  );
+  assert.equal(replyShaped.replyTo.content, null);
+  assert.equal(replyShaped.replyTo.removed, true);
+  assert.ok(!JSON.stringify(page).includes("highly sensitive text"));
+
+  // A reconnect fetches history through the socket and sees the placeholder.
+  const reconnectSocket = connect(viewer);
+  const rejoin = await emitWithAck(reconnectSocket, "join-thread", {});
+  assert.equal(rejoin.ok, true);
+  const reconnectedHistory = await emitWithAck(
+    reconnectSocket,
+    "get-thread-history",
+    {}
+  );
+  assert.equal(reconnectedHistory.ok, true);
+  const reconnected = reconnectedHistory.messages.find(
+    (m) => String(m._id) === String(message._id)
+  );
+  assert.ok(reconnected);
+  assert.equal(reconnected.content, null);
+  assert.equal(reconnected.moderated, true);
+
+  // Admin history returns the original body plus who/when/why.
+  page = await getThreadHistory({
+    viewerId: admin._id,
+    viewerIsAdmin: true,
+  });
+  const adminShaped = page.messages.find(
+    (m) => String(m._id) === String(message._id)
+  );
+  assert.equal(adminShaped.adminView, true);
+  assert.equal(adminShaped.content, "highly sensitive text");
+  assert.equal(adminShaped.gif.url, gif.url);
+  assert.equal(adminShaped.removedBy, admin.nickname);
+  assert.equal(adminShaped.removedReason, "doxxing");
+  assert.ok(adminShaped.removedAt);
+
+  // The admin report context keeps the distinct removed state plus who/when/why.
+  const adminContext = createMockResponse();
+  await handleGetThreadReportContext(
+    { params: { messageId: message._id.toString() } },
+    adminContext.res,
+    (err) => {
+      throw err;
+    }
+  );
+  const reportedContext = adminContext.body.messages.find(
+    (m) => m.context === "reported"
+  );
+  assert.equal(reportedContext.deletedByAdmin, true);
+  assert.equal(reportedContext.deletedByAdminName, admin.nickname);
+  assert.equal(reportedContext.deletedByAdminReason, "doxxing");
+  assert.equal(reportedContext.content, "highly sensitive text");
+
+  // The report list card carries the action and moderator metadata too.
+  const reportListResponse = createMockResponse();
+  await handleGetReports({ query: {} }, reportListResponse.res, (err) => {
+    throw err;
+  });
+  const reportCard = reportListResponse.body.find(
+    (r) => String(r._id) === String(report._id)
+  );
+  assert.ok(reportCard);
+  assert.equal(reportCard.actionTaken, "thread_message_removed");
+  assert.equal(reportCard.threadDeletedByAdmin, true);
+  assert.equal(reportCard.threadDeletedByUser, false);
+  assert.equal(reportCard.threadRemovedBy, admin.nickname);
+  assert.equal(reportCard.threadRemovedReason, "doxxing");
+  assert.ok(reportCard.threadRemovedAt);
+
+  // Repeated removal is an idempotent success and does not rebroadcast.
+  const moderatedBefore = viewerSocket.emitted.filter(
+    (entry) => entry.event === "thread-message-moderated"
+  ).length;
+  const again = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/delete`,
+    {
+      method: "PATCH",
+      headers: authHeaders(admin),
+      body: { reason: "different reason" },
+    }
+  );
+  assert.equal(again.status, 200);
+  assert.equal(again.body.alreadyRemoved, true);
+  assert.equal(
+    viewerSocket.emitted.filter(
+      (entry) => entry.event === "thread-message-moderated"
+    ).length,
+    moderatedBefore
+  );
+  const unchanged = await ThreadMessage.findById(message._id).lean();
+  assert.equal(unchanged.deletedByAdminReason, "doxxing");
+  assert.equal(
+    unchanged.deletedByAdminAt.getTime(),
+    stored.deletedByAdminAt.getTime()
+  );
+});
+
+test("admin removal after an author unsend records both states and stays hidden", async () => {
+  const admin = await createUser("post-unsend-admin", { isAdmin: true });
+  const author = await createUser("post-unsend-author");
+  const viewer = await createUser("post-unsend-viewer");
+
+  const message = await createThreadMessage(author, "already unsent words");
+  await ThreadMessage.updateOne(
+    { _id: message._id },
+    {
+      $set: {
+        deletedByUser: true,
+        deletedAt: new Date(),
+        deletedBy: author._id,
+      },
+    }
+  );
+  const report = await Report.create({
+    reporter: viewer._id,
+    reported: author._id,
+    threadMessageId: message._id,
+    reason: "harassment",
+  });
+
+  const adminSocket = connect(admin);
+  const viewerSocket = connect(viewer);
+  await emitWithAck(adminSocket, "join-thread", {});
+  await emitWithAck(viewerSocket, "join-thread", {});
+
+  const removed = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/delete`,
+    {
+      method: "PATCH",
+      headers: authHeaders(admin),
+      body: { reason: "post-unsend review" },
+    }
+  );
+  assert.equal(removed.status, 200);
+
+  const stored = await ThreadMessage.findById(message._id).lean();
+  assert.equal(stored.deletedByUser, true);
+  assert.equal(stored.deletedByAdmin, true);
+  assert.equal(stored.deletedByAdminReason, "post-unsend review");
+
+  // Regular users never see the message reappear.
+  const page = await getThreadHistory({ viewerId: viewer._id });
+  assert.equal(
+    page.messages.some((m) => String(m._id) === String(message._id)),
+    false
+  );
+  assert.equal(
+    viewerSocket.emitted.some(
+      (entry) => entry.event === "thread-message-moderated"
+    ),
+    false
+  );
+  assert.ok(
+    viewerSocket.emitted.some(
+      (entry) =>
+        entry.event === "thread-message-unsent" &&
+        String(entry.payload.messageId) === String(message._id)
+    )
+  );
+
+  // Admins do not re-expose author-unsent messages in the thread; they keep the
+  // original evidence in report context instead.
+  const adminPage = await getThreadHistory({
+    viewerId: admin._id,
+    viewerIsAdmin: true,
+  });
+  assert.equal(
+    adminPage.messages.some((m) => String(m._id) === String(message._id)),
+    false
+  );
+
+  const adminContext = createMockResponse();
+  await handleGetThreadReportContext(
+    { params: { messageId: message._id.toString() } },
+    adminContext.res,
+    (err) => {
+      throw err;
+    }
+  );
+  const reportedContext = adminContext.body.messages.find(
+    (m) => m.context === "reported"
+  );
+  assert.equal(reportedContext.content, "already unsent words");
+  assert.equal(reportedContext.deletedByUser, true);
+  assert.equal(reportedContext.deletedByAdmin, true);
+  assert.equal(reportedContext.deletedByAdminReason, "post-unsend review");
+
+  // The report card keeps author-deletion and moderator-removal as distinct
+  // states, while still recording the action taken.
+  const updatedReport = await Report.findById(report._id).lean();
+  assert.equal(updatedReport.actionTaken, "thread_message_removed");
+  const reportListResponse = createMockResponse();
+  await handleGetReports({ query: {} }, reportListResponse.res, (err) => {
+    throw err;
+  });
+  const reportCard = reportListResponse.body.find(
+    (r) => String(r._id) === String(report._id)
+  );
+  assert.equal(reportCard.threadDeletedByUser, true);
+  assert.equal(reportCard.threadDeletedByAdmin, true);
+  assert.equal(reportCard.actionTaken, "thread_message_removed");
+  assert.equal(reportCard.threadRemovedReason, "post-unsend review");
+});
+
+
+test("thread reactions aggregate counts and never expose reactor ids", async () => {
+  const alice = await createUser("react-alice");
+  const bob = await createUser("react-bob");
+  const carol = await createUser("react-carol");
+
+  const message = await createThreadMessage(alice, "react to me");
+  const aliceSocket = connect(alice);
+  const bobSocket = connect(bob);
+  const carolSocket = connect(carol);
+
+  await emitWithAck(aliceSocket, "join-thread", {});
+  await emitWithAck(bobSocket, "join-thread", {});
+  await emitWithAck(carolSocket, "join-thread", {});
+
+  const first = await emitWithAck(bobSocket, "react-thread-message", {
+    messageId: message._id.toString(),
+    emoji: "👍",
+  });
+  assert.equal(first.ok, true);
+
+  let broadcast = aliceSocket.emitted
+    .filter((entry) => entry.event === "thread-message-reaction")
+    .at(-1);
+  assert.deepEqual(broadcast.payload.reactions, [
+    { emoji: "👍", count: 1, mine: false },
+  ]);
+
+  const second = await emitWithAck(carolSocket, "react-thread-message", {
+    messageId: message._id.toString(),
+    emoji: "👍",
+  });
+  assert.equal(second.ok, true);
+
+  broadcast = bobSocket.emitted
+    .filter((entry) => entry.event === "thread-message-reaction")
+    .at(-1);
+  assert.deepEqual(broadcast.payload.reactions, [
+    { emoji: "👍", count: 2, mine: true },
+  ]);
+  assert.ok(
+    !JSON.stringify(broadcast.payload).includes(bob._id.toString()) &&
+      !JSON.stringify(broadcast.payload).includes(carol._id.toString()),
+    "no reactor account ids are exposed"
+  );
+
+  // A second tap with the same emoji toggles the viewer's reaction off.
+  const removed = await emitWithAck(bobSocket, "react-thread-message", {
+    messageId: message._id.toString(),
+    emoji: null,
+  });
+  assert.equal(removed.ok, true);
+
+  broadcast = aliceSocket.emitted
+    .filter((entry) => entry.event === "thread-message-reaction")
+    .at(-1);
+  assert.deepEqual(broadcast.payload.reactions, [
+    { emoji: "👍", count: 1, mine: false },
+  ]);
+
+  const stored = await ThreadMessage.findById(message._id).lean();
+  assert.equal(stored.reactions.length, 1);
+  assert.equal(stored.reactions[0].emoji, "👍");
+  assert.equal(stored.reactions[0].user.toString(), carol._id.toString());
+});
+
+test("thread GIF messages validate the URL and keep the provider server-side", async () => {
+  const alice = await createUser("gif-alice");
+  const bob = await createUser("gif-bob");
+  const socket = connect(alice);
+  const bobSocket = connect(bob);
+
+  await emitWithAck(socket, "join-thread", {});
+  await emitWithAck(bobSocket, "join-thread", {});
+
+  const gif = {
+    url: "https://static.klipy.com/path/loop.gif",
+    previewUrl: "https://static.klipy.com/path/loop-preview.jpg",
+    width: 320,
+    height: 200,
+    provider: "evil-provider",
+  };
+
+  const ack = await emitWithAck(socket, "send-thread-message", {
+    type: "gif",
+    gif,
+  });
+  assert.equal(ack.ok, true);
+
+  const stored = await ThreadMessage.findById(ack.messageId).lean();
+  assert.equal(stored.type, "gif");
+  assert.equal(stored.gif.provider, "klipy");
+  assert.equal(stored.gif.url, gif.url);
+  assert.equal(decryptMessage(stored.content), "[GIF]");
+
+  const received = bobSocket.emitted.find(
+    (entry) => entry.event === "thread-message" && entry.payload.type === "gif"
+  );
+  assert.ok(received);
+  assert.equal(received.payload.gif.url, gif.url);
+
+  const rejected = await emitWithAck(socket, "send-thread-message", {
+    type: "gif",
+    gif: { ...gif, url: "https://evil.example/loop.gif" },
+  });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.code, "THREAD_VALIDATION");
+});
+
+test("thread replies are resolved server-side and labelled per viewer", async () => {
+  const alice = await createUser("reply-alice");
+  const bob = await createUser("reply-bob");
+  const carol = await createUser("reply-carol");
+
+  const original = await createThreadMessage(alice, "the original take");
+  const bobSocket = connect(bob);
+  const aliceSocket = connect(alice);
+  const carolSocket = connect(carol);
+
+  await emitWithAck(bobSocket, "join-thread", {});
+  await emitWithAck(aliceSocket, "join-thread", {});
+  await emitWithAck(carolSocket, "join-thread", {});
+
+  const ack = await emitWithAck(bobSocket, "send-thread-message", {
+    content: "replying",
+    replyTo: {
+      messageId: original._id.toString(),
+      // Client-supplied content/nickname must be ignored.
+      content: "spoofed",
+      nickname: "Spoofed",
+    },
+  });
+  assert.equal(ack.ok, true);
+
+  const aliceView = aliceSocket.emitted
+    .filter((entry) => entry.event === "thread-message")
+    .at(-1).payload;
+  assert.equal(aliceView.replyTo.content, "the original take");
+  assert.equal(aliceView.replyTo.nickname, alice.nickname);
+  assert.equal(aliceView.replyTo.viewerRelative, true);
+  assert.equal(aliceView.replyTo.senderIsYou, true);
+
+  const carolView = carolSocket.emitted
+    .filter((entry) => entry.event === "thread-message")
+    .at(-1).payload;
+  assert.equal(carolView.replyTo.content, "the original take");
+  assert.equal(carolView.replyTo.nickname, alice.nickname);
+  assert.equal(carolView.replyTo.senderIsYou, false);
+  assert.ok(
+    !JSON.stringify(carolView.replyTo).includes(alice._id.toString()),
+    "reply shape contains no account id"
+  );
+});
+
+test("a declined thread request blocks the same sender for the decline window", async () => {
+  const sender = await createUser("decline-sender");
+  const requester = await createUser("decline-requester");
+
+  const message = await createThreadMessage(sender, "friend me");
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const senderSocket = connect(sender, { thread: false, friends: true });
+
+  const sent = await emitWithAck(
+    requesterSocket,
+    "send-friend-request-from-thread",
+    { messageId: message._id.toString() }
+  );
+  assert.equal(sent.ok, true);
+
+  await senderSocket.trigger("respond-friend-request", {
+    friendshipId: sent.friendshipId.toString(),
+    accept: false,
+  });
+
+  assert.equal(await Friendship.countDocuments({ requestedBy: requester._id }), 0);
+
+  const memory = await ThreadFriendRequestDecline.findOne({
+    sender: requester._id,
+    recipient: sender._id,
+  }).lean();
+  assert.ok(memory, "the decline is remembered directionally");
+  assert.ok(memory.expiresAt.getTime() > Date.now());
+
+  const retry = await emitWithAck(
+    requesterSocket,
+    "send-friend-request-from-thread",
+    { messageId: message._id.toString() }
+  );
+  assert.equal(retry.ok, false);
+  // Same code/message as the opt-out so the sender cannot tell it was declined.
+  assert.equal(retry.code, "THREAD_REQUESTS_OPTED_OUT");
+});
+
+test("pending request expiry keeps 1v1 at 10 minutes and normalizes thread to 72 hours", async () => {
+  const alice = await createUser("expire-alice");
+  const bob = await createUser("expire-bob");
+  const carol = await createUser("expire-carol");
+
+  const pair1 = [alice._id.toString(), bob._id.toString()].sort();
+  const conversation = await Conversation.create({
+    participants: [alice._id, bob._id],
+    isActive: true,
+  });
+  const expired = await Friendship.create({
+    userA: pair1[0],
+    userB: pair1[1],
+    pairKey: pair1.join("_"),
+    status: "pending",
+    requestedBy: alice._id,
+    origin: "conversation",
+    conversationId: conversation._id,
+    pendingExpiresAt: new Date(Date.now() - 60 * 1000),
+  });
+
+  const pair2 = [alice._id.toString(), carol._id.toString()].sort();
+  const legacyThread = await Friendship.create({
+    userA: pair2[0],
+    userB: pair2[1],
+    pairKey: pair2.join("_"),
+    status: "pending",
+    requestedBy: alice._id,
+    origin: "thread",
+    pendingExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+  });
+  // Pretend the request was created two hours ago with the old 10-minute TTL.
+  await Friendship.collection.updateOne(
+    { _id: legacyThread._id },
+    { $set: { createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000) } }
+  );
+
+  const result = await expirePendingFriendRequests();
+  assert.equal(result.deletedCount, 1);
+  assert.equal(await Friendship.findById(expired._id), null);
+
+  const normalized = await Friendship.findById(legacyThread._id).lean();
+  assert.ok(normalized, "legacy thread request is not deleted");
+  const expected = new Date(normalized.createdAt).getTime() + 72 * 60 * 60 * 1000;
+  assert.equal(new Date(normalized.pendingExpiresAt).getTime(), expected);
+});
+
+test("thread-banned users cannot join or post; muted users can read but not post", async () => {
+  const banned = await createUser("banned-user", { threadBanned: true });
+  const muted = await createUser("muted-user", {
+    threadMutedUntil: new Date(Date.now() + 60 * 60 * 1000),
+  });
+
+  const bannedSocket = connect(banned);
+  const bannedJoin = await emitWithAck(bannedSocket, "join-thread", {});
+  assert.equal(bannedJoin.ok, false);
+  assert.equal(bannedJoin.code, "THREAD_BANNED");
+
+  const bannedSend = await emitWithAck(bannedSocket, "send-thread-message", {
+    content: "should not pass",
+  });
+  assert.equal(bannedSend.ok, false);
+  assert.equal(bannedSend.code, "THREAD_BANNED");
+  assert.equal(await ThreadMessage.countDocuments({ sender: banned._id }), 0);
+
+  const mutedSocket = connect(muted);
+  const mutedJoin = await emitWithAck(mutedSocket, "join-thread", {});
+  assert.equal(mutedJoin.ok, true);
+  assert.equal(mutedJoin.canRead, true);
+  assert.equal(mutedJoin.canPost, false);
+
+  const mutedSend = await emitWithAck(mutedSocket, "send-thread-message", {
+    content: "still no",
+  });
+  assert.equal(mutedSend.ok, false);
+  assert.equal(mutedSend.code, "THREAD_MUTED");
+  assert.equal(await ThreadMessage.countDocuments({ sender: muted._id }), 0);
+});
+
+test("friend request from a thread message snapshots nickname/avatar without a conversation", async () => {
+  const sender = await createUser("req-sender");
+  const requester = await createUser("req-requester");
+
+  const message = await createThreadMessage(sender, "nice take");
+  const socket = connect(requester, { thread: false, friends: true });
+
+  const ack = await emitWithAck(socket, "send-friend-request-from-thread", {
+    messageId: message._id.toString(),
+  });
+
+  assert.equal(ack.ok, true);
+
+  const friendship = await Friendship.findOne({ requestedBy: requester._id }).lean();
+  assert.ok(friendship);
+  assert.equal(friendship.status, "pending");
+  assert.equal(friendship.origin, "thread");
+  assert.equal(friendship.conversationId, undefined);
+  assert.equal(friendship.threadMessageId.toString(), message._id.toString());
+  assert.equal(friendship.threadNickname, message.nickname);
+  assert.equal(friendship.threadAvatarSeed, message.avatarSeed);
+  assert.equal(friendship.threadHandle, null, "no new handle is written");
+  assert.equal(friendship.threadPreview, "nice take");
+
+  const ttl = friendship.pendingExpiresAt.getTime() - Date.now();
+  assert.ok(
+    ttl > 71 * 60 * 60 * 1000 && ttl <= 72 * 60 * 60 * 1000,
+    "thread requests expire after 72 hours"
+  );
+
+  // Legacy read fallback still works for old documents that only have a handle.
+  await Friendship.updateOne(
+    { _id: friendship._id },
+    {
+      $set: { threadHandle: "Legacy Handle" },
+      $unset: { threadNickname: "" },
+    }
+  );
+  const legacy = await Friendship.findById(friendship._id).lean();
+  assert.equal(legacy.threadNickname, undefined);
+  assert.equal(legacy.threadHandle, "Legacy Handle");
+
+  // Duplicate request is reported as "already sent" (the client treats it as success).
+  const duplicate = await emitWithAck(socket, "send-friend-request-from-thread", {
+    messageId: message._id.toString(),
+  });
+  assert.equal(duplicate.ok, false);
+  assert.equal(duplicate.code, "REQUEST_ALREADY_SENT");
+});
+
+test("thread friend requests respect opt-out, pending cap, and DB-backed daily cap", async () => {
+  const requester = await createUser("cap-requester");
+  const socket = connect(requester, { thread: false, friends: true });
+
+  const optedOut = await createUser("cap-opted-out", {
+    threadFriendRequestsOptOut: true,
+  });
+  const optedOutMessage = await createThreadMessage(optedOut, "nope");
+
+  const optedOutAck = await emitWithAck(
+    socket,
+    "send-friend-request-from-thread",
+    { messageId: optedOutMessage._id.toString() }
+  );
+  assert.equal(optedOutAck.ok, false);
+  assert.equal(optedOutAck.code, "THREAD_REQUESTS_OPTED_OUT");
+
+  // Five successful requests fill the pending cap.
+  for (let i = 0; i < 5; i += 1) {
+    const sender = await createUser(`cap-sender-${i}`);
+    const message = await createThreadMessage(sender, `message ${i}`);
+    const ack = await emitWithAck(socket, "send-friend-request-from-thread", {
+      messageId: message._id.toString(),
+    });
+    assert.equal(ack.ok, true, `request ${i} succeeds`);
+  }
+
+  const extraSender = await createUser("cap-extra");
+  const extraMessage = await createThreadMessage(extraSender, "extra");
+  const pendingCap = await emitWithAck(socket, "send-friend-request-from-thread", {
+    messageId: extraMessage._id.toString(),
+  });
+  assert.equal(pendingCap.ok, false);
+  assert.equal(pendingCap.code, "THREAD_PENDING_LIMIT");
+
+  // Clearing pending requests and leaving five older requests from today
+  // exposes the daily outgoing cap. It is counted from Friendship rows, so it
+  // also survives the in-memory reset below (which models a server restart).
+  await Friendship.deleteMany({ requestedBy: requester._id });
+  for (let i = 0; i < 5; i += 1) {
+    const other = await createUser(`history-friend-${i}`);
+    const pair = [requester._id.toString(), other._id.toString()].sort();
+    await Friendship.create({
+      userA: pair[0],
+      userB: pair[1],
+      pairKey: pair.join("_"),
+      status: "accepted",
+      requestedBy: requester._id,
+      origin: "thread",
+    });
+  }
+
+  const dailyCap = await emitWithAck(socket, "send-friend-request-from-thread", {
+    messageId: extraMessage._id.toString(),
+  });
+  assert.equal(dailyCap.ok, false);
+  assert.equal(dailyCap.code, "RATE_LIMITED");
+
+  resetThreadRateLimits();
+  const afterRestart = await emitWithAck(
+    socket,
+    "send-friend-request-from-thread",
+    { messageId: extraMessage._id.toString() }
+  );
+  assert.equal(afterRestart.ok, false);
+  assert.equal(afterRestart.code, "RATE_LIMITED");
+});
+
+test("a mutual thread friend request auto-accepts, and an expired message still works", async () => {
+  const alice = await createUser("mutual-alice");
+  const bob = await createUser("mutual-bob");
+
+  // Alice already has a pending thread-origin request to Bob.
+  await Friendship.create({
+    userA: [alice._id.toString(), bob._id.toString()].sort()[0],
+    userB: [alice._id.toString(), bob._id.toString()].sort()[1],
+    pairKey: [alice._id.toString(), bob._id.toString()].sort().join("_"),
+    status: "pending",
+    requestedBy: alice._id,
+    origin: "thread",
+    threadHandle: "Alice Handle",
+    threadPreview: "earlier message",
+    pendingExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+  });
+
+  const aliceMessage = await createThreadMessage(alice, "mutual?", {
+    createdAt: new Date(Date.now() - 96 * 60 * 60 * 1000),
+  });
+
+  const bobSocket = connect(bob, { thread: false, friends: true });
+  const ack = await emitWithAck(bobSocket, "send-friend-request-from-thread", {
+    messageId: aliceMessage._id.toString(),
+  });
+
+  assert.equal(ack.ok, true);
+  assert.equal(ack.accepted, true);
+
+  const friendship = await Friendship.findOne({
+    pairKey: [alice._id.toString(), bob._id.toString()].sort().join("_"),
+  }).lean();
+  assert.equal(friendship.status, "accepted");
+});
+
+test("slow mode rejects a second message inside the 10 second interval", async () => {
+  const alice = await createUser("slow-alice");
+  await setThreadSettings({ slowMode: true });
+
+  const socket = connect(alice);
+  const join = await emitWithAck(socket, "join-thread", {});
+  assert.equal(join.ok, true);
+  assert.equal(join.slowMode, true);
+
+  const first = await emitWithAck(socket, "send-thread-message", {
+    content: "first",
+  });
+  assert.equal(first.ok, true);
+
+  const second = await emitWithAck(socket, "send-thread-message", {
+    content: "too soon",
+  });
+  assert.equal(second.ok, false);
+  assert.equal(second.code, "THREAD_RATE_LIMITED");
+
+  assert.equal(await ThreadMessage.countDocuments({ sender: alice._id }), 1);
+});
+
+test("1v1 cleanup never touches thread messages", async () => {
+  const alice = await createUser("isolation-alice");
+  const bob = await createUser("isolation-bob");
+
+  const threadMessage = await createThreadMessage(alice, "thread stays");
+  const conversation = await Conversation.create({
+    participants: [alice._id, bob._id],
+    isActive: false,
+  });
+  await Message.create({
+    sender: alice._id,
+    conversation: conversation._id,
+    content: encryptMessage("direct message"),
+  });
+
+  const result = await deleteConversationMessages(conversation._id);
+  assert.equal(result.deletedCount, 1, "only the 1v1 message is deleted");
+  assert.equal(await Message.countDocuments({ conversation: conversation._id }), 0);
+  assert.ok(
+    await ThreadMessage.findById(threadMessage._id),
+    "the thread message survives 1v1 cleanup"
+  );
+
+  const page = await getThreadHistory({ viewerId: bob._id });
+  assert.equal(
+    page.messages.some((m) => String(m._id) === String(threadMessage._id)),
+    true,
+    "the thread message is still visible in thread history"
+  );
+});

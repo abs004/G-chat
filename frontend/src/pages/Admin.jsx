@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
+import { getAvatarUrl } from "../utils/avatarUtils.js";
 import { useSocket } from "../context/SocketContext.jsx";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -208,6 +209,99 @@ function StatCardSkeleton() {
   );
 }
 
+// Global Campus Thread switch. Slow mode forces one message every 10 seconds
+// per user; it is stored in the singleton ThreadSettings document.
+function ThreadSettingsCard({ authenticatedFetch }) {
+  const [slowMode, setSlowMode] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/thread/settings`,
+        { headers: authHeaders() }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Failed to load thread settings");
+      setSlowMode(data.slowMode === true);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, [authenticatedFetch]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const toggle = async () => {
+    if (saving || slowMode === null) return;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/thread/settings`,
+        {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify({ slowMode: !slowMode }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Failed to update thread settings");
+      setSlowMode(data.slowMode === true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mt-6 bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+            <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 010 18M12 3a15 15 0 000 18" />
+              <circle cx="12" cy="12" r="9" />
+            </svg>
+          </div>
+          <div className="min-w-0">
+            <p className="text-white text-sm font-semibold">Campus Thread slow mode</p>
+            <p className="text-[#6B7280] text-xs leading-relaxed mt-0.5">
+              When on, each user can post once every 10 seconds.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={slowMode === true}
+          aria-label="Toggle Campus Thread slow mode"
+          disabled={saving || slowMode === null}
+          onClick={toggle}
+          className={`relative w-11 h-6 rounded-full border transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-default ${
+            slowMode
+              ? "bg-emerald-500 border-emerald-400"
+              : "bg-white/[0.08] border-white/[0.12]"
+          }`}
+        >
+          <span
+            className={`absolute top-[3px] left-[3px] w-[18px] h-[18px] rounded-full bg-white transition-transform ${
+              slowMode ? "translate-x-[20px]" : "translate-x-0"
+            }`}
+          />
+        </button>
+      </div>
+
+      {error && <p className="text-red-400 text-xs">{error}</p>}
+    </div>
+  );
+}
+
 function OverviewTab({ authenticatedFetch }) {
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -322,6 +416,8 @@ function OverviewTab({ authenticatedFetch }) {
               />
             ))}
       </div>
+
+      <ThreadSettingsCard authenticatedFetch={authenticatedFetch} />
     </div>
   );
 }
@@ -439,8 +535,267 @@ function ChatModal({ conversationId, onClose, authenticatedFetch }) {
   );
 }
 
+function ThreadReportModal({ messageId, authenticatedFetch, onClose }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [removeReason, setRemoveReason] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/reports/thread/${messageId}`,
+        { headers: authHeaders() }
+      );
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.message || "Failed to load thread context");
+      setData(payload);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [messageId, authenticatedFetch]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const deleteMessage = async (targetId) => {
+    if (deleting || !targetId) return;
+    setDeleting(true);
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/thread/messages/${targetId}/delete`,
+        {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify(removeReason.trim() ? { reason: removeReason.trim() } : {}),
+        }
+      );
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.message || "Failed to delete message");
+      setRemoveTarget(null);
+      setRemoveReason("");
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
+      <div
+        className="bg-[#111418] border border-white/[0.08] rounded-2xl w-full max-w-lg mx-4 flex flex-col shadow-2xl max-h-[82vh]"
+        style={{ fontFamily: "'Sora', sans-serif" }}
+      >
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06] shrink-0">
+          <div>
+            <p className="text-white font-semibold text-sm">Reported Thread Message</p>
+            <p className="text-[#6B7280] text-xs mt-0.5">Previous and next message for context</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="text-[#6B7280] hover:text-white p-1.5 rounded-lg hover:bg-white/[0.05] border-none bg-transparent cursor-pointer"
+          >
+            <svg fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="w-4 h-4">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div
+          className="flex-1 overflow-y-auto p-5 flex flex-col gap-3"
+          style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.06) transparent" }}
+        >
+          {loading && <LoadingCenter />}
+          {error && <ErrorCenter message={error} onRetry={load} />}
+
+          {!loading && !error && data?.threadFriendRequest && (
+            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] px-4 py-3 text-xs text-[#9CA3AF]">
+              <p className="text-emerald-400 font-semibold mb-1">
+                Friend request tied to this message
+              </p>
+              <p className="flex items-center gap-2 min-w-0">
+                Status: <span className="text-white capitalize">{data.threadFriendRequest.status}</span>
+                {" · "}Nickname:
+                <img
+                  src={getAvatarUrl(
+                    data.threadFriendRequest.avatarSeed || "default",
+                    data.threadFriendRequest.avatarOptions || {}
+                  )}
+                  alt=""
+                  className="w-6 h-6 rounded-full object-cover shrink-0 bg-white/[0.04]"
+                />
+                <span className="text-white truncate">
+                  {data.threadFriendRequest.nickname || "—"}
+                </span>
+              </p>
+              {data.threadFriendRequest.preview && (
+                <p className="mt-1 line-clamp-2">“{data.threadFriendRequest.preview}”</p>
+              )}
+            </div>
+          )}
+
+          {!loading && !error && data?.messages?.map((msg) => (
+            <div
+              key={`${msg._id}-${msg.context}`}
+              className={`flex flex-col gap-1 rounded-xl px-4 py-3 border ${
+                msg.reported
+                  ? "bg-amber-500/[0.05] border-amber-500/30"
+                  : "bg-white/[0.03] border-white/[0.06]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="flex items-center gap-2 min-w-0 text-[0.65rem] text-[#4B5563] font-mono">
+                  <img
+                    src={getAvatarUrl(
+                      msg.avatarSeed || "default",
+                      msg.avatarOptions || {}
+                    )}
+                    alt=""
+                    className="w-6 h-6 rounded-full object-cover shrink-0 bg-white/[0.04]"
+                  />
+                  <span className="truncate">
+                    {msg.nickname || msg.handle || "Anonymous"} · {msg.sender || "unknown"}
+                  </span>
+                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {msg.context !== "reported" && (
+                    <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[0.6rem] font-semibold text-[#6B7280] capitalize">
+                      {msg.context}
+                    </span>
+                  )}
+                  {msg.reported && (
+                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-amber-400">
+                      Reported
+                    </span>
+                  )}
+                  {msg.deletedByUser && (
+                    <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-red-400">
+                      Deleted by user
+                    </span>
+                  )}
+                  {msg.deletedByAdmin && (
+                    <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-red-400">
+                      Removed by moderator
+                    </span>
+                  )}
+                  {msg.deletedByAdmin && msg.deletedByAdminAt && (
+                    <span className="text-[0.6rem] text-red-400/80">
+                      {msg.deletedByAdminName
+                        ? `by ${msg.deletedByAdminName} · `
+                        : ""}
+                      {formatDate(msg.deletedByAdminAt)}
+                      {msg.deletedByAdminReason
+                        ? ` · ${msg.deletedByAdminReason}`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {msg.type === "gif" && msg.gif?.url ? (
+                <div className="flex flex-col gap-1.5">
+                  <img
+                    src={msg.gif.previewUrl || msg.gif.url}
+                    alt="GIF evidence"
+                    className="max-h-56 w-auto max-w-full rounded-xl border border-white/[0.08] object-contain"
+                  />
+                  <a
+                    href={msg.gif.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-emerald-400 hover:text-emerald-300 text-[0.65rem] break-all underline underline-offset-2"
+                  >
+                    {msg.gif.url}
+                  </a>
+                </div>
+              ) : (
+                <p className="text-[#E5E7EB] text-sm leading-relaxed break-words whitespace-pre-wrap">
+                  {msg.content}
+                </p>
+              )}
+
+              {Array.isArray(msg.reactions) && msg.reactions.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {msg.reactions.map((reaction) => (
+                    <span
+                      key={reaction.emoji}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[0.65rem] text-[#D1D5DB]"
+                    >
+                      <span>{reaction.emoji}</span>
+                      <span className="font-semibold">{reaction.count}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 justify-between">
+                <span className="text-[0.6rem] text-[#374151]">{formatDate(msg.createdAt)}</span>
+                {!msg.deletedByAdmin && (
+                  <button
+                    onClick={() => {
+                      setRemoveTarget(String(msg._id));
+                      setRemoveReason("");
+                    }}
+                    disabled={deleting}
+                    className="text-[0.65rem] font-semibold px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 cursor-pointer transition-all disabled:opacity-50"
+                  >
+                    Remove message
+                  </button>
+                )}
+              </div>
+
+              {removeTarget === String(msg._id) && (
+                <div className="flex flex-col gap-2 rounded-lg border border-red-500/25 bg-red-500/[0.05] p-2.5">
+                  <input
+                    type="text"
+                    value={removeReason}
+                    onChange={(event) => setRemoveReason(event.target.value)}
+                    maxLength={200}
+                    placeholder="Reason (optional, visible to moderators)"
+                    className="w-full rounded-lg bg-white/[0.04] border border-white/[0.08] px-2.5 py-1.5 text-xs text-white placeholder-[#4B5563] outline-none focus:border-red-500/40"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      onClick={() => {
+                        setRemoveTarget(null);
+                        setRemoveReason("");
+                      }}
+                      disabled={deleting}
+                      className="text-[0.65rem] font-semibold px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => deleteMessage(String(msg._id))}
+                      disabled={deleting}
+                      className="text-[0.65rem] font-semibold px-2.5 py-1.5 rounded-lg bg-red-500/15 border border-red-500/25 text-red-400 hover:bg-red-500/25 cursor-pointer disabled:opacity-50"
+                    >
+                      {deleting ? "Removing…" : "Confirm removal"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
 function ReportCard({ report, onRefresh, authenticatedFetch }) {
   const [chatOpen, setChatOpen] = useState(false);
+  const [threadOpen, setThreadOpen] = useState(false);
   const [loadingAction, setLoadingAction] = useState("");
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [banModalOpen, setBanModalOpen] = useState(false);
@@ -504,6 +859,11 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
             <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border ${STATUS_BADGE[report.status]}`}>
               {report.status.charAt(0).toUpperCase() + report.status.slice(1)}
             </span>
+            {report.isThreadReport && (
+              <span className="inline-flex items-center gap-1 text-[0.65rem] font-semibold px-2 py-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+                Campus Thread
+              </span>
+            )}
             <span className="text-white font-semibold text-sm capitalize">{report.reason}</span>
           </div>
           <span className="text-[#4B5563] text-xs shrink-0">{formatDate(report.createdAt)}</span>
@@ -512,6 +872,85 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
         {/* Description */}
         {report.description && (
           <p className="text-[#9CA3AF] text-sm leading-relaxed line-clamp-2">{report.description}</p>
+        )}
+
+        {report.isThreadReport && (
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3.5 py-3 flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-[#4B5563]">
+                Thread nickname
+              </p>
+              <div className="flex items-center gap-2 min-w-0">
+                <img
+                  src={getAvatarUrl(
+                    report.threadAvatarSeed || "default",
+                    report.threadAvatarOptions || {}
+                  )}
+                  alt=""
+                  className="w-6 h-6 rounded-full object-cover shrink-0 bg-white/[0.04]"
+                />
+                <p className="text-emerald-400 text-xs font-semibold truncate">
+                  {report.threadNickname || report.threadHandle || "Unknown"}
+                </p>
+              </div>
+            </div>
+            {report.threadGif ? (
+              <div className="flex flex-col gap-1">
+                <img
+                  src={report.threadGif.previewUrl || report.threadGif.url}
+                  alt="Reported GIF"
+                  className="max-h-40 w-auto max-w-full rounded-lg border border-white/[0.08] object-contain"
+                />
+                <a
+                  href={report.threadGif.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-emerald-400 hover:text-emerald-300 text-[0.65rem] break-all underline underline-offset-2"
+                >
+                  {report.threadGif.url}
+                </a>
+              </div>
+            ) : (
+              <p className="text-[#D1D5DB] text-xs leading-relaxed line-clamp-3">
+                {report.threadPreview || "Message unavailable"}
+              </p>
+            )}
+            {report.threadDeletedByUser && (
+              <span className="self-start mt-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-red-400">
+                Deleted by user
+              </span>
+            )}
+            {report.threadDeletedByAdmin && (
+              <span className="self-start mt-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-red-400">
+                Removed by moderator
+              </span>
+            )}
+            {report.actionTaken === "thread_message_removed" && (
+              <span className="self-start mt-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-emerald-400">
+                Action taken: message removed
+              </span>
+            )}
+            {report.threadRemovedReason && (
+              <p className="text-[0.65rem] text-[#6B7280]">
+                Moderator reason: {report.threadRemovedReason}
+              </p>
+            )}
+            {report.threadDeletedByAdmin && report.threadRemovedBy && (
+              <p className="text-[0.65rem] text-[#6B7280]">
+                Removed by {report.threadRemovedBy}
+                {report.threadRemovedAt
+                  ? ` · ${formatDate(report.threadRemovedAt)}`
+                  : ""}
+              </p>
+            )}
+            {report.threadMessageDeleted &&
+              !report.threadDeletedByUser &&
+              !report.threadDeletedByAdmin && (
+                <span className="self-start mt-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-red-400">
+                  Message deleted
+                </span>
+              )}
+          </div>
         )}
 
         {Array.isArray(report.gifUrls) && report.gifUrls.length > 0 && (
@@ -543,8 +982,22 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
           </div>
         </div>
 
-        {/* View Chat Action (always available if pending or retained) */}
-        {(isPending || (report.conversationRetainUntil && new Date(report.conversationRetainUntil) > new Date())) && (
+        {/* View context action */}
+        {report.isThreadReport && (
+          <div className="flex items-center gap-3 flex-wrap">
+            <button
+              onClick={() => setThreadOpen(true)}
+              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer transition-all"
+            >
+              <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-3.5 h-3.5">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+              </svg>
+              View Thread Context
+            </button>
+          </div>
+        )}
+
+        {!report.isThreadReport && (isPending || (report.conversationRetainUntil && new Date(report.conversationRetainUntil) > new Date())) && (
           <div className="flex items-center gap-3 flex-wrap">
             <button
               onClick={() => setChatOpen(true)}
@@ -646,6 +1099,15 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
         <ChatModal
           conversationId={report.conversationId}
           onClose={() => setChatOpen(false)}
+          authenticatedFetch={authenticatedFetch}
+        />
+      )}
+
+      {/* Thread report context modal */}
+      {threadOpen && report.threadMessageId && (
+        <ThreadReportModal
+          messageId={report.threadMessageId}
+          onClose={() => setThreadOpen(false)}
           authenticatedFetch={authenticatedFetch}
         />
       )}
@@ -1096,6 +1558,59 @@ function BanActions({ user, currentUserId, onAction, loadingId }) {
   );
 }
 
+// Campus Thread per-user restrictions. Shown next to the normal ban menu so
+// moderators can mute someone without banning the whole account.
+function ThreadActions({ user, onAction, loadingId }) {
+  const isLoading = loadingId === user._id;
+  const isMuted =
+    user.threadMutedUntil && new Date(user.threadMutedUntil).getTime() > Date.now();
+
+  if (user.isAdmin) return null;
+
+  return (
+    <div className="flex items-center gap-1.5 flex-wrap mt-1">
+      <button
+        type="button"
+        disabled={isLoading}
+        onClick={() => {
+          onAction(
+            user._id,
+            user.threadBanned ? "thread-unban" : "thread-ban"
+          ).catch(() => {});
+        }}
+        className={`text-[0.62rem] font-semibold px-2 py-1 rounded-lg border cursor-pointer transition-all disabled:opacity-50 ${
+          user.threadBanned
+            ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20"
+            : "bg-white/[0.03] border-white/[0.07] text-[#9CA3AF] hover:text-red-400 hover:border-red-500/20"
+        }`}
+      >
+        {isLoading ? "…" : user.threadBanned ? "Thread unban" : "Thread ban"}
+      </button>
+
+      {!user.threadBanned && (
+        <button
+          type="button"
+          disabled={isLoading}
+          onClick={() => {
+            onAction(
+              user._id,
+              isMuted ? "thread-unmute" : "thread-mute",
+              "24h"
+            ).catch(() => {});
+          }}
+          className={`text-[0.62rem] font-semibold px-2 py-1 rounded-lg border cursor-pointer transition-all disabled:opacity-50 ${
+            isMuted
+              ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20"
+              : "bg-white/[0.03] border-white/[0.07] text-[#9CA3AF] hover:text-amber-400 hover:border-amber-500/20"
+          }`}
+        >
+          {isMuted ? "Unmute" : "Mute 24h"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 // Inline table cell: clickable report count
 function ReportCell({ user, authenticatedFetch }) {
   const [open, setOpen] = useState(false);
@@ -1243,6 +1758,7 @@ function UserCard({ user, currentUserId, onAction, loadingId, authenticatedFetch
           <UserStatusBadge user={user} />
           <BanActions user={user} currentUserId={currentUserId} onAction={onAction} loadingId={loadingId} />
         </div>
+        <ThreadActions user={user} onAction={onAction} loadingId={loadingId} />
       </div>
 
       {reportsOpen && <UserReportsModal userId={user._id} authenticatedFetch={authenticatedFetch} onClose={() => setReportsOpen(false)} />}
@@ -1289,8 +1805,23 @@ function UsersTab({ authenticatedFetch }) {
   const handleAction = async (userId, action, duration, reason) => {
     setLoadingId(userId);
     try {
-      const url = `${API_BASE_URL}/admin/users/${userId}/${action}`;
-      const body = action === "ban" ? JSON.stringify({ duration, reason }) : undefined;
+      let url;
+      let body;
+
+      if (action === "thread-ban" || action === "thread-unban") {
+        url = `${API_BASE_URL}/admin/users/${userId}/thread-ban`;
+        body = JSON.stringify({ banned: action === "thread-ban" });
+      } else if (action === "thread-mute") {
+        url = `${API_BASE_URL}/admin/users/${userId}/thread-mute`;
+        body = JSON.stringify({ muted: true, duration: duration || "24h" });
+      } else if (action === "thread-unmute") {
+        url = `${API_BASE_URL}/admin/users/${userId}/thread-mute`;
+        body = JSON.stringify({ muted: false });
+      } else {
+        url = `${API_BASE_URL}/admin/users/${userId}/${action}`;
+        body = action === "ban" ? JSON.stringify({ duration, reason }) : undefined;
+      }
+
       const res = await authenticatedFetch(url, {
         method: "PATCH",
         headers: authHeaders(),
@@ -1409,6 +1940,7 @@ function UsersTab({ authenticatedFetch }) {
                   </td>
                   <td className="px-4 py-3.5">
                     <BanActions user={user} currentUserId={currentUserId} onAction={handleAction} loadingId={loadingId} />
+                    <ThreadActions user={user} onAction={handleAction} loadingId={loadingId} />
                   </td>
                 </tr>
               ))}

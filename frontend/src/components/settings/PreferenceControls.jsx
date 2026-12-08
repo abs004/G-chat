@@ -99,8 +99,12 @@ export function PrivacyToggles({
     friendOnlineNotifications,
     friendOnlineLoading,
     friendOnlineSaving,
+    threadFriendRequestsOptOut,
+    threadRequestsLoading,
+    threadRequestsSaving,
     handleToggleAppearOffline,
     handleToggleFriendOnlineNotifications,
+    handleToggleThreadFriendRequests,
   } = usePrivacySettings({ authenticatedFetch, onNotify });
 
   return (
@@ -128,6 +132,19 @@ export function PrivacyToggles({
         checked={friendOnlineNotifications}
         disabled={friendOnlineLoading || friendOnlineSaving}
         onClick={handleToggleFriendOnlineNotifications}
+        compact={compact}
+      />
+
+      <ToggleRow
+        label="Thread friend requests"
+        description={
+          compact
+            ? "Allow friend requests from Campus Thread."
+            : "Allow people to send you a friend request from a Campus Thread message. Direct chat requests are unaffected."
+        }
+        checked={!threadFriendRequestsOptOut}
+        disabled={threadRequestsLoading || threadRequestsSaving}
+        onClick={handleToggleThreadFriendRequests}
         compact={compact}
       />
     </div>

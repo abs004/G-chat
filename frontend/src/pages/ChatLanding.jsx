@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Menu, X, User, Users, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check, Download, ChevronDown, SlidersHorizontal } from "lucide-react";
+import { Menu, X, User, Users, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check, Download, ChevronDown, SlidersHorizontal, Globe } from "lucide-react";
 import { getToken } from "../utils/token.js";
 import { API_BASE_URL } from "../constants/config.js";
 import { usePeopleOnline } from "../hooks/usePeopleOnline.js";
@@ -686,6 +686,14 @@ export default function ChatLanding() {
                 Profile
               </button>
 
+              <button
+                onClick={() => { setDrawerOpen(false); navigate("/campus-thread"); }}
+                className="flex items-center gap-3 w-full min-h-[44px] text-left text-sm text-[#9CA3AF] hover:text-white px-3 py-2.5 rounded-lg hover:bg-white/[0.06] transition-colors border-none bg-transparent cursor-pointer"
+              >
+                <Globe size={18} />
+                Campus Thread
+              </button>
+
               {installMenuVisible && (
                 <button
                   onClick={handleInstallMenu}
@@ -828,25 +836,35 @@ export default function ChatLanding() {
         </div>
 
         {/* CTA */}
-        <button
-          onClick={() => navigate("/chat")}
-          className="group flex items-center gap-3 bg-emerald-500 hover:bg-emerald-400 text-white font-semibold text-base px-8 py-4 rounded-xl transition-all duration-200 shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:shadow-[0_12px_32px_rgba(16,185,129,0.5)] hover:-translate-y-0.5 active:translate-y-0 cursor-pointer border-0"
-        >
-          <svg
-            className="w-5 h-5 transition-transform duration-200 group-hover:rotate-12"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <button
+            onClick={() => navigate("/chat")}
+            className="group flex items-center justify-center gap-3 bg-emerald-500 hover:bg-emerald-400 text-white font-semibold text-base px-8 py-4 rounded-xl transition-all duration-200 shadow-[0_8px_24px_rgba(16,185,129,0.35)] hover:shadow-[0_12px_32px_rgba(16,185,129,0.5)] hover:-translate-y-0.5 active:translate-y-0 cursor-pointer border-0"
           >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2.2}
-              d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-            />
-          </svg>
-          Start chatting
-        </button>
+            <svg
+              className="w-5 h-5 transition-transform duration-200 group-hover:rotate-12"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2.2}
+                d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+              />
+            </svg>
+            Start chatting
+          </button>
+
+          <button
+            onClick={() => navigate("/campus-thread")}
+            className="group flex items-center justify-center gap-2.5 bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.10] hover:border-emerald-500/30 text-[#D1D5DB] hover:text-white font-semibold text-sm px-6 py-4 rounded-xl transition-all duration-200 cursor-pointer"
+          >
+            <Globe size={18} className="text-emerald-400" />
+            Open Campus Thread
+          </button>
+        </div>
 
         {/* Feature cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-20 max-w-3xl w-full">

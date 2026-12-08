@@ -10,12 +10,17 @@ import { CornerDownLeft, Gamepad2, X } from "lucide-react";
  * While a game or invite is active the Play slot is removed so the message
  * field expands into it; an ended chat keeps an invisible placeholder.
  */
-const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, onOpenGame, onOpenGifs, canPlayGame, isActive, localEnded, insertEmoji, replyingTo, cancelReply, botMode = false }) => {
+const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, onOpenGame, onOpenGifs, canPlayGame, isActive, localEnded, insertEmoji, replyingTo, cancelReply, botMode = false, showChatControls = false, placeholder }) => {
   const [showPicker, setShowPicker] = useState(false);
 
   const pickerRef = useRef(null);
   const emojiButtonRef = useRef(null);
   const inputRef = useRef(null);
+
+  // Emoji/GIF/reply affordances. 1v1 chats show them unless in bot mode;
+  // surfaces like Campus Thread opt in explicitly while still hiding the
+  // End/Next/Play controls that only make sense inside a 1v1 conversation.
+  const showMessageTools = !botMode || showChatControls;
 
   const showPlay = Boolean(isActive && !localEnded && canPlayGame);
   // A live game hides Play entirely so the message field can take its space.
@@ -76,7 +81,7 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
       )}
 
       {/* Reply preview bar */}
-      {replyingTo && !botMode && isActive && !localEnded && (
+      {replyingTo && showMessageTools && isActive && !localEnded && (
         <div className="flex items-center gap-2 bg-emerald-500/10 border-t border-emerald-500/20 -mx-1.5 sm:-mx-5 -mt-3.5 px-3 pt-2.5 pb-2 mb-1">
           <CornerDownLeft size={14} className="text-emerald-400 shrink-0" />
           <span className="text-emerald-400 text-xs font-medium shrink-0">Replying to:</span>
@@ -148,7 +153,7 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
           <textarea
             ref={inputRef}
             rows={1}
-            placeholder={botMode ? "Message Umesh…" : isActive && !localEnded ? "Type a message…" : "Chat ended"}
+            placeholder={placeholder || (botMode ? "Message Umesh…" : isActive && !localEnded ? "Type a message…" : "Chat ended")}
             disabled={chatDisabled}
             value={input}
             onChange={onInputChange}
@@ -160,7 +165,7 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
 
           {/* Emoji trigger lives inside the field (desktop only), so the five
               controls in the bar keep the required left-to-right order. */}
-          {!botMode && (
+          {showMessageTools && (
             <button
               ref={emojiButtonRef}
               type="button"
@@ -175,7 +180,7 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
         </div>
 
         {/* GIF picker */}
-        {!botMode && (
+        {showMessageTools && (
           <button
             type="button"
             onClick={onOpenGifs}

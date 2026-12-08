@@ -5,6 +5,11 @@ import { getAvatarUrl } from "../../utils/avatarUtils.js";
 
 /**
  * Scrollable message list with typing indicator and in-stream game cards.
+ *
+ * The Campus Thread reuses this component with `variant="thread"` so both
+ * surfaces share the same scroll container, bubble spacing and column width.
+ * Thread rows carry a server-computed `mine` flag (no sender ids are ever sent)
+ * and their identity comes from the resolved per-message profile.
  */
 const MessageList = ({
   messages,
@@ -24,8 +29,19 @@ const MessageList = ({
   onNextQuestion,
   onEndGame,
   botMode = false,
+  variant = "chat",
+  listRef = null,
+  onScroll,
+  topContent = null,
+  emptyContent = null,
+  onOpenProfile = null,
+  getMessageMenuActions = null,
 }) => {
   const bottomRef = useRef(null);
+  const localListRef = useRef(null);
+  const containerRef = listRef || localListRef;
+  const isThread = variant === "thread";
+  const previousFirstKeyRef = useRef(null);
 
   const timeline = useMemo(() => {
     const items = messages.map((message) => ({
@@ -48,19 +64,40 @@ const MessageList = ({
   }, [messages, gameCards]);
 
   const timelineCount = timeline.length;
+  const firstKey = timeline[0]?.key ?? null;
 
   useEffect(() => {
+    const previousFirstKey = previousFirstKeyRef.current;
+    previousFirstKeyRef.current = firstKey;
+
+    // Older thread pages are prepended at the top. Jumping to the bottom would
+    // lose the reader's position, so skip the auto-scroll for a prepend. The
+    // 1v1 chat keeps its original always-scroll-to-bottom behaviour.
+    if (
+      isThread &&
+      previousFirstKey &&
+      firstKey &&
+      firstKey !== previousFirstKey
+    ) {
+      return;
+    }
+
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     // Reaction updates replace message objects without changing the number of
     // items. Depending on the count keeps the scroll position steady when a
     // chip appears or disappears.
-  }, [timelineCount]);
+  }, [timelineCount, firstKey, isThread]);
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-6 py-4 flex flex-col gap-3"
-      style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.06) transparent" }}>
+    <div
+      ref={containerRef}
+      onScroll={onScroll}
+      className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-6 py-4 flex flex-col gap-3"
+      style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.06) transparent" }}
+    >
+      {topContent}
 
-      {!isActive && messages.length > 0 && (
+      {!isThread && !isActive && messages.length > 0 && (
         <div className="flex items-center gap-3 my-3">
           <div className="flex-1 h-px bg-white/[0.06]" />
           <span className="text-[0.7rem] text-[#4B5563] font-medium">Conversation ended</span>
@@ -86,35 +123,71 @@ const MessageList = ({
         }
 
         const msg = item.message;
-        const isOwn = msg.sender?.toString() === userId?.toString();
+        const isOwn = isThread
+          ? Boolean(msg.mine)
+          : msg.sender?.toString() === userId?.toString();
         const prevItem = index > 0 ? timeline[index - 1] : null;
         const prevMessage = prevItem?.kind === "message" ? prevItem.message : null;
         const prevIsOwn = prevMessage
-          ? prevMessage.sender?.toString() === userId?.toString()
+          ? isThread
+            ? Boolean(prevMessage.mine)
+            : prevMessage.sender?.toString() === userId?.toString()
           : null;
-        // Show the partner's nickname only on the first incoming message of a
+        // Show the sender's nickname only on the first incoming message of a
         // consecutive group. A game card breaks the group just like a message
-        // from the current user would.
-        const showNickname = !isOwn && (!prevMessage || prevIsOwn);
-        return (
-          <MessageBubble
-            key={item.key}
-            message={msg}
-            isOwn={isOwn}
-            showNickname={showNickname}
-            partnerAvatarSeed={!isOwn ? partnerAvatarSeed : undefined}
-            partnerAvatarOptions={!isOwn ? partnerAvatarOptions : undefined}
-            partnerNickname={!isOwn ? partnerNickname : undefined}
-            onReply={onReply}
-            unsendMessage={unsendMessage}
-            onReact={onReact}
-            botMode={botMode}
-          />
+        // from the current user would. Thread messages have no sender id, so
+        // the resolved public identity (nickname + avatar) is the group key.
+        const showNickname = !isOwn && (
+          !prevMessage ||
+          prevIsOwn ||
+          (isThread &&
+            ((prevMessage.nickname || "") !== (msg.nickname || "") ||
+              (prevMessage.avatarSeed || "default") !==
+                (msg.avatarSeed || "default")))
         );
+
+        const bubbleProps = {
+          message: msg,
+          isOwn,
+          showNickname,
+          partnerAvatarSeed: !isOwn
+            ? isThread
+              ? msg.avatarSeed || "default"
+              : partnerAvatarSeed
+            : undefined,
+          partnerAvatarOptions: !isOwn
+            ? isThread
+              ? msg.avatarOptions || {}
+              : partnerAvatarOptions
+            : undefined,
+          partnerNickname: !isOwn
+            ? isThread
+              ? msg.nickname
+              : partnerNickname
+            : undefined,
+          onReply,
+          unsendMessage,
+          onReact,
+          botMode,
+          // Thread-only affordances. 1v1 keeps its existing long-press sheet.
+          onOpenProfile: !isOwn && !botMode ? onOpenProfile : null,
+          menuActions:
+            isThread && typeof getMessageMenuActions === "function"
+              ? getMessageMenuActions(msg, { isOwn })
+              : null,
+          actionMenuLayout: isThread ? "context" : "sheet",
+          keyboardMenu: isThread,
+          disableTextSelection: isThread,
+          unsendLabel: isThread ? "Unsend" : "Delete",
+        };
+
+        return <MessageBubble key={item.key} {...bubbleProps} />;
       })}
 
+      {isThread && timelineCount === 0 && emptyContent}
+
       {/* Typing indicator */}
-      {isTyping && isActive && (
+      {!isThread && isTyping && isActive && (
         <div className="flex items-end gap-2">
           <img
             className="w-9 h-9 object-cover shrink-0"

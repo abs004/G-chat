@@ -117,6 +117,79 @@ export const handleGetFriends = async (req, res, next) => {
 };
 
 /**
+ * GET /friends/thread-requests
+ *
+ * Pending friend requests that originated from a Campus Thread message and
+ * were sent TO the authenticated user. Each item exposes only the sender's
+ * current public nickname/avatar — never the triggering message text, the
+ * sender's user id, email, or private profile fields.
+ */
+export const handleGetThreadFriendRequests = async (req, res, next) => {
+  try {
+    const userId = req.user.userId;
+
+    const requests = await Friendship.find({
+      status: "pending",
+      origin: "thread",
+      requestedBy: { $ne: userId },
+      $or: [{ userA: userId }, { userB: userId }],
+    })
+      .select(
+        "requestedBy threadNickname threadAvatarSeed threadAvatarOptions threadHandle createdAt pendingExpiresAt"
+      )
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // A card is answered by the message author, so it must show the person
+    // who sent the request. Resolve the requester's CURRENT profile in one
+    // batch (the same source the 1v1 friends list uses). The stored thread
+    // snapshot remains the fallback for accounts that no longer exist.
+    const requesterIds = [
+      ...new Set(
+        requests
+          .map((request) => request.requestedBy?.toString())
+          .filter(Boolean)
+      ),
+    ];
+    const requesters = requesterIds.length
+      ? await User.find({ _id: { $in: requesterIds } })
+          .select("nickname avatarSeed avatarOptions")
+          .lean()
+      : [];
+    const requesterById = new Map(
+      requesters.map((user) => [user._id.toString(), user])
+    );
+
+    return sendSuccess(res, {
+      requests: requests.map((request) => {
+        const requester = requesterById.get(request.requestedBy?.toString());
+        return {
+          friendshipId: request._id,
+          nickname:
+            requester?.nickname ||
+            request.threadNickname ||
+            request.threadHandle ||
+            "Someone",
+          avatarSeed: requester?.avatarSeed || request.threadAvatarSeed || "default",
+          avatarOptions:
+            requester?.avatarOptions &&
+            typeof requester.avatarOptions === "object"
+              ? requester.avatarOptions
+              : request.threadAvatarOptions &&
+                  typeof request.threadAvatarOptions === "object"
+                ? request.threadAvatarOptions
+                : {},
+          createdAt: request.createdAt,
+          expiresAt: request.pendingExpiresAt || null,
+        };
+      }),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
  * PATCH /friends/:friendshipId/notify
  * Body: { enabled: boolean }
  *

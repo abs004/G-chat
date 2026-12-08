@@ -3,12 +3,14 @@ import { useNavigate } from "react-router-dom";
 import {
   Bell,
   ChevronLeft,
+  Globe,
   MessageSquare,
   RefreshCw,
   UserMinus,
   Users,
 } from "lucide-react";
 import useFriends from "../hooks/useFriends.js";
+import useThreadFriendRequests from "../hooks/useThreadFriendRequests.js";
 import usePushNotifications from "../hooks/usePushNotifications.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useSocket } from "../context/SocketContext.jsx";
@@ -159,6 +161,12 @@ export default function Friends() {
     removeFriendLocally,
     patchFriendLocally,
   } = useFriends();
+
+  const {
+    requests: threadRequests,
+    respondingId: threadRespondingId,
+    respond: respondThreadRequest,
+  } = useThreadFriendRequests();
 
   const { permission, requestPermission } = usePushNotifications(
     authenticatedFetch,
@@ -548,6 +556,83 @@ export default function Friends() {
           </div>
         )}
 
+        {threadRequests.length > 0 && (
+          <section
+            aria-label="Campus Thread friend requests"
+            className="mb-4 rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-4"
+          >
+            <div className="flex items-center gap-2 mb-3">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+                <Globe size={16} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-white text-sm font-semibold">
+                  Campus Thread requests
+                </p>
+                <p className="text-[#6B7280] text-[0.68rem]">
+                  From public thread messages
+                </p>
+              </div>
+              <span className="min-w-5 h-5 px-1.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[0.65rem] font-semibold flex items-center justify-center">
+                {threadRequests.length}
+              </span>
+            </div>
+
+            <ul className="flex flex-col gap-2">
+              {threadRequests.map((request) => {
+                const busy =
+                  String(threadRespondingId) === String(request.friendshipId);
+
+                return (
+                  <li
+                    key={request.friendshipId}
+                    className="rounded-xl bg-[#111418]/80 border border-white/[0.07] px-3.5 py-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      <img
+                        src={getAvatarUrl(
+                          request.avatarSeed || "default",
+                          request.avatarOptions || {}
+                        )}
+                        alt=""
+                        className="w-9 h-9 rounded-xl object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-white text-xs font-semibold truncate">
+                          {request.nickname || "Someone"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 mt-2.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          respondThreadRequest(request.friendshipId, false)
+                        }
+                        className="min-h-[36px] px-3 rounded-lg border border-white/[0.08] text-[#9CA3AF] text-[0.7rem] font-semibold hover:bg-white/[0.06] transition-colors disabled:opacity-50"
+                      >
+                        Decline
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          respondThreadRequest(request.friendshipId, true)
+                        }
+                        className="min-h-[36px] px-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 text-[0.7rem] font-semibold hover:bg-emerald-500/20 transition-colors disabled:opacity-50"
+                      >
+                        {busy ? "…" : "Accept"}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
         {loading && friends.length === 0 && (
           <div className="flex flex-col gap-3" aria-label="Loading friends">
             {[0, 1, 2, 3].map((index) => (
@@ -574,7 +659,8 @@ export default function Friends() {
               <Users size={26} />
             </div>
             <p className="text-sm text-[#9CA3AF] max-w-xs leading-relaxed">
-              No friends yet. Send a request during a chat.
+              No friends yet. Send a request during a chat or from a Campus
+              Thread message.
             </p>
           </div>
         )}

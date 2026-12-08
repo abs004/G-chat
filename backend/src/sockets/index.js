@@ -7,6 +7,7 @@ import registerMatchHandlers from "./matchHandler.js";
 import registerMessageHandlers from "./messageHandler.js";
 import registerFriendHandlers from "./friendHandler.js";
 import registerGameHandlers from "./gameHandler.js";
+import registerThreadHandlers from "./threadHandler.js";
 import registerBotHandlers from "./bot.js";
 import botService from "../bot/botService.js";
 import {
@@ -179,6 +180,9 @@ const initSocket = (httpServer) => {
     registerMessageHandlers(socket, io);
     registerFriendHandlers(socket, io);
     registerGameHandlers(socket, io);
+    // Campus Thread is a separate public room. Its handlers never call the
+    // bot service, so Umesh can never read from or post to the thread.
+    registerThreadHandlers(socket, io);
     registerBotHandlers(socket, io);
 
     socket.on("disconnect", () => {

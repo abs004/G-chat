@@ -23,7 +23,9 @@ const settingsLimiter = rateLimit({
 router.get("/", authenticateToken, async (req, res, next) => {
   try {
     const user = await User.findById(req.user.userId)
-      .select("appearOffline friendOnlineNotifications")
+      .select(
+        "appearOffline friendOnlineNotifications threadFriendRequestsOptOut"
+      )
       .lean();
 
     return sendSuccess(res, {
@@ -31,6 +33,8 @@ router.get("/", authenticateToken, async (req, res, next) => {
       appearOffline: user?.appearOffline === true,
       // Older documents do not have this field; treat them as opted in.
       friendOnlineNotifications: user?.friendOnlineNotifications !== false,
+      threadFriendRequestsOptOut:
+        user?.threadFriendRequestsOptOut === true,
     });
   } catch (err) {
     next(err);
@@ -49,7 +53,11 @@ router.get("/", authenticateToken, async (req, res, next) => {
  */
 router.patch("/", authenticateToken, settingsLimiter, async (req, res, next) => {
   try {
-    const { appearOffline, friendOnlineNotifications } = req.body ?? {};
+    const {
+      appearOffline,
+      friendOnlineNotifications,
+      threadFriendRequestsOptOut,
+    } = req.body ?? {};
     const update = {};
 
     if (appearOffline !== undefined) {
@@ -70,10 +78,21 @@ router.patch("/", authenticateToken, settingsLimiter, async (req, res, next) => 
       update.friendOnlineNotifications = friendOnlineNotifications;
     }
 
+    if (threadFriendRequestsOptOut !== undefined) {
+      if (typeof threadFriendRequestsOptOut !== "boolean") {
+        return sendError(
+          res,
+          "threadFriendRequestsOptOut must be true or false",
+          400
+        );
+      }
+      update.threadFriendRequestsOptOut = threadFriendRequestsOptOut;
+    }
+
     if (Object.keys(update).length === 0) {
       return sendError(
         res,
-        "appearOffline or friendOnlineNotifications must be provided",
+        "At least one setting must be provided",
         400
       );
     }
@@ -82,7 +101,9 @@ router.patch("/", authenticateToken, settingsLimiter, async (req, res, next) => 
       req.user.userId,
       { $set: update },
       { returnDocument: "after" }
-    ).select("appearOffline friendOnlineNotifications");
+    ).select(
+      "appearOffline friendOnlineNotifications threadFriendRequestsOptOut"
+    );
 
     if (!user) {
       return sendError(res, "User not found", 404);
@@ -92,6 +113,8 @@ router.patch("/", authenticateToken, settingsLimiter, async (req, res, next) => 
       appearOffline: user.appearOffline === true,
       friendOnlineNotifications:
         user.friendOnlineNotifications !== false,
+      threadFriendRequestsOptOut:
+        user.threadFriendRequestsOptOut === true,
     });
   } catch (err) {
     next(err);
