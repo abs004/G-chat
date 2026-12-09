@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect, useCallback } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
-import { Menu, X, User, Users, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check, Download, ChevronDown, SlidersHorizontal, Globe } from "lucide-react";
+import { Menu, X, User, Users, LayoutDashboard, LogOut, MessageSquare, Bell, BellOff, Check, Download, Settings, Globe } from "lucide-react";
 import { getToken } from "../utils/token.js";
 import { API_BASE_URL } from "../constants/config.js";
 import { usePeopleOnline } from "../hooks/usePeopleOnline.js";
@@ -12,10 +12,6 @@ import useInstallPrompt from "../hooks/useInstallPrompt.js";
 import InstallBanner from "../components/install/InstallBanner.jsx";
 import InstallInstructionsSheet from "../components/install/InstallInstructionsSheet.jsx";
 import StandaloneNotifyNotice from "../components/install/StandaloneNotifyNotice.jsx";
-import {
-  MessageSoundToggle,
-  PrivacyToggles,
-} from "../components/settings/PreferenceControls.jsx";
 
 function AmbientDots() {
 
@@ -442,14 +438,9 @@ function NotificationModal({
 
 export default function ChatLanding() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { logout, isAdmin, avatarSeed, avatarOptions, nickname, authenticatedFetch, token } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [settingsExpanded, setSettingsExpanded] = useState(false);
-  const [settingsNotice, setSettingsNotice] = useState({
-    message: "",
-    type: "",
-  });
-  const settingsNoticeTimer = useRef(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [installSheetOpen, setInstallSheetOpen] = useState(false);
@@ -489,22 +480,6 @@ export default function ChatLanding() {
     "PushManager" in window;
 
   const notificationsPaused = pauseStatus?.paused === true;
-
-  const notifySettings = useCallback((message, type = "success") => {
-    if (!message) return;
-    if (settingsNoticeTimer.current) clearTimeout(settingsNoticeTimer.current);
-    setSettingsNotice({ message, type });
-    settingsNoticeTimer.current = setTimeout(() => {
-      setSettingsNotice({ message: "", type: "" });
-    }, 3000);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (settingsNoticeTimer.current) clearTimeout(settingsNoticeTimer.current);
-    },
-    []
-  );
 
   // Load the server-side pause state on page load so the bell can show
   // BellOff without opening the modal. Refresh again every time it opens.
@@ -679,8 +654,13 @@ export default function ChatLanding() {
 
             <div className="flex flex-col gap-2 w-full">
               <button
-                onClick={() => { setDrawerOpen(false); navigate("/settings"); }}
-                className="flex items-center gap-3 w-full min-h-[44px] text-left text-sm text-[#9CA3AF] hover:text-white px-3 py-2.5 rounded-lg hover:bg-white/[0.06] transition-colors border-none bg-transparent cursor-pointer"
+                onClick={() => { setDrawerOpen(false); navigate("/profile"); }}
+                aria-current={location.pathname === "/profile" ? "page" : undefined}
+                className={`flex items-center gap-3 w-full min-h-[44px] text-left text-sm px-3 py-2.5 rounded-lg transition-colors border-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                  location.pathname === "/profile"
+                    ? "bg-emerald-500/10 text-emerald-400 font-semibold"
+                    : "text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] bg-transparent"
+                }`}
               >
                 <User size={18} />
                 Profile
@@ -715,58 +695,19 @@ export default function ChatLanding() {
                 </span>
               </button>
 
-              {/* Settings: sounds + privacy, collapsible to keep the drawer compact */}
-              <div className="w-full">
-                <h2 className="m-0">
-                  <button
-                    type="button"
-                    onClick={() => setSettingsExpanded((open) => !open)}
-                    aria-expanded={settingsExpanded}
-                    aria-controls="drawer-settings-controls"
-                    className="flex items-center gap-3 w-full min-h-[44px] text-left text-sm text-[#9CA3AF] hover:text-white px-3 py-2.5 rounded-lg hover:bg-white/[0.06] transition-colors border-none bg-transparent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-                  >
-                    <SlidersHorizontal size={18} aria-hidden="true" />
-                    <span className="flex-1 font-semibold text-white">
-                      Settings
-                    </span>
-                    <ChevronDown
-                      size={16}
-                      aria-hidden="true"
-                      className={`transition-transform duration-200 ${
-                        settingsExpanded ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                </h2>
-
-                {settingsExpanded && (
-                  <div
-                    id="drawer-settings-controls"
-                    className="flex flex-col gap-2 pt-1 pb-1"
-                  >
-                    <MessageSoundToggle compact />
-                    <PrivacyToggles
-                      compact
-                      authenticatedFetch={authenticatedFetch}
-                      onNotify={notifySettings}
-                    />
-                    {settingsNotice.message && (
-                      <p
-                        role={
-                          settingsNotice.type === "error" ? "alert" : "status"
-                        }
-                        className={`px-1 text-[0.7rem] leading-snug ${
-                          settingsNotice.type === "error"
-                            ? "text-red-400"
-                            : "text-emerald-400"
-                        }`}
-                      >
-                        {settingsNotice.message}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
+              {/* Settings is its own page, like Friends and Campus Thread. */}
+              <button
+                onClick={() => { setDrawerOpen(false); navigate("/settings"); }}
+                aria-current={location.pathname === "/settings" ? "page" : undefined}
+                className={`flex items-center gap-3 w-full min-h-[44px] text-left text-sm px-3 py-2.5 rounded-lg transition-colors border-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                  location.pathname === "/settings"
+                    ? "bg-emerald-500/10 text-emerald-400 font-semibold"
+                    : "text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] bg-transparent"
+                }`}
+              >
+                <Settings size={18} aria-hidden="true" />
+                Settings
+              </button>
 
               {isAdmin && (
                 <button

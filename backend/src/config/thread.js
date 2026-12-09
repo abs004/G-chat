@@ -14,14 +14,21 @@ export const THREAD_FRIEND_REQUEST_TTL_MS = 72 * 60 * 60 * 1000;
 export const THREAD_REQUEST_DAILY_LIMIT = 5;
 export const THREAD_PENDING_REQUEST_LIMIT = 5;
 
-// After a thread request is declined, the same sender cannot ask the same
-// recipient again for about a month.
-export const THREAD_DECLINE_MEMORY_MS = 30 * 24 * 60 * 60 * 1000;
+// Thread friend-request decline strikes. A single decline is only a warning:
+// the sender may ask again. A second decline inside the strike window blocks
+// that sender from asking that recipient again for five days.
+export const THREAD_DECLINE_STRIKES_BEFORE_BLOCK = 2;
+export const THREAD_DECLINE_BLOCK_MS = 5 * 24 * 60 * 60 * 1000;
+// How long a first decline still counts toward the second. After this window
+// the strike count resets to 1.
+export const THREAD_DECLINE_STRIKE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 export default {
   THREAD_RETENTION_MS,
   THREAD_FRIEND_REQUEST_TTL_MS,
   THREAD_REQUEST_DAILY_LIMIT,
   THREAD_PENDING_REQUEST_LIMIT,
-  THREAD_DECLINE_MEMORY_MS,
+  THREAD_DECLINE_STRIKES_BEFORE_BLOCK,
+  THREAD_DECLINE_BLOCK_MS,
+  THREAD_DECLINE_STRIKE_WINDOW_MS,
 };

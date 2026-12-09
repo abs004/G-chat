@@ -27,11 +27,16 @@ import { getAvatarUrl } from "../utils/avatarUtils.js";
 import ChatInputBar from "../components/chat/ChatInputBar.jsx";
 import ChatSidebar from "../components/chat/ChatSidebar.jsx";
 import GifPickerSheet from "../components/chat/GifPickerSheet.jsx";
+import IncomingFriendRequest from "../components/chat/IncomingFriendRequest.jsx";
 import MessageList from "../components/chat/MessageList.jsx";
 
 // Low-end phones: cap how many rows stay in the DOM. Older rows are dropped
 // from the top (the "load older" button lets the user fetch them again).
 const MAX_RENDERED_MESSAGES = 200;
+
+// Receiving a flood of thread requests must never bury the screen. Extra
+// requests remain in the Friends tab and are not queued here.
+const MAX_THREAD_REQUEST_POPUPS = 5;
 
 const REPORT_REASONS = [
   { value: "harassment", label: "Harassment or bullying" },
@@ -76,7 +81,6 @@ function ThreadProfileCard({
   desktop,
   anchor,
   requesting,
-  requestEntry,
   cancelling,
   error,
   onClose,
@@ -109,8 +113,8 @@ function ThreadProfileCard({
     requesting,
     cancelling,
     error,
-    requestEntry?.accepted,
-    requestEntry?.friendshipId,
+    message.relationship,
+    message.friendshipId,
   ]);
 
   useEffect(() => {
@@ -132,9 +136,8 @@ function ThreadProfileCard({
 
   const messageId = String(message._id);
   const isModerated = message.moderated === true;
-  const requested = Boolean(requestEntry);
-  const isAccepted = requested && requestEntry.accepted;
-  const isRequested = requested && !requestEntry.accepted;
+  const relationship = message.relationship || "none";
+  const friendshipId = message.friendshipId || null;
 
   let actionArea;
   if (isModerated) {
@@ -143,30 +146,37 @@ function ThreadProfileCard({
         This message was removed by a moderator.
       </p>
     );
-  } else if (isAccepted) {
+  } else if (relationship === "friend") {
     actionArea = (
       <div className="w-full rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-3 py-2.5 text-center text-xs font-semibold text-emerald-400">
         You&apos;re friends
       </div>
     );
-  } else if (isRequested) {
+  } else if (relationship === "pending_sent") {
     actionArea = (
       <div className="flex flex-col gap-2">
         <div className="w-full rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 py-2.5 text-center text-xs font-semibold text-[#9CA3AF]">
           Request sent
         </div>
-        {requestEntry.friendshipId && (
+        {friendshipId && (
           <button
             type="button"
-            onClick={() =>
-              onCancelRequest(messageId, requestEntry.friendshipId)
-            }
+            onClick={() => onCancelRequest(messageId, friendshipId)}
             disabled={cancelling}
             className="w-full rounded-xl border border-white/[0.08] bg-transparent px-3 py-2 text-xs font-semibold text-[#9CA3AF] transition-colors hover:border-red-500/25 hover:text-red-400 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           >
             {cancelling ? "Cancelling…" : "Cancel request"}
           </button>
         )}
+      </div>
+    );
+  } else if (relationship === "pending_received") {
+    // Deliberately a note rather than a second accept/decline surface: the
+    // Friends tab already owns that flow and remains the single place where
+    // pending requests can be answered.
+    actionArea = (
+      <div className="w-full rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2.5 text-center text-[0.7rem] font-medium leading-relaxed text-amber-300">
+        They sent you a friend request. Accept it from the Friends tab.
       </div>
     );
   } else {
@@ -273,19 +283,25 @@ export default function CampusThread() {
   const [reporting, setReporting] = useState(false);
   const [requestingId, setRequestingId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
-  const [requestedIds, setRequestedIds] = useState({});
   const [canModerate, setCanModerate] = useState(Boolean(isAdmin));
   const [removeTarget, setRemoveTarget] = useState(null);
   const [removeReason, setRemoveReason] = useState("");
   const [removing, setRemoving] = useState(false);
   const [profileCard, setProfileCard] = useState(null);
   const [profileError, setProfileError] = useState("");
+  const [threadRequestQueue, setThreadRequestQueue] = useState([]);
+  const [respondingRequestId, setRespondingRequestId] = useState(null);
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
 
   const listRef = useRef(null);
   const noticeTimerRef = useRef(null);
   const historyLoadedRef = useRef(false);
   const loadingOlderRef = useRef(false);
   const requestTimerRef = useRef(null);
+  const responseTimerRef = useRef(null);
+  // A ref mirror of `messages` so socket callbacks can read the rows the user
+  // currently holds without re-subscribing on every message change.
+  const messagesRef = useRef([]);
 
   const showNotice = useCallback((message, type = "info") => {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
@@ -296,10 +312,141 @@ export default function CampusThread() {
     }, 5000);
   }, []);
 
+  const removeThreadRequest = useCallback((friendshipId) => {
+    if (!friendshipId) return;
+    const key = String(friendshipId);
+    setThreadRequestQueue((prev) =>
+      prev.filter((item) => String(item.friendshipId) !== key)
+    );
+    setRespondingRequestId((current) => (current === key ? null : current));
+    if (responseTimerRef.current) {
+      clearTimeout(responseTimerRef.current);
+      responseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  const applyRelationships = useCallback((relationships) => {
+    if (!relationships) return;
+    setMessages((prev) =>
+      prev.map((message) => {
+        const update = relationships[String(message._id)];
+        if (!update) return message;
+        return {
+          ...message,
+          relationship: update.relationship || "none",
+          friendshipId: update.friendshipId || null,
+          relationshipExpiresAt: update.expiresAt || null,
+        };
+      })
+    );
+  }, []);
+
+  // Asks the server to recompute the relationship for every row the user
+  // currently holds. The server resolves senders itself, so the client never
+  // needs (or receives) a user id. One batched Friendship query per call.
+  const refreshRelationships = useCallback(() => {
+    if (!socket) return;
+    const messageIds = [];
+    for (const message of messagesRef.current) {
+      if (!message?._id || message.mine || message.moderated) continue;
+      messageIds.push(String(message._id));
+    }
+    if (messageIds.length === 0) return;
+    socket.emit("get-thread-relationships", { messageIds }, (res) => {
+      if (res?.ok) applyRelationships(res.relationships);
+    });
+  }, [socket, applyRelationships]);
+
+  const updateMessageRelationship = useCallback((messageId, patch) => {
+    setMessages((prev) =>
+      prev.map((message) =>
+        String(message._id) === String(messageId)
+          ? { ...message, ...patch }
+          : message
+      )
+    );
+  }, []);
+
+  // Pending thread requests expire after 72 hours. The TTL deletion itself is
+  // silent, so this timer flips the local card at the same instant the server
+  // would start reporting the pair as "none".
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const timers = [];
+    const now = Date.now();
+    for (const message of messages) {
+      if (
+        message?.relationship !== "pending_sent" &&
+        message?.relationship !== "pending_received"
+      ) {
+        continue;
+      }
+      if (!message.relationshipExpiresAt) continue;
+      const expiresAt = new Date(message.relationshipExpiresAt).getTime();
+      if (!Number.isFinite(expiresAt)) continue;
+      const delay = expiresAt - now;
+      if (delay <= 0 || delay > 2147483647) continue;
+      timers.push(
+        setTimeout(() => {
+          const marker = Date.now();
+          setMessages((prev) =>
+            prev.map((row) => {
+              if (row.relationship !== "pending_sent" && row.relationship !== "pending_received") {
+                return row;
+              }
+              if (!row.relationshipExpiresAt) return row;
+              const rowExpiry = new Date(row.relationshipExpiresAt).getTime();
+              if (!Number.isFinite(rowExpiry) || rowExpiry > marker) return row;
+              return {
+                ...row,
+                relationship: "none",
+                friendshipId: null,
+                relationshipExpiresAt: null,
+              };
+            })
+          );
+        }, delay + 250)
+      );
+    }
+    return () => timers.forEach((timer) => clearTimeout(timer));
+  }, [messages]);
+
+  // Close queued thread popups when their 72-hour request expiry passes. The
+  // server cleanup also emits a close event, but the TTL index can delete the
+  // row silently, so the client keeps its own timer as a backstop.
+  useEffect(() => {
+    if (threadRequestQueue.length === 0) return undefined;
+    const timers = [];
+    const now = Date.now();
+    for (const request of threadRequestQueue) {
+      if (!request.expiresAt) continue;
+      const expiresAt = new Date(request.expiresAt).getTime();
+      if (!Number.isFinite(expiresAt)) continue;
+      const delay = expiresAt - now;
+      if (delay <= 0) {
+        removeThreadRequest(request.friendshipId);
+        continue;
+      }
+      if (delay > 2147483647) continue;
+      timers.push(
+        setTimeout(
+          () => removeThreadRequest(request.friendshipId),
+          delay + 500
+        )
+      );
+    }
+    return () => timers.forEach((timer) => clearTimeout(timer));
+  }, [threadRequestQueue, removeThreadRequest]);
+
   useEffect(
     () => () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       if (requestTimerRef.current) clearTimeout(requestTimerRef.current);
+      if (responseTimerRef.current) clearTimeout(responseTimerRef.current);
     },
     []
   );
@@ -489,30 +636,51 @@ export default function CampusThread() {
       setCanPost(!payload.mutedUntil);
     };
 
-    const onFriendAccepted = ({ friendshipId } = {}) => {
+    // All friend events that can change a viewer's relationship with a thread
+    // sender funnel into one lightweight refresh. The server recomputes the
+    // state for the rows this client holds; we never try to correlate senders
+    // locally (which would require an account identifier).
+    const onThreadFriendRequestReceived = (payload = {}) => {
+      const friendshipId = payload?.friendshipId;
       if (!friendshipId) return;
-      setRequestedIds((prev) => {
-        const next = { ...prev };
-        for (const [messageId, entry] of Object.entries(next)) {
-          if (String(entry.friendshipId) === String(friendshipId)) {
-            next[messageId] = { ...entry, accepted: true };
-          }
-        }
-        return next;
+      const key = String(friendshipId);
+      setThreadRequestQueue((prev) => {
+        if (prev.some((item) => String(item.friendshipId) === key)) return prev;
+        if (prev.length >= MAX_THREAD_REQUEST_POPUPS) return prev;
+        return [
+          ...prev,
+          {
+            friendshipId: key,
+            nickname: payload.nickname || "Someone",
+            avatarSeed: payload.avatarSeed || "default",
+            avatarOptions:
+              payload.avatarOptions && typeof payload.avatarOptions === "object"
+                ? payload.avatarOptions
+                : {},
+            expiresAt: payload.expiresAt || null,
+          },
+        ];
       });
     };
 
-    const onFriendCancelled = ({ friendshipId } = {}) => {
-      if (!friendshipId) return;
-      setRequestedIds((prev) => {
-        const next = { ...prev };
-        for (const [messageId, entry] of Object.entries(next)) {
-          if (String(entry.friendshipId) === String(friendshipId)) {
-            delete next[messageId];
-          }
-        }
-        return next;
-      });
+    const onThreadFriendRequestClosed = ({ friendshipId } = {}) => {
+      removeThreadRequest(friendshipId);
+    };
+
+    const onFriendRelationshipChanged = (payload = {}) => {
+      // Accepted/declined/cancelled events may also close a popup when the
+      // request was already queued on this client.
+      if (payload?.friendshipId) removeThreadRequest(payload.friendshipId);
+      refreshRelationships();
+    };
+
+    const onFriendAccepted = ({ friendshipId, friend } = {}) => {
+      removeThreadRequest(friendshipId);
+      showNotice(
+        `You and ${friend?.nickname || "they"} are now friends`,
+        "success"
+      );
+      refreshRelationships();
     };
 
     // A reconnect may have missed broadcasts; re-fetch the latest page instead
@@ -528,8 +696,13 @@ export default function CampusThread() {
     socket.on("thread-message-moderated", onThreadMessageModerated);
     socket.on("thread-error", onThreadError);
     socket.on("thread-restriction-updated", onRestriction);
+    socket.on("thread-friend-request-received", onThreadFriendRequestReceived);
+    socket.on("thread-friend-request-closed", onThreadFriendRequestClosed);
+    socket.on("friend-request-sent", onFriendRelationshipChanged);
+    socket.on("friend-request-received", onFriendRelationshipChanged);
     socket.on("friend-request-accepted", onFriendAccepted);
-    socket.on("friend-request-cancelled", onFriendCancelled);
+    socket.on("friend-request-cancelled", onFriendRelationshipChanged);
+    socket.on("friend-request-declined", onFriendRelationshipChanged);
     socket.on("connect", onConnect);
 
     join();
@@ -542,12 +715,24 @@ export default function CampusThread() {
       socket.off("thread-message-moderated", onThreadMessageModerated);
       socket.off("thread-error", onThreadError);
       socket.off("thread-restriction-updated", onRestriction);
+      socket.off("thread-friend-request-received", onThreadFriendRequestReceived);
+      socket.off("thread-friend-request-closed", onThreadFriendRequestClosed);
+      socket.off("friend-request-sent", onFriendRelationshipChanged);
+      socket.off("friend-request-received", onFriendRelationshipChanged);
       socket.off("friend-request-accepted", onFriendAccepted);
-      socket.off("friend-request-cancelled", onFriendCancelled);
+      socket.off("friend-request-cancelled", onFriendRelationshipChanged);
+      socket.off("friend-request-declined", onFriendRelationshipChanged);
       socket.off("connect", onConnect);
       socket.emit("leave-thread");
     };
-  }, [socket, loadHistory, scrollToBottom, showNotice]);
+  }, [
+    socket,
+    loadHistory,
+    scrollToBottom,
+    showNotice,
+    refreshRelationships,
+    removeThreadRequest,
+  ]);
 
   const handleScroll = (event) => {
     const el = event?.currentTarget || listRef.current;
@@ -652,32 +837,43 @@ export default function CampusThread() {
       setRequestingId(null);
 
       if (res?.ok) {
-        setRequestedIds((prev) => ({
-          ...prev,
-          [key]: {
-            friendshipId: res.friendshipId ? String(res.friendshipId) : null,
-            accepted: Boolean(res.accepted),
-          },
-        }));
+        updateMessageRelationship(key, {
+          relationship: res.accepted ? "friend" : "pending_sent",
+          friendshipId: res.friendshipId ? String(res.friendshipId) : null,
+          relationshipExpiresAt: null,
+        });
         showNotice(
           res.accepted
             ? "You're now friends."
             : "Friend request sent. Check the Friends tab.",
           "success"
         );
+        // Sync every other row from the same sender (the server resolves the
+        // sender; the client never learns an id).
+        refreshRelationships();
         return;
       }
 
-      // A duplicate request is a success from the user's point of view.
-      if (
-        res?.code === "REQUEST_ALREADY_SENT" ||
-        res?.code === "ALREADY_FRIENDS"
-      ) {
-        setRequestedIds((prev) => ({
-          ...prev,
-          [key]: { friendshipId: null, accepted: true },
-        }));
+      // A duplicate request is not a failure from the user's point of view:
+      // show "Request sent" + Cancel, exactly like a fresh request.
+      if (res?.code === "REQUEST_ALREADY_SENT") {
+        updateMessageRelationship(key, {
+          relationship: "pending_sent",
+          friendshipId: res.friendshipId ? String(res.friendshipId) : null,
+        });
         setProfileError("");
+        refreshRelationships();
+        return;
+      }
+
+      if (res?.code === "ALREADY_FRIENDS") {
+        updateMessageRelationship(key, {
+          relationship: "friend",
+          friendshipId: null,
+          relationshipExpiresAt: null,
+        });
+        setProfileError("");
+        refreshRelationships();
         return;
       }
 
@@ -697,13 +893,14 @@ export default function CampusThread() {
     socket.emit("cancel-friend-request", { friendshipId }, (res) => {
       setCancellingId(null);
       if (res?.ok) {
-        setRequestedIds((prev) => {
-          const next = { ...prev };
-          delete next[key];
-          return next;
+        updateMessageRelationship(key, {
+          relationship: "none",
+          friendshipId: null,
+          relationshipExpiresAt: null,
         });
         setProfileError("");
         showNotice("Friend request cancelled.", "info");
+        refreshRelationships();
         return;
       }
       const errorText = threadErrorText(res?.code, res?.message);
@@ -815,6 +1012,35 @@ export default function CampusThread() {
         (message) => String(message._id) === profileCard.messageId
       )
     : null;
+
+  // Queueing choice: one popup at a time, oldest first, with a "+N more"
+  // counter. While the profile card or a message action menu is open, keep the
+  // queue paused so the popup cannot cover those surfaces.
+  const activeThreadRequest =
+    !profileCard && !actionMenuOpen && threadRequestQueue.length > 0
+      ? threadRequestQueue[0]
+      : null;
+
+  const respondToThreadRequest = (accept) => {
+    if (!socket || !activeThreadRequest || respondingRequestId) return;
+    const friendshipId = String(activeThreadRequest.friendshipId);
+
+    if (!accept) {
+      // Matches the 1v1 banner: clear immediately and show the same text.
+      removeThreadRequest(friendshipId);
+      showNotice("Friend request declined.");
+      socket.emit("respond-friend-request", { friendshipId, accept: false });
+      return;
+    }
+
+    setRespondingRequestId(friendshipId);
+    if (responseTimerRef.current) clearTimeout(responseTimerRef.current);
+    responseTimerRef.current = setTimeout(() => {
+      responseTimerRef.current = null;
+      setRespondingRequestId(null);
+    }, 10000);
+    socket.emit("respond-friend-request", { friendshipId, accept: true });
+  };
 
   // Thread-specific actions appended to the shared long-press/context menu.
   // Add friend no longer lives here: it is offered from the sender profile card
@@ -1029,6 +1255,7 @@ export default function CampusThread() {
                 emptyContent={listEmptyContent}
                 onOpenProfile={openProfileCard}
                 getMessageMenuActions={getThreadMenuActions}
+                onMenuOpenChange={setActionMenuOpen}
                 onReply={(target) =>
                   setReplyTarget({
                     messageId: target._id,
@@ -1082,13 +1309,31 @@ export default function CampusThread() {
         authenticatedFetch={authenticatedFetch}
       />
 
+      {activeThreadRequest && (
+        <IncomingFriendRequest
+          variant="popup"
+          nickname={activeThreadRequest.nickname}
+          avatarSeed={activeThreadRequest.avatarSeed}
+          avatarOptions={activeThreadRequest.avatarOptions}
+          moreCount={Math.max(0, threadRequestQueue.length - 1)}
+          busy={
+            respondingRequestId ===
+            String(activeThreadRequest.friendshipId)
+          }
+          onAccept={() => respondToThreadRequest(true)}
+          onDecline={() => respondToThreadRequest(false)}
+          onDismiss={() =>
+            removeThreadRequest(activeThreadRequest.friendshipId)
+          }
+        />
+      )}
+
       {profileCard && profileMessage && (
         <ThreadProfileCard
           message={profileMessage}
           desktop={profileCard.desktop}
           anchor={profileCard.anchor}
           requesting={requestingId === String(profileMessage._id)}
-          requestEntry={requestedIds[String(profileMessage._id)]}
           cancelling={cancellingId === String(profileMessage._id)}
           error={profileError}
           onClose={closeProfileCard}

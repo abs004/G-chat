@@ -27,6 +27,13 @@ let registerIo;
 let handleGetThreadFriendRequests;
 let handleGetThreadReportContext;
 let handleGetReports;
+let recordThreadDecline;
+let findThreadDeclineBlock;
+let migrateLegacyThreadDeclines;
+let THREAD_DECLINE_BLOCK_MS;
+let THREAD_DECLINE_STRIKE_WINDOW_MS;
+let THREAD_FRIEND_REQUEST_RECEIVED;
+let THREAD_FRIEND_REQUEST_CLOSED;
 
 let seq = 0;
 let socketSeq = 0;
@@ -87,6 +94,19 @@ before(async () => {
   ({ handleGetThreadReportContext, handleGetReports } = await import(
     "../src/controllers/adminController.js"
   ));
+  ({
+    recordThreadDecline,
+    findThreadDeclineBlock,
+    migrateLegacyThreadDeclines,
+  } = await import("../src/services/threadDeclineService.js"));
+  ({
+    THREAD_DECLINE_BLOCK_MS,
+    THREAD_DECLINE_STRIKE_WINDOW_MS,
+  } = await import("../src/config/thread.js"));
+  ({
+    THREAD_FRIEND_REQUEST_RECEIVED,
+    THREAD_FRIEND_REQUEST_CLOSED,
+  } = await import("../src/services/threadFriendRequestLive.js"));
   registerIo(io);
 });
 
@@ -231,6 +251,25 @@ const connect = (user, { thread = true, friends = false } = {}) => {
 const emitWithAck = (socket, event, payload) =>
   new Promise((resolve) => socket.trigger(event, payload, resolve));
 
+const sendThreadRequest = (socket, message) =>
+  emitWithAck(socket, "send-friend-request-from-thread", {
+    messageId: message._id.toString(),
+  });
+
+const declineThreadRequest = (socket, friendshipId) =>
+  socket.trigger("respond-friend-request", {
+    friendshipId: friendshipId.toString(),
+    accept: false,
+  });
+
+const directionKey = (sender, recipient) =>
+  `${sender._id.toString()}_${recipient._id.toString()}`;
+
+const eventsNamed = (socket, event) =>
+  socket.emitted.filter((entry) => entry.event === event);
+
+const joinThread = (socket) => emitWithAck(socket, "join-thread", {});
+
 test("posting stores an encrypted message and broadcasts without any user id", async () => {
   const alice = await createUser("thread-alice");
   const bob = await createUser("thread-bob");
@@ -277,6 +316,7 @@ test("posting stores an encrypted message and broadcasts without any user id", a
       "moderated",
       "nickname",
       "reactions",
+      "relationship",
       "replyTo",
       "type",
     ].sort()
@@ -288,6 +328,223 @@ test("posting stores an encrypted message and broadcasts without any user id", a
     !JSON.stringify(received.payload).includes(alice._id.toString()),
     "no account id appears in the thread payload"
   );
+});
+
+test("history carries a per-viewer relationship and never an account id", async () => {
+  const viewer = await createUser("rel-viewer");
+  const friendSender = await createUser("rel-friend");
+  const sentSender = await createUser("rel-sent");
+  const receivedSender = await createUser("rel-received");
+  const strangerSender = await createUser("rel-stranger");
+  const expiredSender = await createUser("rel-expired");
+  const moderatedSender = await createUser("rel-moderated");
+
+  const friendMessage = await createThreadMessage(friendSender, "friend message");
+  const sentMessage = await createThreadMessage(sentSender, "sent message");
+  const receivedMessage = await createThreadMessage(
+    receivedSender,
+    "received message"
+  );
+  const strangerMessage = await createThreadMessage(
+    strangerSender,
+    "stranger message"
+  );
+  const expiredMessage = await createThreadMessage(
+    expiredSender,
+    "expired message"
+  );
+  const ownMessage = await createThreadMessage(viewer, "own message");
+  const moderatedMessage = await createThreadMessage(
+    moderatedSender,
+    "moderated message"
+  );
+
+  // Accepted friendships count regardless of origin (1v1 conversation here).
+  const conversation = await Conversation.create({
+    participants: [friendSender._id, viewer._id],
+    isActive: true,
+  });
+  const friendFriendship = await Friendship.create({
+    ...sortedPairKey(friendSender, viewer),
+    status: "accepted",
+    requestedBy: friendSender._id,
+    origin: "conversation",
+    conversationId: conversation._id,
+    acceptedAt: new Date(),
+  });
+
+  const sentFriendship = await Friendship.create({
+    ...sortedPairKey(sentSender, viewer),
+    status: "pending",
+    requestedBy: viewer._id,
+    origin: "thread",
+    threadMessageId: sentMessage._id,
+  });
+
+  await Friendship.create({
+    ...sortedPairKey(receivedSender, viewer),
+    status: "pending",
+    requestedBy: receivedSender._id,
+    origin: "thread",
+    threadMessageId: receivedMessage._id,
+  });
+
+  // An opt-out and a live decline memory exist for the stranger, but neither
+  // may change the public state: it must look exactly like "none".
+  await User.updateOne(
+    { _id: strangerSender._id },
+    { $set: { threadFriendRequestsOptOut: true } }
+  );
+  await ThreadFriendRequestDecline.create({
+    sender: strangerSender._id,
+    recipient: viewer._id,
+    pairKey: `${strangerSender._id}_${viewer._id}`,
+    declinedAt: new Date(),
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  });
+
+  // An expired pending row must read as "none" immediately, before TTL deletes it.
+  await Friendship.create({
+    ...sortedPairKey(expiredSender, viewer),
+    status: "pending",
+    requestedBy: expiredSender._id,
+    origin: "thread",
+    threadMessageId: expiredMessage._id,
+    pendingExpiresAt: new Date(Date.now() - 60 * 1000),
+  });
+
+  await ThreadMessage.updateOne(
+    { _id: moderatedMessage._id },
+    { $set: { deletedByAdmin: true, deletedByAdminAt: new Date() } }
+  );
+
+  const page = await getThreadHistory({ viewerId: viewer._id });
+  const byId = (doc) =>
+    page.messages.find((message) => String(message._id) === String(doc._id));
+
+  assert.equal(byId(friendMessage).relationship, "friend");
+  assert.equal(byId(sentMessage).relationship, "pending_sent");
+  assert.equal(byId(sentMessage).friendshipId, String(sentFriendship._id));
+  assert.ok(byId(sentMessage).relationshipExpiresAt);
+  assert.equal(byId(receivedMessage).relationship, "pending_received");
+  assert.equal(byId(strangerMessage).relationship, "none");
+  assert.equal(byId(expiredMessage).relationship, "none");
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(byId(ownMessage), "relationship"),
+    false,
+    "own messages never carry a relationship"
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(byId(moderatedMessage), "relationship"),
+    false,
+    "moderator placeholders never carry a relationship"
+  );
+
+  // The new field (and its opaque request id) must never contain a user id.
+  const relationshipFields = page.messages.map((message) => ({
+    relationship: message.relationship,
+    friendshipId: message.friendshipId,
+  }));
+  const serialized = JSON.stringify(relationshipFields);
+  for (const user of [
+    viewer,
+    friendSender,
+    sentSender,
+    receivedSender,
+    strangerSender,
+    expiredSender,
+    moderatedSender,
+  ]) {
+    assert.ok(
+      !serialized.includes(user._id.toString()),
+      "relationship contains no account id"
+    );
+  }
+  assert.ok(
+    !JSON.stringify(page).includes(viewer._id.toString()),
+    "the whole history payload contains no account id"
+  );
+});
+
+test("live thread messages shape the relationship per viewer", async () => {
+  const alice = await createUser("live-alice");
+  const bob = await createUser("live-bob");
+  const carol = await createUser("live-carol");
+  const dave = await createUser("live-dave");
+
+  const aliceSocket = connect(alice);
+  const bobSocket = connect(bob);
+  const carolSocket = connect(carol);
+  const daveSocket = connect(dave);
+
+  await emitWithAck(aliceSocket, "join-thread", {});
+  await emitWithAck(bobSocket, "join-thread", {});
+  await emitWithAck(carolSocket, "join-thread", {});
+  await emitWithAck(daveSocket, "join-thread", {});
+
+  // Bob asked Alice; Alice asked Carol; Dave has no relationship.
+  const bobFriendship = await Friendship.create({
+    ...sortedPairKey(bob, alice),
+    status: "pending",
+    requestedBy: bob._id,
+    origin: "thread",
+  });
+  await Friendship.create({
+    ...sortedPairKey(carol, alice),
+    status: "pending",
+    requestedBy: alice._id,
+    origin: "thread",
+  });
+
+  const ack = await emitWithAck(aliceSocket, "send-thread-message", {
+    content: "live relationship check",
+  });
+  assert.equal(ack.ok, true);
+
+  const latest = (socket) =>
+    socket.emitted.filter((entry) => entry.event === "thread-message").at(-1)
+      ?.payload;
+
+  const bobView = latest(bobSocket);
+  assert.equal(bobView.relationship, "pending_sent");
+  assert.equal(bobView.friendshipId, String(bobFriendship._id));
+
+  const carolView = latest(carolSocket);
+  assert.equal(carolView.relationship, "pending_received");
+
+  const daveView = latest(daveSocket);
+  assert.equal(daveView.relationship, "none");
+
+  const aliceView = latest(aliceSocket);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(aliceView, "relationship"),
+    false,
+    "the author does not receive a self relationship"
+  );
+
+  for (const view of [bobView, carolView, daveView, aliceView]) {
+    assert.ok(
+      !JSON.stringify(view).includes(alice._id.toString()),
+      "no account id appears in the live payload"
+    );
+  }
+
+  // The refresh hook recomputes rows the client holds without exposing ids.
+  const refresh = await emitWithAck(bobSocket, "get-thread-relationships", {
+    messageIds: [ack.messageId.toString()],
+  });
+  assert.equal(refresh.ok, true);
+  assert.equal(
+    refresh.relationships[ack.messageId.toString()].relationship,
+    "pending_sent"
+  );
+  assert.ok(!JSON.stringify(refresh).includes(alice._id.toString()));
+
+  const ownRefresh = await emitWithAck(aliceSocket, "get-thread-relationships", {
+    messageIds: [ack.messageId.toString()],
+  });
+  assert.equal(ownRefresh.ok, true);
+  assert.equal(ownRefresh.relationships[ack.messageId.toString()], undefined);
 });
 
 test("per-user rate limit allows a burst of five then rejects", async () => {
@@ -999,43 +1256,545 @@ test("thread replies are resolved server-side and labelled per viewer", async ()
   );
 });
 
-test("a declined thread request blocks the same sender for the decline window", async () => {
-  const sender = await createUser("decline-sender");
-  const requester = await createUser("decline-requester");
+test("a first thread decline is only a strike; a second blocks for five days", async () => {
+  const recipient = await createUser("strike-recipient");
+  const requester = await createUser("strike-requester");
 
-  const message = await createThreadMessage(sender, "friend me");
+  const message = await createThreadMessage(recipient, "friend me");
   const requesterSocket = connect(requester, { thread: false, friends: true });
-  const senderSocket = connect(sender, { thread: false, friends: true });
+  const recipientSocket = connect(recipient, { thread: false, friends: true });
 
-  const sent = await emitWithAck(
-    requesterSocket,
-    "send-friend-request-from-thread",
-    { messageId: message._id.toString() }
+  const first = await sendThreadRequest(requesterSocket, message);
+  assert.equal(first.ok, true);
+  await declineThreadRequest(recipientSocket, first.friendshipId);
+
+  assert.equal(
+    await Friendship.countDocuments({ requestedBy: requester._id }),
+    0
   );
+
+  const afterFirst = await ThreadFriendRequestDecline.findOne({
+    pairKey: directionKey(requester, recipient),
+  }).lean();
+  assert.ok(afterFirst, "the decline is remembered directionally");
+  assert.equal(afterFirst.strikeCount, 1);
+  assert.equal(afterFirst.blockedUntil, null);
+  assert.ok(afterFirst.expiresAt.getTime() > Date.now());
+
+  // Strike 1 does not block: the same sender may ask again immediately.
+  const second = await sendThreadRequest(requesterSocket, message);
+  assert.equal(second.ok, true);
+  assert.notEqual(
+    second.friendshipId.toString(),
+    first.friendshipId.toString(),
+    "the retry creates a new request"
+  );
+
+  await declineThreadRequest(recipientSocket, second.friendshipId);
+
+  const afterSecond = await ThreadFriendRequestDecline.findOne({
+    pairKey: directionKey(requester, recipient),
+  }).lean();
+  assert.equal(afterSecond.strikeCount, 2);
+  assert.ok(afterSecond.blockedUntil, "the second strike starts a block");
+  const expectedBlockEnd = Date.now() + THREAD_DECLINE_BLOCK_MS;
+  assert.ok(
+    Math.abs(afterSecond.blockedUntil.getTime() - expectedBlockEnd) < 5000,
+    "the block lasts five days"
+  );
+  assert.ok(
+    afterSecond.expiresAt.getTime() >= afterSecond.blockedUntil.getTime(),
+    "TTL outlives the active block"
+  );
+
+  // While blocked: same code and wording as an opt-out, with nothing leaked.
+  const blocked = await sendThreadRequest(requesterSocket, message);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, "THREAD_REQUESTS_OPTED_OUT");
+  assert.deepEqual(Object.keys(blocked).sort(), ["code", "message", "ok"]);
+  assert.equal(
+    blocked.message,
+    "This person isn't accepting friend requests from the thread.",
+    "the block is indistinguishable from an opt-out"
+  );
+
+  // A rejected attempt creates no row, so it consumes neither cap.
+  assert.equal(
+    await Friendship.countDocuments({
+      requestedBy: requester._id,
+      origin: "thread",
+    }),
+    0
+  );
+
+  // The public relationship must still read "none" after the decline.
+  const page = await getThreadHistory({ viewerId: requester._id });
+  const viewed = page.messages.find(
+    (item) => String(item._id) === String(message._id)
+  );
+  assert.equal(viewed.relationship, "none");
+
+  // Blocks are directional: the recipient may still ask the requester.
+  const reverseMessage = await createThreadMessage(requester, "reverse");
+  const reverse = await sendThreadRequest(recipientSocket, reverseMessage);
+  assert.equal(reverse.ok, true, "the other direction is not blocked");
+});
+
+test("accepting a thread request clears its directional decline strike", async () => {
+  const recipient = await createUser("clear-recipient");
+  const requester = await createUser("clear-requester");
+
+  const message = await createThreadMessage(recipient, "friend me");
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const recipientSocket = connect(recipient, { thread: false, friends: true });
+
+  const first = await sendThreadRequest(requesterSocket, message);
+  assert.equal(first.ok, true);
+  await declineThreadRequest(recipientSocket, first.friendshipId);
+  assert.ok(
+    await ThreadFriendRequestDecline.exists({
+      pairKey: directionKey(requester, recipient),
+    })
+  );
+
+  // A first strike does not block, so the sender can ask again and this time
+  // the recipient accepts.
+  const second = await sendThreadRequest(requesterSocket, message);
+  assert.equal(second.ok, true);
+  await recipientSocket.trigger("respond-friend-request", {
+    friendshipId: second.friendshipId.toString(),
+    accept: true,
+  });
+
+  assert.equal(
+    await ThreadFriendRequestDecline.countDocuments({
+      pairKey: directionKey(requester, recipient),
+    }),
+    0,
+    "acceptance supersedes the decline record"
+  );
+  const friendship = await Friendship.findOne({
+    pairKey: sortedPairKey(requester, recipient).pairKey,
+  }).lean();
+  assert.equal(friendship.status, "accepted");
+});
+
+test("decline strikes use injected timestamps for the window and block expiry", async () => {
+  const sender = await createUser("clock-sender");
+  const recipient = await createUser("clock-recipient");
+  const day = 24 * 60 * 60 * 1000;
+  const t0 = new Date("2026-01-01T00:00:00.000Z");
+
+  const first = await recordThreadDecline({
+    sender: sender._id,
+    recipient: recipient._id,
+    now: t0,
+  });
+  assert.equal(first.strikeCount, 1);
+  assert.equal(first.blockedUntil, null);
+  assert.equal(
+    await findThreadDeclineBlock(sender._id, recipient._id, t0),
+    null
+  );
+
+  const secondAt = new Date(t0.getTime() + day);
+  const second = await recordThreadDecline({
+    sender: sender._id,
+    recipient: recipient._id,
+    now: secondAt,
+  });
+  assert.equal(second.strikeCount, 2);
+  assert.equal(
+    second.blockedUntil.getTime(),
+    secondAt.getTime() + THREAD_DECLINE_BLOCK_MS
+  );
+
+  // Blocked until the instant ends; after it, a new decline starts at strike 1.
+  assert.ok(
+    await findThreadDeclineBlock(
+      sender._id,
+      recipient._id,
+      new Date(secondAt.getTime() + 4 * day)
+    )
+  );
+  assert.equal(
+    await findThreadDeclineBlock(
+      sender._id,
+      recipient._id,
+      new Date(secondAt.getTime() + THREAD_DECLINE_BLOCK_MS + 1000)
+    ),
+    null
+  );
+
+  const afterBlock = await recordThreadDecline({
+    sender: sender._id,
+    recipient: recipient._id,
+    now: new Date(secondAt.getTime() + THREAD_DECLINE_BLOCK_MS + 1000),
+  });
+  assert.equal(afterBlock.strikeCount, 1);
+  assert.equal(afterBlock.blockedUntil, null);
+
+  // A strike older than the strike window also resets to 1.
+  const staleAt = new Date(
+    afterBlock.declinedAt.getTime() + THREAD_DECLINE_STRIKE_WINDOW_MS + 1000
+  );
+  const stale = await recordThreadDecline({
+    sender: sender._id,
+    recipient: recipient._id,
+    now: staleAt,
+  });
+  assert.equal(stale.strikeCount, 1);
+  assert.equal(stale.blockedUntil, null);
+});
+
+test("legacy 30-day decline records migrate to strike 1 without blocking", async () => {
+  const sender = await createUser("legacy-sender");
+  const recipient = await createUser("legacy-recipient");
+  const declinedAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+
+  // Simulate a pre-strike-count document: no strikeCount/blockedUntil fields.
+  await ThreadFriendRequestDecline.collection.insertOne({
+    sender: sender._id,
+    recipient: recipient._id,
+    pairKey: directionKey(sender, recipient),
+    declinedAt,
+    expiresAt: new Date(Date.now() + 28 * 24 * 60 * 60 * 1000),
+    createdAt: declinedAt,
+    updatedAt: declinedAt,
+  });
+
+  const legacy = await ThreadFriendRequestDecline.findOne({
+    pairKey: directionKey(sender, recipient),
+  }).lean();
+  assert.ok(legacy, "old documents remain readable");
+  assert.equal(legacy.strikeCount, undefined);
+  assert.equal(
+    await findThreadDeclineBlock(sender._id, recipient._id),
+    null,
+    "an unmigrated legacy record does not block"
+  );
+
+  const migrated = await migrateLegacyThreadDeclines();
+  assert.equal(migrated, 1);
+
+  const after = await ThreadFriendRequestDecline.findOne({
+    pairKey: directionKey(sender, recipient),
+  }).lean();
+  assert.equal(after.strikeCount, 1);
+  assert.equal(after.blockedUntil, null);
+  assert.equal(
+    after.declinedAt.getTime(),
+    declinedAt.getTime(),
+    "migration preserves the original decline time"
+  );
+  assert.equal(
+    await findThreadDeclineBlock(sender._id, recipient._id),
+    null,
+    "a migrated record does not block"
+  );
+
+  // The migrated record still counts as the first strike.
+  const second = await recordThreadDecline({
+    sender: sender._id,
+    recipient: recipient._id,
+  });
+  assert.equal(second.strikeCount, 2);
+  assert.ok(second.blockedUntil);
+});
+
+test("concurrent declines are counted atomically", async () => {
+  const sender = await createUser("race-sender");
+  const recipient = await createUser("race-recipient");
+
+  await Promise.all(
+    [0, 1, 2].map(() =>
+      recordThreadDecline({ sender: sender._id, recipient: recipient._id })
+    )
+  );
+
+  const rows = await ThreadFriendRequestDecline.find({
+    pairKey: directionKey(sender, recipient),
+  }).lean();
+  assert.equal(rows.length, 1, "the unique pair key keeps one row");
+  assert.equal(rows[0].strikeCount, 3, "no decline is skipped or double counted");
+  assert.ok(rows[0].blockedUntil, "the threshold block is applied");
+});
+
+test("thread friend-request popups reach only the recipient's thread sockets with no identifiers", async () => {
+  const recipient = await createUser("pd-recip");
+  const requester = await createUser("pd-requ");
+  const outsider = await createUser("pd-outs");
+
+  const message = await createThreadMessage(recipient, "friend me");
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const recipientThreadA = connect(recipient, { thread: true, friends: true });
+  const recipientThreadB = connect(recipient, { thread: true, friends: true });
+  const recipientFriendsOnly = connect(recipient, {
+    thread: false,
+    friends: true,
+  });
+  const outsiderThread = connect(outsider, { thread: true, friends: true });
+
+  await Promise.all([
+    joinThread(recipientThreadA),
+    joinThread(recipientThreadB),
+    joinThread(outsiderThread),
+  ]);
+
+  const sent = await sendThreadRequest(requesterSocket, message);
   assert.equal(sent.ok, true);
 
-  await senderSocket.trigger("respond-friend-request", {
+  for (const socket of [recipientThreadA, recipientThreadB]) {
+    const popups = eventsNamed(socket, THREAD_FRIEND_REQUEST_RECEIVED);
+    assert.equal(popups.length, 1, "each recipient thread socket gets one popup");
+    const payload = popups[0].payload;
+    assert.equal(String(payload.friendshipId), String(sent.friendshipId));
+    assert.equal(payload.nickname, requester.nickname);
+    assert.equal(payload.avatarSeed, requester.avatarSeed);
+    assert.ok(payload.expiresAt, "the popup carries the request expiry");
+    assert.equal(Object.prototype.hasOwnProperty.call(payload, "preview"), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(payload, "content"), false);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(payload, "threadPreview"),
+      false
+    );
+
+    const serialized = JSON.stringify(payload);
+    for (const user of [recipient, requester, outsider]) {
+      assert.equal(
+        serialized.includes(user._id.toString()),
+        false,
+        "no account id is included"
+      );
+    }
+  }
+
+  assert.equal(
+    eventsNamed(recipientFriendsOnly, THREAD_FRIEND_REQUEST_RECEIVED).length,
+    0,
+    "a recipient socket outside the thread room gets no popup"
+  );
+  assert.equal(
+    eventsNamed(outsiderThread, THREAD_FRIEND_REQUEST_RECEIVED).length,
+    0,
+    "another user's thread socket gets no popup"
+  );
+  assert.equal(
+    eventsNamed(requesterSocket, THREAD_FRIEND_REQUEST_RECEIVED).length,
+    0,
+    "the requester gets no popup"
+  );
+});
+
+test("no popup is emitted when the recipient is not in the thread", async () => {
+  const recipient = await createUser("nr-recip");
+  const requester = await createUser("nr-requ");
+  const message = await createThreadMessage(recipient, "friend me");
+
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const recipientSocket = connect(recipient, { thread: false, friends: true });
+
+  const sent = await sendThreadRequest(requesterSocket, message);
+  assert.equal(sent.ok, true);
+  assert.equal(
+    eventsNamed(recipientSocket, THREAD_FRIEND_REQUEST_RECEIVED).length,
+    0
+  );
+});
+
+test("declining from a thread popup uses the same strike path and closes the popup", async () => {
+  const recipient = await createUser("pdec-recip");
+  const requester = await createUser("pdec-requ");
+  const message = await createThreadMessage(recipient, "friend me");
+
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const recipientThread = connect(recipient, { thread: true, friends: true });
+  const recipientOtherTab = connect(recipient, { thread: false, friends: true });
+  await joinThread(recipientThread);
+
+  const sent = await sendThreadRequest(requesterSocket, message);
+  assert.equal(
+    eventsNamed(recipientThread, THREAD_FRIEND_REQUEST_RECEIVED).length,
+    1
+  );
+
+  // The Friends tab / another device answers; the thread popup must close.
+  await recipientOtherTab.trigger("respond-friend-request", {
     friendshipId: sent.friendshipId.toString(),
     accept: false,
   });
 
-  assert.equal(await Friendship.countDocuments({ requestedBy: requester._id }), 0);
-
+  assert.equal(await Friendship.countDocuments({ _id: sent.friendshipId }), 0);
   const memory = await ThreadFriendRequestDecline.findOne({
-    sender: requester._id,
-    recipient: sender._id,
+    pairKey: directionKey(requester, recipient),
   }).lean();
-  assert.ok(memory, "the decline is remembered directionally");
-  assert.ok(memory.expiresAt.getTime() > Date.now());
+  assert.equal(memory.strikeCount, 1);
+  assert.equal(memory.blockedUntil, null);
 
-  const retry = await emitWithAck(
-    requesterSocket,
-    "send-friend-request-from-thread",
-    { messageId: message._id.toString() }
+  const closed = eventsNamed(recipientThread, THREAD_FRIEND_REQUEST_CLOSED);
+  assert.equal(closed.length, 1);
+  assert.equal(String(closed[0].payload.friendshipId), String(sent.friendshipId));
+  assert.equal(
+    eventsNamed(requesterSocket, "friend-request-declined").length,
+    1
   );
-  assert.equal(retry.ok, false);
-  // Same code/message as the opt-out so the sender cannot tell it was declined.
-  assert.equal(retry.code, "THREAD_REQUESTS_OPTED_OUT");
+});
+
+test("accepting from the thread popup closes it and notifies both sides", async () => {
+  const recipient = await createUser("pacc-recip");
+  const requester = await createUser("pacc-requ");
+  const message = await createThreadMessage(recipient, "friend me");
+
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const recipientThreadA = connect(recipient, { thread: true, friends: true });
+  const recipientThreadB = connect(recipient, { thread: true, friends: true });
+  const recipientOtherTab = connect(recipient, { thread: false, friends: true });
+  await Promise.all([joinThread(recipientThreadA), joinThread(recipientThreadB)]);
+
+  const sent = await sendThreadRequest(requesterSocket, message);
+  // Another device answers; both thread popups must close.
+  await recipientOtherTab.trigger("respond-friend-request", {
+    friendshipId: sent.friendshipId.toString(),
+    accept: true,
+  });
+
+  const friendship = await Friendship.findById(sent.friendshipId).lean();
+  assert.equal(friendship.status, "accepted");
+  for (const socket of [recipientThreadA, recipientThreadB]) {
+    const closed = eventsNamed(socket, THREAD_FRIEND_REQUEST_CLOSED);
+    assert.equal(closed.length, 1);
+    assert.equal(
+      String(closed[0].payload.friendshipId),
+      String(sent.friendshipId)
+    );
+  }
+
+  const accepted = eventsNamed(requesterSocket, "friend-request-accepted");
+  assert.equal(accepted.length, 1);
+  assert.equal(accepted[0].payload.friend.nickname, recipient.nickname);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(
+      accepted[0].payload.friend,
+      "userId"
+    ),
+    false
+  );
+});
+
+test("cancelling a thread request closes the recipient popup", async () => {
+  const recipient = await createUser("pcan-recip");
+  const requester = await createUser("pcan-requ");
+  const message = await createThreadMessage(recipient, "friend me");
+
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const recipientThread = connect(recipient, { thread: true, friends: true });
+  await joinThread(recipientThread);
+
+  const sent = await sendThreadRequest(requesterSocket, message);
+  const cancel = await emitWithAck(requesterSocket, "cancel-friend-request", {
+    friendshipId: sent.friendshipId.toString(),
+  });
+  assert.equal(cancel.ok, true);
+
+  const closed = eventsNamed(recipientThread, THREAD_FRIEND_REQUEST_CLOSED);
+  assert.equal(closed.length, 1);
+  assert.equal(String(closed[0].payload.friendshipId), String(sent.friendshipId));
+});
+
+test("expiring a thread request closes the recipient popup", async () => {
+  const recipient = await createUser("pexp-recip");
+  const requester = await createUser("pexp-requ");
+  const message = await createThreadMessage(recipient, "friend me");
+
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const recipientThread = connect(recipient, { thread: true, friends: true });
+  await joinThread(recipientThread);
+
+  const sent = await sendThreadRequest(requesterSocket, message);
+  await Friendship.updateOne(
+    { _id: sent.friendshipId },
+    { $set: { pendingExpiresAt: new Date(Date.now() - 1000) } }
+  );
+
+  await expirePendingFriendRequests();
+
+  assert.equal(await Friendship.countDocuments({ _id: sent.friendshipId }), 0);
+  const closed = eventsNamed(recipientThread, THREAD_FRIEND_REQUEST_CLOSED);
+  assert.equal(closed.length, 1);
+  assert.equal(String(closed[0].payload.friendshipId), String(sent.friendshipId));
+});
+
+test("a mutual request auto-accepts and closes any existing popup", async () => {
+  const recipient = await createUser("pmut-recip");
+  const requester = await createUser("pmut-requ");
+  const message = await createThreadMessage(recipient, "friend me");
+  const reverseMessage = await createThreadMessage(requester, "me too");
+
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const recipientThread = connect(recipient, { thread: true, friends: true });
+  await joinThread(recipientThread);
+
+  const sent = await sendThreadRequest(requesterSocket, message);
+  assert.equal(
+    eventsNamed(recipientThread, THREAD_FRIEND_REQUEST_RECEIVED).length,
+    1
+  );
+
+  const reverse = await sendThreadRequest(recipientThread, reverseMessage);
+  assert.equal(reverse.ok, true);
+  assert.equal(reverse.accepted, true);
+
+  const friendship = await Friendship.findById(sent.friendshipId).lean();
+  assert.equal(friendship.status, "accepted");
+  const closed = eventsNamed(recipientThread, THREAD_FRIEND_REQUEST_CLOSED);
+  assert.equal(closed.length, 1);
+  assert.equal(String(closed[0].payload.friendshipId), String(sent.friendshipId));
+});
+
+test("opted-out recipients and blocked senders never emit a popup", async () => {
+  const optedOut = await createUser("popt", {
+    threadFriendRequestsOptOut: true,
+  });
+  const requester = await createUser("popt-requester");
+  const optOutMessage = await createThreadMessage(optedOut, "friend me");
+
+  const requesterSocket = connect(requester, { thread: false, friends: true });
+  const optedOutThread = connect(optedOut, { thread: true, friends: true });
+  await joinThread(optedOutThread);
+
+  const optedOutAck = await sendThreadRequest(requesterSocket, optOutMessage);
+  assert.equal(optedOutAck.ok, false);
+  assert.equal(optedOutAck.code, "THREAD_REQUESTS_OPTED_OUT");
+  assert.equal(
+    eventsNamed(optedOutThread, THREAD_FRIEND_REQUEST_RECEIVED).length,
+    0
+  );
+
+  const blockedRecipient = await createUser("pblk-recip");
+  const blockedMessage = await createThreadMessage(blockedRecipient, "friend me");
+  const blockedRecipientThread = connect(blockedRecipient, {
+    thread: true,
+    friends: true,
+  });
+  await joinThread(blockedRecipientThread);
+
+  await ThreadFriendRequestDecline.create({
+    sender: requester._id,
+    recipient: blockedRecipient._id,
+    pairKey: directionKey(requester, blockedRecipient),
+    strikeCount: 2,
+    declinedAt: new Date(),
+    blockedUntil: new Date(Date.now() + 60 * 60 * 1000),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  });
+
+  const blockedAck = await sendThreadRequest(requesterSocket, blockedMessage);
+  assert.equal(blockedAck.ok, false);
+  assert.equal(blockedAck.code, "THREAD_REQUESTS_OPTED_OUT");
+  assert.equal(
+    eventsNamed(blockedRecipientThread, THREAD_FRIEND_REQUEST_RECEIVED).length,
+    0
+  );
 });
 
 test("pending request expiry keeps 1v1 at 10 minutes and normalizes thread to 72 hours", async () => {
@@ -1165,6 +1924,11 @@ test("friend request from a thread message snapshots nickname/avatar without a c
   });
   assert.equal(duplicate.ok, false);
   assert.equal(duplicate.code, "REQUEST_ALREADY_SENT");
+  assert.equal(
+    String(duplicate.friendshipId),
+    String(friendship._id),
+    "a duplicate request returns the existing id so the card can offer Cancel"
+  );
 });
 
 test("thread friend requests respect opt-out, pending cap, and DB-backed daily cap", async () => {

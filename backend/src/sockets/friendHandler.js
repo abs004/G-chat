@@ -3,7 +3,6 @@ import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Friendship from "../models/Friendship.js";
 import ThreadMessage from "../models/ThreadMessage.js";
-import ThreadFriendRequestDecline from "../models/ThreadFriendRequestDecline.js";
 import User from "../models/User.js";
 import { checkBanStatus } from "../utils/banCheck.js";
 import { emitToUser, getUserSockets, isOnline } from "./presence.js";
@@ -11,11 +10,19 @@ import { removeUserFromQueue } from "./matchHandler.js";
 import { sendFriendInvitePush } from "../controllers/pushController.js";
 import { getThreadPreview } from "../services/threadService.js";
 import {
-  THREAD_DECLINE_MEMORY_MS,
   THREAD_FRIEND_REQUEST_TTL_MS,
   THREAD_PENDING_REQUEST_LIMIT,
   THREAD_REQUEST_DAILY_LIMIT,
 } from "../config/thread.js";
+import {
+  clearThreadDecline,
+  findThreadDeclineBlock,
+  recordThreadDecline,
+} from "../services/threadDeclineService.js";
+import {
+  emitThreadFriendRequestClosed,
+  emitThreadFriendRequestReceived,
+} from "../services/threadFriendRequestLive.js";
 
 const MAX_FRIENDS = 50;
 const MAX_REQUESTS_PER_HOUR = 10;
@@ -326,6 +333,19 @@ const acceptFriendship = async (friendship, io) => {
 
   if (!accepted) return null;
 
+  // A completed relationship supersedes any directional strike memory, so a
+  // later re-request after unfriending is not pre-blocked by an old decline.
+  if (accepted.origin === "thread") {
+    const recipient =
+      accepted.requestedBy.toString() === accepted.userA.toString()
+        ? accepted.userB
+        : accepted.userA;
+    await clearThreadDecline(accepted.requestedBy, recipient);
+    // The pending request no longer exists, so every thread popup for the
+    // recipient (including other tabs/devices) must close.
+    await emitThreadFriendRequestClosed(io, recipient, accepted._id);
+  }
+
   await emitAccepted(io, accepted);
   return accepted;
 };
@@ -469,13 +489,15 @@ const registerFriendHandlers = (socket, io) => {
   //   - daily outgoing cap (5) and pending-per-sender cap (5), both counted
   //     from Friendship rows so they survive restarts;
   //   - friend-list limit on both sides;
-  //   - 72-hour pending TTL and 30-day directional decline memory;
+  //   - 72-hour pending TTL and directional decline strikes (the first decline
+  //     does not block; a second decline within the strike window blocks for
+  //     5 days);
   //   - no push notification is sent for thread-originated requests.
   socket.on("send-friend-request-from-thread", async ({ messageId } = {}, ack) => {
     const respond = typeof ack === "function" ? ack : () => {};
-    const failThread = (message, code = "GENERIC") => {
+    const failThread = (message, code = "GENERIC", extra = {}) => {
       fail(socket, message, code);
-      respond({ ok: false, code, message });
+      respond({ ok: false, code, message, ...extra });
     };
 
     try {
@@ -524,7 +546,7 @@ const registerFriendHandlers = (socket, io) => {
         .lean();
       if (partner?.threadFriendRequestsOptOut === true) {
         return failThread(
-          "This user isn't accepting friend requests from the thread",
+          "This person isn't accepting friend requests from the thread.",
           "THREAD_REQUESTS_OPTED_OUT"
         );
       }
@@ -552,23 +574,29 @@ const registerFriendHandlers = (socket, io) => {
           respond({ ok: true, accepted: true, friendshipId: existing._id });
           return;
         }
-        return failThread("Request already sent", "REQUEST_ALREADY_SENT");
+        // Not a failure from the user's point of view: the card must show
+        // "Request sent" + Cancel. Include the opaque request id so the client
+        // can offer Cancel without another round-trip.
+        return failThread("Request already sent", "REQUEST_ALREADY_SENT", {
+          friendshipId: existing._id,
+        });
       }
 
-      // A previous decline by this recipient silently blocks new requests for
-      // the decline-memory window. The rejection is identical to the opt-out
-      // one so the sender cannot tell the difference.
-      const declined = await ThreadFriendRequestDecline.exists({
-        sender: me,
-        recipient: partnerId,
-        expiresAt: { $gt: new Date() },
-      });
-      if (declined) {
+      // A second decline inside the strike window silently blocks new requests
+      // for five days. A first strike (or an ended block) does not block. The
+      // rejection is byte-for-byte identical to the opt-out one so the sender
+      // cannot tell a block from an opt-out, or learn the strike count/date.
+      const blocked = await findThreadDeclineBlock(me, partnerId);
+      if (blocked) {
         return failThread(
-          "This user isn't accepting friend requests from the thread",
+          "This person isn't accepting friend requests from the thread.",
           "THREAD_REQUESTS_OPTED_OUT"
         );
       }
+
+      // The checks above return before any friendship row is created, so a
+      // blocked attempt never consumes the daily or pending thread-request
+      // quota (both are counted from Friendship rows).
 
       const [
         myFriendCount,
@@ -642,6 +670,31 @@ const registerFriendHandlers = (socket, io) => {
         friendshipId: friendship._id,
       });
 
+      // Live popup only for the recipient's sockets that have Campus Thread
+      // open. Payload uses the requester's current public profile (the same
+      // resolution as the Friends tab card) and carries no message preview or
+      // account ids.
+      const liveAvatarOptions =
+        senderProfile?.avatarOptions &&
+        typeof senderProfile.avatarOptions === "object"
+          ? senderProfile.avatarOptions
+          : friendship.threadAvatarOptions &&
+              typeof friendship.threadAvatarOptions === "object"
+            ? friendship.threadAvatarOptions
+            : {};
+      await emitThreadFriendRequestReceived(io, partnerId, {
+        friendshipId: friendship._id,
+        nickname:
+          senderProfile?.nickname ||
+          friendship.threadNickname ||
+          friendship.threadHandle ||
+          "Someone",
+        avatarSeed:
+          senderProfile?.avatarSeed || friendship.threadAvatarSeed || "default",
+        avatarOptions: liveAvatarOptions,
+        expiresAt: friendship.pendingExpiresAt,
+      });
+
       respond({ ok: true, friendshipId: friendship._id });
     } catch (err) {
       if (err?.code === 11000) {
@@ -702,24 +755,15 @@ const registerFriendHandlers = (socket, io) => {
         });
         if (!deleted) return fail(socket, "Friend request not found");
 
-        // Thread-origin declines are remembered directionally for ~30 days so
-        // the same sender cannot immediately ask again. The requester still
-        // receives the same event as before, so this memory is not surfaced.
+        // Thread-origin declines are remembered directionally. The first
+        // decline is only strike 1; a second decline within the strike window
+        // starts the 5-day block. The requester still receives the same event
+        // as before, so this memory is never surfaced.
         if (deleted.origin === "thread") {
-          await ThreadFriendRequestDecline.updateOne(
-            {
-              pairKey: `${deleted.requestedBy}_${me}`,
-            },
-            {
-              $set: {
-                sender: deleted.requestedBy,
-                recipient: me,
-                declinedAt: new Date(),
-                expiresAt: new Date(Date.now() + THREAD_DECLINE_MEMORY_MS),
-              },
-            },
-            { upsert: true }
-          );
+          await recordThreadDecline({
+            sender: deleted.requestedBy,
+            recipient: me,
+          });
         }
 
         await emitToUserSockets(
@@ -728,6 +772,11 @@ const registerFriendHandlers = (socket, io) => {
           "friend-request-declined",
           { friendshipId: friendship._id }
         );
+
+        if (friendship.origin === "thread") {
+          // Close the popup on every thread tab/device of the decliner.
+          await emitThreadFriendRequestClosed(io, me, friendship._id);
+        }
         return;
       }
 
@@ -814,6 +863,13 @@ const registerFriendHandlers = (socket, io) => {
             "friend-request-cancelled",
             { friendshipId: friendship._id }
           );
+          if (friendship.origin === "thread") {
+            await emitThreadFriendRequestClosed(
+              io,
+              partnerId,
+              friendship._id
+            );
+          }
         } catch (notifyErr) {
           // The delete already succeeded; a notification failure must not make
           // the requester believe the cancellation failed.

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import Friendship from "../models/Friendship.js";
 import ThreadMessage from "../models/ThreadMessage.js";
 import ThreadSettings from "../models/ThreadSettings.js";
 import User from "../models/User.js";
@@ -13,6 +14,21 @@ import {
 export { THREAD_RETENTION_MS, THREAD_FRIEND_REQUEST_TTL_MS };
 export const THREAD_PAGE_SIZE = 50;
 export const THREAD_SLOW_MODE_INTERVAL_MS = 10 * 1000;
+
+/**
+ * Per-viewer relationship between the viewer and a message sender.
+ *
+ * Only these four values ever leave the server. A declined or opted-out
+ * relationship is intentionally indistinguishable from "none": no Friendship
+ * row exists for a decline, and the opt-out flag is never consulted while
+ * shaping thread payloads.
+ */
+export const THREAD_RELATIONSHIP = Object.freeze({
+  FRIEND: "friend",
+  PENDING_SENT: "pending_sent",
+  PENDING_RECEIVED: "pending_received",
+  NONE: "none",
+});
 
 /** Reads the singleton thread settings, defaulting to slow mode off. */
 export const getThreadSettings = async () => {
@@ -141,6 +157,128 @@ export const loadThreadIdentities = async (ids = []) => {
   );
 };
 
+/** Matches how Friendship stores pairKey: the two ids sorted and joined. */
+const friendshipPairKey = (a, b) =>
+  [a?.toString(), b?.toString()].filter(Boolean).sort().join("_");
+
+/** Turns a stored friendship row into the viewer-relative state. */
+const relationshipFromFriendship = (friendship, viewerId) => {
+  if (!friendship) return { relationship: THREAD_RELATIONSHIP.NONE };
+
+  if (friendship.status === "accepted") {
+    return { relationship: THREAD_RELATIONSHIP.FRIEND };
+  }
+
+  if (friendship.status === "pending") {
+    // The TTL index removes stale rows eventually, but a row that is already
+    // past its expiry must behave exactly like an absent one immediately.
+    const expiresAt = friendship.pendingExpiresAt
+      ? new Date(friendship.pendingExpiresAt)
+      : null;
+    if (expiresAt && expiresAt.getTime() <= Date.now()) {
+      return { relationship: THREAD_RELATIONSHIP.NONE };
+    }
+
+    const sentByViewer =
+      friendship.requestedBy?.toString() === viewerId?.toString();
+    return {
+      relationship: sentByViewer
+        ? THREAD_RELATIONSHIP.PENDING_SENT
+        : THREAD_RELATIONSHIP.PENDING_RECEIVED,
+      // The id is opaque and already known to the requesting client; it never
+      // identifies an account and is what Cancel needs for history rows.
+      friendshipId: friendship._id ? friendship._id.toString() : null,
+      expiresAt: expiresAt || null,
+    };
+  }
+
+  return { relationship: THREAD_RELATIONSHIP.NONE };
+};
+
+const RELATIONSHIP_SELECT =
+  "userA userB pairKey status requestedBy pendingExpiresAt";
+
+const validIds = (ids = []) => [
+  ...new Set(
+    ids
+      .map((id) => id?.toString())
+      .filter((id) => id && mongoose.isValidObjectId(id))
+  ),
+];
+
+/**
+ * Loads the viewer's relationship with a set of message senders in ONE
+ * Friendship query. Used for a history page.
+ *
+ * Returns Map<senderId, { relationship, friendshipId?, expiresAt? }>. The ids
+ * are server-side only and never serialized into a client payload.
+ */
+export const loadThreadRelationships = async (viewerId, senderIds = []) => {
+  const result = new Map();
+  const viewer = validIds([viewerId])[0];
+  const senders = validIds(senderIds);
+  if (!viewer || senders.length === 0) return result;
+
+  const pairKeys = senders.map((sender) => friendshipPairKey(viewer, sender));
+
+  const rows = await Friendship.find({ pairKey: { $in: pairKeys } })
+    .select(RELATIONSHIP_SELECT)
+    .lean();
+
+  const byPair = new Map(rows.map((row) => [row.pairKey, row]));
+
+  for (const sender of senders) {
+    if (sender === viewer) {
+      // Own messages never carry a relationship; skip the lookup entirely.
+      continue;
+    }
+    result.set(
+      sender,
+      relationshipFromFriendship(
+        byPair.get(friendshipPairKey(viewer, sender)),
+        viewer
+      )
+    );
+  }
+
+  return result;
+};
+
+/**
+ * Same lookup from the other direction: one sender and every viewer in a live
+ * broadcast batch (one query for the whole room). Returns Map<viewerId, ...>.
+ */
+export const loadThreadRelationshipsByViewer = async (
+  senderId,
+  viewerIds = []
+) => {
+  const result = new Map();
+  const sender = validIds([senderId])[0];
+  const viewers = validIds(viewerIds);
+  if (!sender || viewers.length === 0) return result;
+
+  const pairKeys = viewers.map((viewer) => friendshipPairKey(sender, viewer));
+
+  const rows = await Friendship.find({ pairKey: { $in: pairKeys } })
+    .select(RELATIONSHIP_SELECT)
+    .lean();
+
+  const byPair = new Map(rows.map((row) => [row.pairKey, row]));
+
+  for (const viewer of viewers) {
+    if (viewer === sender) continue;
+    result.set(
+      viewer,
+      relationshipFromFriendship(
+        byPair.get(friendshipPairKey(sender, viewer)),
+        viewer
+      )
+    );
+  }
+
+  return result;
+};
+
 const toClientGif = (gif) => {
   if (!gif?.url) return null;
   return {
@@ -221,12 +359,29 @@ export const toClientThreadMessage = (
     viewerIsAdmin = false,
     quotedRemoved = false,
     moderatorNickname = null,
+    relationship = THREAD_RELATIONSHIP.NONE,
+    friendshipId = null,
+    relationshipExpiresAt = null,
   } = {}
 ) => {
   const type = doc.type === "gif" ? "gif" : "text";
   const author = authorIdentity || identityFromSnapshot(doc);
   const moderated = doc.deletedByAdmin === true;
   const hiddenFromUser = moderated && !viewerIsAdmin;
+  const mine =
+    Boolean(viewerId) && doc.sender?.toString() === viewerId.toString();
+
+  // Own messages and moderator placeholders never carry a relationship. The
+  // value is always one of the four public states; declined/opted-out senders
+  // arrive as "none" so no extra information leaks.
+  const allowed = Object.values(THREAD_RELATIONSHIP);
+  const relationshipValue = allowed.includes(relationship)
+    ? relationship
+    : THREAD_RELATIONSHIP.NONE;
+  const showRelationship = Boolean(viewerId) && !mine && !moderated;
+  const isPending =
+    relationshipValue === THREAD_RELATIONSHIP.PENDING_SENT ||
+    relationshipValue === THREAD_RELATIONSHIP.PENDING_RECEIVED;
 
   return {
     _id: doc._id,
@@ -253,9 +408,21 @@ export const toClientThreadMessage = (
     // Reactions on a removed message are hidden for everyone, including admins.
     reactions: moderated ? [] : toClientReactionSummary(doc.reactions, viewerId),
     createdAt: doc.createdAt,
-    mine:
-      Boolean(viewerId) &&
-      doc.sender?.toString() === viewerId.toString(),
+    mine,
+    // Viewer-relative friend state for the sender profile card. Own messages
+    // and moderated placeholders omit it entirely. `friendshipId` is an opaque
+    // request id (never an account id) used by Cancel.
+    ...(showRelationship
+      ? {
+          relationship: relationshipValue,
+          ...(isPending
+            ? {
+                friendshipId: friendshipId || null,
+                relationshipExpiresAt: relationshipExpiresAt || null,
+              }
+            : {}),
+        }
+      : {}),
     // State flags consumed by the shared thread UI.
     moderated,
     adminView: Boolean(viewerIsAdmin),
@@ -323,6 +490,19 @@ export const getThreadHistory = async (
   }
   const identities = await loadThreadIdentities(identityIds);
 
+  // One batched Friendship query for the whole page. Own messages and
+  // moderator placeholders are skipped because they never show a relationship.
+  const relationshipSenders = [];
+  for (const row of page) {
+    if (!row.sender || row.deletedByAdmin === true) continue;
+    if (viewerId && row.sender.toString() === viewerId.toString()) continue;
+    relationshipSenders.push(row.sender);
+  }
+  const relationships = await loadThreadRelationships(
+    viewerId,
+    relationshipSenders
+  );
+
   // A reply snapshot may still contain the text of a message that was removed
   // after the reply was posted. Look up those quoted rows in one batch and
   // replace the snapshot with a neutral "removed" quote.
@@ -351,6 +531,7 @@ export const getThreadHistory = async (
       const replyAuthorId = row.replyTo?.sender?.toString();
       const quotedId = row.replyTo?.messageId?.toString();
       const moderatorId = row.deletedByAdminId?.toString();
+      const relationshipEntry = authorId ? relationships.get(authorId) : null;
       return toClientThreadMessage(
         row,
         viewerId,
@@ -362,6 +543,9 @@ export const getThreadHistory = async (
           moderatorNickname: moderatorId
             ? identities.get(moderatorId)?.nickname || null
             : null,
+          relationship: relationshipEntry?.relationship,
+          friendshipId: relationshipEntry?.friendshipId,
+          relationshipExpiresAt: relationshipEntry?.expiresAt,
         }
       );
     }),

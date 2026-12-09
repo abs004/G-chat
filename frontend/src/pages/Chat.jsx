@@ -10,6 +10,7 @@ import MessageList from "../components/chat/MessageList.jsx";
 import ChatInputBar from "../components/chat/ChatInputBar.jsx";
 import QuestionGameSheet from "../components/chat/QuestionGame.jsx";
 import GifPickerSheet from "../components/chat/GifPickerSheet.jsx";
+import IncomingFriendRequest from "../components/chat/IncomingFriendRequest.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
@@ -540,25 +541,11 @@ export default function Chat() {
 
           {/* Incoming friend request */}
           {friendStatus === "received" && isActive && !localEnded && (
-            <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 bg-emerald-500/[0.06] border-b border-emerald-500/15">
-              <p className="flex-1 text-xs text-[#9CA3AF] leading-snug">
-                <span className="font-semibold text-white">{partnerNickname || "Your partner"}</span> wants to be friends
-              </p>
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <button
-                  onClick={() => respondFriendRequest(false)}
-                  className="flex-1 sm:flex-none min-h-[44px] px-4 py-3 rounded-xl bg-white/[0.05] border border-white/[0.08] text-[#D1D5DB] text-xs font-semibold hover:bg-white/[0.09] transition-colors duration-200"
-                >
-                  Decline
-                </button>
-                <button
-                  onClick={() => respondFriendRequest(true)}
-                  className="flex-1 sm:flex-none min-h-[44px] px-4 py-3 rounded-xl bg-emerald-500 text-[#04110C] text-xs font-semibold hover:bg-emerald-400 transition-colors duration-200"
-                >
-                  Accept
-                </button>
-              </div>
-            </div>
+            <IncomingFriendRequest
+              nickname={partnerNickname}
+              onAccept={() => respondFriendRequest(true)}
+              onDecline={() => respondFriendRequest(false)}
+            />
           )}
 
           <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} onReact={reactToMessage} gameCards={questionGame.cards} gameSecondsLeft={questionGame.secondsLeft} onAcceptInvite={questionGame.acceptInvite} onDeclineInvite={questionGame.declineInvite} onNextQuestion={questionGame.nextQuestion} onEndGame={questionGame.endGame} />

@@ -36,6 +36,7 @@ const MessageList = ({
   emptyContent = null,
   onOpenProfile = null,
   getMessageMenuActions = null,
+  onMenuOpenChange = null,
 }) => {
   const bottomRef = useRef(null);
   const localListRef = useRef(null);
@@ -178,6 +179,7 @@ const MessageList = ({
           actionMenuLayout: isThread ? "context" : "sheet",
           keyboardMenu: isThread,
           disableTextSelection: isThread,
+          onMenuOpenChange: isThread ? onMenuOpenChange : null,
           unsendLabel: isThread ? "Unsend" : "Delete",
         };
 

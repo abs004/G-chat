@@ -3,9 +3,9 @@ import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
 
 /**
- * Shared logic for the two privacy preferences. Both the drawer and the full
- * Settings page mount the same controls, so the state, persistence and API
- * calls live here rather than being duplicated per surface.
+ * Shared logic for the privacy preferences shown on the Settings page.
+ * The state, persistence and API calls live here so the page can be
+ * remounted (refresh, direct URL, back navigation) without changing behavior.
  */
 export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
   // ── Privacy: appear offline ────────────────────────────────────────────────

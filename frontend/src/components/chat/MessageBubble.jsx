@@ -194,6 +194,7 @@ const MessageBubble = ({
   actionMenuLayout = "sheet",
   keyboardMenu = false,
   disableTextSelection = false,
+  onMenuOpenChange = null,
   unsendLabel = "Delete",
 }) => {
   const { avatarSeed, avatarOptions } = useAuth();
@@ -277,9 +278,22 @@ const MessageBubble = ({
     setMenuPoint(point);
     setMenuPosition(point);
     setShowActionSheet(true);
+    onMenuOpenChange?.(true);
   };
 
-  const closeActionMenu = () => setShowActionSheet(false);
+  const closeActionMenu = () => {
+    setShowActionSheet(false);
+    onMenuOpenChange?.(false);
+  };
+
+  // The row can unmount while its menu is open (message filtered, thread page
+  // left). Make sure the page does not stay stuck thinking a menu is open.
+  // Only a row whose own menu was open reports the close, so an unrelated row
+  // unmounting cannot unpause the thread popup over another open menu.
+  useEffect(() => {
+    if (!showActionSheet) return undefined;
+    return () => onMenuOpenChange?.(false);
+  }, [showActionSheet, onMenuOpenChange]);
 
   const handleTouchStart = (e) => {
     // Swipe-to-reply stays available for normal messages, but not on the

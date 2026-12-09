@@ -14,6 +14,7 @@ import VerifyEmail from "./pages/VerifyEmail.jsx";
 import TermsOfUse from "./pages/TermsOfUse.jsx";
 import Admin from "./pages/Admin.jsx";
 import Settings from "./pages/Settings.jsx";
+import Profile from "./pages/Profile.jsx";
 import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import AvatarSetup from "./pages/AvatarSetup.jsx";
@@ -177,6 +178,14 @@ const router = createBrowserRouter(
             <MaintenanceRoute>
               <CampusThread />
             </MaintenanceRoute>
+          </NicknameRoute>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <NicknameRoute>
+            <Profile />
           </NicknameRoute>
         }
       />

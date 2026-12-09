@@ -19,6 +19,9 @@ import {
   getThreadState,
   isWithinThreadWindow,
   loadThreadIdentities,
+  loadThreadRelationships,
+  loadThreadRelationshipsByViewer,
+  THREAD_RELATIONSHIP,
   toClientThreadMessage,
 } from "../services/threadService.js";
 
@@ -111,12 +114,18 @@ const rejectRateLimited = (socket, ack, message = "You're sending messages too f
  * payload per recipient. This is what lets `mine` be correct without ever
  * sending `sender` to clients.
  */
-const emitToThreadRoom = async (io, event, buildPayload) => {
+const emitToThreadRoom = async (
+  io,
+  event,
+  buildPayload,
+  { prepare = null } = {}
+) => {
   if (io && typeof io.in === "function") {
     try {
       const sockets = await io.in(THREAD_ROOM).fetchSockets();
+      const context = prepare ? await prepare(sockets) : undefined;
       for (const recipient of sockets) {
-        recipient.emit(event, buildPayload(recipient));
+        recipient.emit(event, buildPayload(recipient, context));
       }
       return;
     } catch {
@@ -125,7 +134,7 @@ const emitToThreadRoom = async (io, event, buildPayload) => {
   }
 
   if (io && typeof io.to === "function") {
-    io.to(THREAD_ROOM).emit(event, buildPayload({ userId: null }));
+    io.to(THREAD_ROOM).emit(event, buildPayload({ userId: null }, undefined));
   }
 };
 
@@ -282,6 +291,77 @@ const registerThreadHandlers = (socket, io) => {
     }
   });
 
+  // ── get-thread-relationships ───────────────────────────────────────────────
+  // Refresh hook used after a friend request is sent/cancelled/accepted/
+  // declined/expired. The client sends the ids of the rows it currently holds;
+  // the server resolves the sender server-side and returns the viewer-relative
+  // relationship for each. At most one ThreadMessage query and one batched
+  // Friendship query per call, and no user id ever reaches the client.
+  socket.on("get-thread-relationships", async ({ messageIds } = {}, ack) => {
+    const respond = typeof ack === "function" ? ack : () => {};
+    try {
+      const state = await getThreadState(socket.userId);
+      if (!state.canRead) {
+        respond({ ok: false, code: "THREAD_BANNED" });
+        return;
+      }
+
+      const ids = Array.isArray(messageIds)
+        ? [
+            ...new Set(
+              messageIds
+                .slice(0, 200)
+                .filter(
+                  (id) =>
+                    typeof id === "string" && mongoose.isValidObjectId(id)
+                )
+            ),
+          ]
+        : [];
+
+      if (ids.length === 0) {
+        respond({ ok: true, relationships: {} });
+        return;
+      }
+
+      const rows = await ThreadMessage.find({ _id: { $in: ids } })
+        .select("sender deletedByUser deletedByAdmin")
+        .lean();
+
+      const visible = rows.filter(
+        (row) =>
+          row.sender &&
+          row.sender.toString() !== socket.userId?.toString() &&
+          row.deletedByUser !== true &&
+          row.deletedByAdmin !== true
+      );
+
+      const senderIds = [
+        ...new Set(visible.map((row) => row.sender.toString())),
+      ];
+      const relationships = await loadThreadRelationships(
+        socket.userId,
+        senderIds
+      );
+
+      const result = {};
+      for (const row of visible) {
+        result[row._id.toString()] =
+          relationships.get(row.sender.toString()) || {
+            relationship: THREAD_RELATIONSHIP.NONE,
+          };
+      }
+
+      respond({ ok: true, relationships: result });
+    } catch (err) {
+      console.error(
+        "[Thread] get-thread-relationships error:",
+        err?.message || err
+      );
+      respond({ ok: false, code: "THREAD_ERROR" });
+    }
+  });
+
   socket.on(
     "send-thread-message",
     async ({ content, type, gif, replyTo } = {}, ack) => {
@@ -354,14 +434,33 @@ const registerThreadHandlers = (socket, io) => {
           avatarOptions: state.avatarOptions,
         };
 
-        await emitToThreadRoom(io, "thread-message", (recipient) =>
-          toClientThreadMessage(
-            message.toObject(),
-            recipient.userId,
-            authorIdentity,
-            null,
-            { viewerIsAdmin: recipient.isAdmin === true }
-          )
+        await emitToThreadRoom(
+          io,
+          "thread-message",
+          (recipient, relationships) => {
+            const entry = relationships?.get(String(recipient.userId));
+            return toClientThreadMessage(
+              message.toObject(),
+              recipient.userId,
+              authorIdentity,
+              null,
+              {
+                viewerIsAdmin: recipient.isAdmin === true,
+                relationship: entry?.relationship,
+                friendshipId: entry?.friendshipId,
+                relationshipExpiresAt: entry?.expiresAt,
+              }
+            );
+          },
+          {
+            // ONE Friendship query for the whole broadcast batch, no matter how
+            // many viewers are in the room.
+            prepare: (sockets) =>
+              loadThreadRelationshipsByViewer(
+                message.sender,
+                sockets.map((socket) => socket.userId).filter(Boolean)
+              ),
+          }
         );
 
         ack?.({ ok: true, messageId: message._id, createdAt: message.createdAt });

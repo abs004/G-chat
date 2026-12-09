@@ -7,6 +7,9 @@ import {
   THREAD_RETENTION_MS as THREAD_RETENTION,
   THREAD_FRIEND_REQUEST_TTL_MS,
 } from "../config/thread.js";
+import { migrateLegacyThreadDeclines } from "../services/threadDeclineService.js";
+import { emitThreadFriendRequestClosed } from "../services/threadFriendRequestLive.js";
+import { getIo } from "../sockets/socketRegistry.js";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -250,10 +253,41 @@ export const purgeExpiredThreadMessages = async () => {
  */
 export const expirePendingFriendRequests = async (now = new Date()) => {
   try {
-    const { deletedCount } = await Friendship.deleteMany({
+    // Read the rows first so a thread-origin expiry can close its live popup.
+    // The delete filter is repeated per row, so an accept/cancel that wins the
+    // race is never reported as expired.
+    const expiredRequests = await Friendship.find({
       status: "pending",
       pendingExpiresAt: { $lte: now },
-    });
+    })
+      .select("_id origin requestedBy userA userB")
+      .lean();
+
+    let deletedCount = 0;
+    let io = null;
+    try {
+      io = getIo();
+    } catch {
+      // The cleanup job can run during boot before sockets are registered.
+    }
+
+    for (const request of expiredRequests) {
+      const deleted = await Friendship.findOneAndDelete({
+        _id: request._id,
+        status: "pending",
+        pendingExpiresAt: { $lte: now },
+      });
+      if (!deleted) continue;
+      deletedCount += 1;
+
+      if (deleted.origin === "thread") {
+        const recipient =
+          deleted.requestedBy.toString() === deleted.userA.toString()
+            ? deleted.userB
+            : deleted.userA;
+        await emitThreadFriendRequestClosed(io, recipient, deleted._id);
+      }
+    }
 
     const legacyRequests = await Friendship.find({
       status: "pending",
@@ -526,6 +560,9 @@ export const startMessageCleanupJobs = async () => {
   await purgeExpiredSoftDeletedMessages();
   await purgeExpiredThreadMessages();
   await expirePendingFriendRequests();
+  // Pre-strike-count decline records were a single 30-day block. Under the
+  // new rule they are a first strike only and must not block.
+  await migrateLegacyThreadDeclines();
 
   if (softDeletePurgeTimer) {
     clearInterval(softDeletePurgeTimer);

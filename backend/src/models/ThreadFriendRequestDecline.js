@@ -1,20 +1,26 @@
 import mongoose from "mongoose";
-import { THREAD_DECLINE_MEMORY_MS } from "../config/thread.js";
+import { THREAD_DECLINE_STRIKE_WINDOW_MS } from "../config/thread.js";
 
 /**
- * ThreadFriendRequestDecline — short-lived memory of a declined Campus Thread
- * friend request.
+ * ThreadFriendRequestDecline — directional, server-only memory of declines for
+ * Campus Thread friend requests.
  *
- * The friendship document itself is deleted when a request is declined (the
- * original behavior), so this separate directional record remembers the
- * decline without exposing it. While it exists, the same sender cannot create
- * another thread request to the same recipient.
+ * The friendship document itself is deleted when a request is declined, so
+ * this separate record keeps the strike state without exposing it.
  *
  * `sender` / `recipient` are directional on purpose: if the recipient later
  * decides to send a request the other way, that is a new action and is not
- * blocked by the sender's declined attempt.
+ * affected by the sender's declined attempt.
  *
- * The TTL index removes the record after ~30 days.
+ * Rules (see config/thread.js):
+ *   - the first decline is strike 1 and does NOT block;
+ *   - a second decline within the strike window sets `blockedUntil` (5 days);
+ *   - after the block ends the next decline starts again at strike 1;
+ *   - a strike older than the strike window also starts again at strike 1.
+ *
+ * The TTL index removes stale records. `expiresAt` always covers both the
+ * strike window and any active block, so a block can never be lifted early by
+ * TTL cleanup (the request check still compares `blockedUntil` to now).
  */
 const threadFriendRequestDeclineSchema = new mongoose.Schema(
   {
@@ -33,14 +39,28 @@ const threadFriendRequestDeclineSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    // Number of declines counted in the current strike window.
+    strikeCount: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+    // Time of the most recent decline. Also the start of the strike window.
     declinedAt: {
       type: Date,
       default: Date.now,
     },
+    // Set only when strikeCount reaches the threshold.
+    blockedUntil: {
+      type: Date,
+      default: null,
+    },
+    // TTL: must outlive both the strike window and any active block.
     expiresAt: {
       type: Date,
       required: true,
-      default: () => new Date(Date.now() + THREAD_DECLINE_MEMORY_MS),
+      default: () =>
+        new Date(Date.now() + THREAD_DECLINE_STRIKE_WINDOW_MS),
     },
   },
   { timestamps: true }
