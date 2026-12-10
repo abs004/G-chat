@@ -50,6 +50,12 @@ const threadMessageSchema = new mongoose.Schema(
       enum: ["text", "gif"],
       default: "text",
     },
+    // True when this message was created while the thread was in admin-only
+    // posting mode. Clients use it to render the "Admin" badge for everyone.
+    postedInAdminOnly: {
+      type: Boolean,
+      default: false,
+    },
     // Present only when type === "gif". URLs are validated against the Klipy
     // media host allowlist in the thread send handler.
     gif: {

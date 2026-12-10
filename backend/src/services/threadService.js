@@ -30,16 +30,44 @@ export const THREAD_RELATIONSHIP = Object.freeze({
   NONE: "none",
 });
 
-/** Reads the singleton thread settings, defaulting to slow mode off. */
+/**
+ * Reads the singleton thread settings.
+ *
+ * Documents created before admin-only posting existed have no `adminOnly`
+ * field, so both switches default to off when absent.
+ */
 export const getThreadSettings = async () => {
   const doc = await ThreadSettings.findOne({ key: "global" }).lean();
-  return { slowMode: doc?.slowMode === true };
+  return {
+    slowMode: doc?.slowMode === true,
+    adminOnly: doc?.adminOnly === true,
+    updatedAt: doc?.updatedAt || null,
+    updatedBy: doc?.updatedBy ? doc.updatedBy.toString() : null,
+    updatedByName: doc?.updatedByName || null,
+  };
 };
 
-/** Updates the singleton thread settings and returns the saved values. */
-export const setThreadSettings = async ({ slowMode } = {}) => {
+/**
+ * Updates the singleton thread settings and returns the saved values.
+ *
+ * When at least one switch changes, the audit snapshot (`updatedBy` /
+ * `updatedByName`) is refreshed too. Mongoose timestamps keep `updatedAt`
+ * current automatically.
+ */
+export const setThreadSettings = async ({
+  slowMode,
+  adminOnly,
+  updatedBy = null,
+  updatedByName = null,
+} = {}) => {
   const update = {};
   if (typeof slowMode === "boolean") update.slowMode = slowMode;
+  if (typeof adminOnly === "boolean") update.adminOnly = adminOnly;
+
+  if (Object.keys(update).length > 0) {
+    update.updatedBy = updatedBy;
+    update.updatedByName = updatedByName || null;
+  }
 
   const doc = await ThreadSettings.findOneAndUpdate(
     { key: "global" },
@@ -47,7 +75,13 @@ export const setThreadSettings = async ({ slowMode } = {}) => {
     { returnDocument: "after", upsert: true }
   ).lean();
 
-  return { slowMode: doc?.slowMode === true };
+  return {
+    slowMode: doc?.slowMode === true,
+    adminOnly: doc?.adminOnly === true,
+    updatedAt: doc?.updatedAt || null,
+    updatedBy: doc?.updatedBy ? doc.updatedBy.toString() : null,
+    updatedByName: doc?.updatedByName || null,
+  };
 };
 
 /**
@@ -60,7 +94,7 @@ export const setThreadSettings = async ({ slowMode } = {}) => {
 export const getThreadState = async (userId) => {
   const user = await User.findById(userId)
     .select(
-      "nickname avatarSeed avatarOptions threadBanned threadMutedUntil"
+      "nickname avatarSeed avatarOptions threadBanned threadMutedUntil isAdmin"
     )
     .lean();
 
@@ -70,6 +104,7 @@ export const getThreadState = async (userId) => {
       mutedUntil: null,
       canRead: false,
       canPost: false,
+      isAdmin: false,
       nickname: null,
       avatarSeed: "default",
       avatarOptions: {},
@@ -87,6 +122,9 @@ export const getThreadState = async (userId) => {
     mutedUntil,
     canRead: !banned,
     canPost: !banned && !mutedUntil,
+    // Read at the same time as the access state so the send handler can gate
+    // admin-only posting on the database instead of a cached socket flag.
+    isAdmin: user.isAdmin === true,
     nickname: user.nickname || null,
     avatarSeed: user.avatarSeed || "default",
     avatarOptions:
@@ -427,6 +465,7 @@ export const toClientThreadMessage = (
     moderated,
     adminView: Boolean(viewerIsAdmin),
     deletedByUser: doc.deletedByUser === true,
+    postedInAdminOnly: doc.postedInAdminOnly === true,
     ...(viewerIsAdmin
       ? {
           removedAt: moderated ? doc.deletedByAdminAt || null : null,

@@ -10,7 +10,7 @@ import { CornerDownLeft, Gamepad2, X } from "lucide-react";
  * While a game or invite is active the Play slot is removed so the message
  * field expands into it; an ended chat keeps an invisible placeholder.
  */
-const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, onOpenGame, onOpenGifs, canPlayGame, isActive, localEnded, insertEmoji, replyingTo, cancelReply, botMode = false, showChatControls = false, placeholder }) => {
+const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, onOpenGame, onOpenGifs, canPlayGame, isActive, localEnded, insertEmoji, replyingTo, cancelReply, botMode = false, showChatControls = false, placeholder, notice = null }) => {
   const [showPicker, setShowPicker] = useState(false);
 
   const pickerRef = useRef(null);
@@ -52,6 +52,12 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
       textarea.scrollHeight > 120 ? "auto" : "hidden";
   }, [input]);
 
+  // A composer can become disabled while the emoji picker is open (mute,
+  // admin-only posting, ended chat); never leave a usable picker behind.
+  useEffect(() => {
+    if (chatDisabled) setShowPicker(false);
+  }, [chatDisabled]);
+
   const handleEmojiSelect = useCallback((emoji) => {
     insertEmoji?.(emoji);
   }, [insertEmoji]);
@@ -61,6 +67,16 @@ const ChatInputBar = ({ input, onInputChange, onKeyDown, onSend, onEnd, onNext, 
       className="shrink-0 relative bg-[#111418] border-t border-white/[0.06] px-1.5 sm:px-5 pt-3.5 flex flex-col gap-2.5"
       style={{ fontFamily: "'Sora', sans-serif", paddingBottom: 'max(8px, env(safe-area-inset-bottom))' }}
     >
+      {/* Optional restriction banner (e.g. Campus Thread admin-only mode). */}
+      {notice && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-center text-[0.68rem] font-medium text-amber-400"
+        >
+          {notice}
+        </div>
+      )}
+
       {/* Desktop picker — floats above the input bar */}
       {showPicker && (
         <div

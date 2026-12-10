@@ -17,6 +17,7 @@ let registerThreadHandlers;
 let registerFriendHandlers;
 let resetThreadRateLimits;
 let getThreadHistory;
+let getThreadSettings;
 let setThreadSettings;
 let purgeExpiredThreadMessages;
 let expirePendingFriendRequests;
@@ -27,6 +28,8 @@ let registerIo;
 let handleGetThreadFriendRequests;
 let handleGetThreadReportContext;
 let handleGetReports;
+let handleGetThreadSettings;
+let handleUpdateThreadSettings;
 let recordThreadDecline;
 let findThreadDeclineBlock;
 let migrateLegacyThreadDeclines;
@@ -81,7 +84,9 @@ before(async () => {
     "../src/sockets/friendHandler.js"
   ));
   ({ resetThreadRateLimits } = await import("../src/sockets/threadHandler.js"));
-  ({ getThreadHistory } = await import("../src/services/threadService.js"));
+  ({ getThreadHistory, getThreadSettings } = await import(
+    "../src/services/threadService.js"
+  ));
   ({ purgeExpiredThreadMessages, expirePendingFriendRequests, deleteConversationMessages } = await import(
     "../src/utils/messageCleanup.js"
   ));
@@ -91,9 +96,12 @@ before(async () => {
   ({ handleGetThreadFriendRequests } = await import(
     "../src/controllers/friendController.js"
   ));
-  ({ handleGetThreadReportContext, handleGetReports } = await import(
-    "../src/controllers/adminController.js"
-  ));
+  ({
+    handleGetThreadReportContext,
+    handleGetReports,
+    handleGetThreadSettings,
+    handleUpdateThreadSettings,
+  } = await import("../src/controllers/adminController.js"));
   ({
     recordThreadDecline,
     findThreadDeclineBlock,
@@ -315,6 +323,7 @@ test("posting stores an encrypted message and broadcasts without any user id", a
       "mine",
       "moderated",
       "nickname",
+      "postedInAdminOnly",
       "reactions",
       "relationship",
       "replyTo",
@@ -322,6 +331,7 @@ test("posting stores an encrypted message and broadcasts without any user id", a
     ].sort()
   );
   assert.equal(received.payload.mine, false);
+  assert.equal(received.payload.postedInAdminOnly, false);
   assert.equal(received.payload.nickname, alice.nickname);
   assert.equal(received.payload.avatarSeed, alice.avatarSeed);
   assert.ok(
@@ -2055,6 +2065,194 @@ test("slow mode rejects a second message inside the 10 second interval", async (
   assert.equal(second.code, "THREAD_RATE_LIMITED");
 
   assert.equal(await ThreadMessage.countDocuments({ sender: alice._id }), 1);
+});
+
+test("admin-only setting defaults off, persists, and audits changes", async () => {
+  const admin = await createUser("mode-admin", { isAdmin: true });
+
+  const initial = await getThreadSettings();
+  assert.equal(initial.adminOnly, false);
+
+  const saved = await setThreadSettings({
+    adminOnly: true,
+    updatedBy: admin._id,
+    updatedByName: admin.nickname,
+  });
+  assert.equal(saved.adminOnly, true);
+  assert.equal(saved.slowMode, false);
+  assert.equal(saved.updatedByName, admin.nickname);
+  assert.ok(saved.updatedAt);
+
+  const stored = await ThreadSettings.findOne({ key: "global" }).lean();
+  assert.equal(stored.adminOnly, true);
+  assert.equal(stored.updatedByName, admin.nickname);
+
+  // A legacy singleton document without the new field still reads as off.
+  await ThreadSettings.collection.updateOne(
+    { key: "global" },
+    { $unset: { adminOnly: "" } }
+  );
+  const legacy = await getThreadSettings();
+  assert.equal(legacy.adminOnly, false);
+});
+
+test("admin settings endpoint validates, audits, and broadcasts admin-only state", async () => {
+  const admin = await createUser("settings-admin", { isAdmin: true });
+  const viewer = await createUser("settings-viewer");
+  const viewerSocket = connect(viewer);
+  await joinThread(viewerSocket);
+
+  const response = createMockResponse();
+  await handleUpdateThreadSettings(
+    {
+      body: { adminOnly: true },
+      user: { userId: admin._id.toString() },
+    },
+    response.res,
+    (err) => {
+      throw err;
+    }
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.adminOnly, true);
+  assert.equal(response.body.slowMode, false);
+  assert.equal(response.body.updatedByName, admin.nickname);
+  assert.ok(response.body.updatedAt);
+
+  const broadcast = eventsNamed(viewerSocket, "thread-settings-updated").at(-1);
+  assert.ok(broadcast, "the live switch is broadcast to the thread room");
+  assert.equal(broadcast.payload.adminOnly, true);
+  assert.equal(broadcast.payload.slowMode, false);
+
+  const getResponse = createMockResponse();
+  await handleGetThreadSettings({}, getResponse.res, (err) => {
+    throw err;
+  });
+  assert.equal(getResponse.body.adminOnly, true);
+  assert.equal(getResponse.body.updatedByName, admin.nickname);
+
+  const invalid = createMockResponse();
+  await handleUpdateThreadSettings(
+    {
+      body: { adminOnly: "yes" },
+      user: { userId: admin._id.toString() },
+    },
+    invalid.res,
+    (err) => {
+      throw err;
+    }
+  );
+  assert.equal(invalid.statusCode, 400);
+
+  // A slow-mode-only update keeps the admin-only flag and still audits.
+  const slowOnly = createMockResponse();
+  await handleUpdateThreadSettings(
+    {
+      body: { slowMode: true },
+      user: { userId: admin._id.toString() },
+    },
+    slowOnly.res,
+    (err) => {
+      throw err;
+    }
+  );
+  assert.equal(slowOnly.body.slowMode, true);
+  assert.equal(slowOnly.body.adminOnly, true);
+  assert.equal(slowOnly.body.updatedByName, admin.nickname);
+});
+
+test("admin-only mode blocks non-admin text, GIF and replies but keeps read actions", async () => {
+  const admin = await createUser("lock-admin", { isAdmin: true });
+  const member = await createUser("lock-member");
+
+  const oldMemberMessage = await createThreadMessage(member, "before the lock");
+  const adminMessage = await createThreadMessage(admin, "admin original");
+  await setThreadSettings({ adminOnly: true });
+
+  const memberSocket = connect(member);
+  const adminSocket = connect(admin);
+
+  const join = await joinThread(memberSocket);
+  assert.equal(join.ok, true);
+  assert.equal(join.adminOnly, true);
+  assert.equal(join.canPost, true, "mute/ban access is unchanged");
+
+  const history = await emitWithAck(memberSocket, "get-thread-history", {});
+  assert.equal(history.ok, true);
+  assert.equal(history.adminOnly, true);
+  assert.equal(
+    history.messages.some(
+      (message) => String(message._id) === String(adminMessage._id)
+    ),
+    true,
+    "reading stays allowed while admin-only mode is on"
+  );
+
+  const text = await emitWithAck(memberSocket, "send-thread-message", {
+    content: "let me in",
+  });
+  assert.equal(text.ok, false);
+  assert.equal(text.code, "THREAD_ADMIN_ONLY");
+
+  const gif = await emitWithAck(memberSocket, "send-thread-message", {
+    type: "gif",
+    gif: {
+      url: "https://static.klipy.com/path/locked.gif",
+      previewUrl: "https://static.klipy.com/path/locked-preview.jpg",
+      width: 320,
+      height: 200,
+    },
+  });
+  assert.equal(gif.ok, false);
+  assert.equal(gif.code, "THREAD_ADMIN_ONLY");
+
+  const reply = await emitWithAck(memberSocket, "send-thread-message", {
+    content: "replying while locked",
+    replyTo: { messageId: adminMessage._id.toString() },
+  });
+  assert.equal(reply.ok, false);
+  assert.equal(reply.code, "THREAD_ADMIN_ONLY");
+
+  assert.equal(
+    await ThreadMessage.countDocuments({ sender: member._id }),
+    1,
+    "no blocked text, GIF or reply is stored"
+  );
+
+  // Reactions and unsending an earlier own message stay available.
+  const reaction = await emitWithAck(memberSocket, "react-thread-message", {
+    messageId: adminMessage._id.toString(),
+    emoji: "👍",
+  });
+  assert.equal(reaction.ok, true);
+
+  const unsend = await emitWithAck(memberSocket, "unsend-thread-message", {
+    messageId: oldMemberMessage._id.toString(),
+  });
+  assert.equal(unsend.ok, true);
+
+  // Admins keep posting normally and the row is flagged for the badge.
+  const posted = await emitWithAck(adminSocket, "send-thread-message", {
+    content: "lockdown notice",
+  });
+  assert.equal(posted.ok, true);
+
+  const stored = await ThreadMessage.findById(posted.messageId).lean();
+  assert.equal(stored.postedInAdminOnly, true);
+
+  const memberView = eventsNamed(memberSocket, "thread-message")
+    .map((entry) => entry.payload)
+    .find((message) => String(message._id) === String(posted.messageId));
+  assert.ok(memberView);
+  assert.equal(memberView.postedInAdminOnly, true);
+
+  // Admins are exempt from slow mode only while admin-only posting is on.
+  await setThreadSettings({ slowMode: true, adminOnly: true });
+  const secondAdminPost = await emitWithAck(adminSocket, "send-thread-message", {
+    content: "second notice",
+  });
+  assert.equal(secondAdminPost.ok, true);
 });
 
 test("1v1 cleanup never touches thread messages", async () => {

@@ -37,6 +37,7 @@ const MessageList = ({
   onOpenProfile = null,
   getMessageMenuActions = null,
   onMenuOpenChange = null,
+  replyDisabled = false,
 }) => {
   const bottomRef = useRef(null);
   const localListRef = useRef(null);
@@ -169,6 +170,7 @@ const MessageList = ({
           onReply,
           unsendMessage,
           onReact,
+          replyDisabled: isThread ? Boolean(replyDisabled) : false,
           botMode,
           // Thread-only affordances. 1v1 keeps its existing long-press sheet.
           onOpenProfile: !isOwn && !botMode ? onOpenProfile : null,

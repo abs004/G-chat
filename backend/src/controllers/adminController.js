@@ -9,7 +9,10 @@ import { decryptMessage } from "../utils/crypto.js";
 import { maskProfanity } from "../utils/profanity.js";
 import { getIo } from "../sockets/socketRegistry.js";
 import { cancelInvitesForUser } from "../sockets/friendHandler.js";
-import { broadcastThreadMessageModerated } from "../sockets/threadHandler.js";
+import {
+  broadcastThreadMessageModerated,
+  broadcastThreadSettings,
+} from "../sockets/threadHandler.js";
 import {
   getThreadSettings,
   setThreadSettings,
@@ -597,7 +600,7 @@ export const handleSetThreadMute = async (req, res, next) => {
 
 // ── Campus Thread settings ───────────────────────────────────────────────────
 
-/** GET /admin/thread/settings — global slow-mode flag. */
+/** GET /admin/thread/settings — slow-mode and admin-only flags. */
 export const handleGetThreadSettings = async (_req, res, next) => {
   try {
     return res.json(await getThreadSettings());
@@ -606,15 +609,47 @@ export const handleGetThreadSettings = async (_req, res, next) => {
   }
 };
 
-/** PATCH /admin/thread/settings — enable/disable slow mode. */
+/**
+ * PATCH /admin/thread/settings — enable/disable slow mode and/or admin-only
+ * posting. Both switches are independent and validated the same way.
+ */
 export const handleUpdateThreadSettings = async (req, res, next) => {
   try {
-    const { slowMode } = req.body ?? {};
-    if (typeof slowMode !== "boolean") {
+    const { slowMode, adminOnly } = req.body ?? {};
+
+    if (slowMode !== undefined && typeof slowMode !== "boolean") {
       return res.status(400).json({ message: "slowMode must be a boolean" });
     }
+    if (adminOnly !== undefined && typeof adminOnly !== "boolean") {
+      return res.status(400).json({ message: "adminOnly must be a boolean" });
+    }
+    if (slowMode === undefined && adminOnly === undefined) {
+      return res
+        .status(400)
+        .json({ message: "slowMode or adminOnly must be a boolean" });
+    }
 
-    return res.json(await setThreadSettings({ slowMode }));
+    const admin = await User.findById(req.user?.userId)
+      .select("nickname")
+      .lean();
+    const settings = await setThreadSettings({
+      slowMode,
+      adminOnly,
+      updatedBy: req.user?.userId || null,
+      updatedByName: admin?.nickname || null,
+    });
+
+    // Everyone currently in the thread room must see the new state without a
+    // refresh: non-admins lock/unlock their composer and admins see the flag.
+    // The setting is already persisted, so a missing socket server must not
+    // turn a successful update into a 500.
+    try {
+      broadcastThreadSettings(getIo(), settings);
+    } catch {
+      // Best-effort live update.
+    }
+
+    return res.json(settings);
   } catch (err) {
     next(err);
   }

@@ -52,6 +52,8 @@ const threadErrorText = (code, message) => {
       return message || "You're sending messages too fast.";
     case "THREAD_MUTED":
       return message || "You're muted in Campus Thread right now.";
+    case "THREAD_ADMIN_ONLY":
+      return message || "Only admins can post right now.";
     case "THREAD_BANNED":
       return "You can't access Campus Thread right now.";
     case "THREAD_PENDING_LIMIT":
@@ -268,6 +270,7 @@ export default function CampusThread() {
   const [canPost, setCanPost] = useState(false);
   const [slowMode, setSlowMode] = useState(false);
   const [slowModeSeconds, setSlowModeSeconds] = useState(10);
+  const [adminOnly, setAdminOnly] = useState(false);
   const [mutedUntil, setMutedUntil] = useState(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -292,6 +295,11 @@ export default function CampusThread() {
   const [threadRequestQueue, setThreadRequestQueue] = useState([]);
   const [respondingRequestId, setRespondingRequestId] = useState(null);
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
+
+  // A non-admin is locked out of posting only while the admin-only switch is
+  // on; mute/ban state stays in `canPost`, exactly as before.
+  const postingBlockedByAdminOnly = adminOnly && !canModerate;
+  const canSend = canPost && !postingBlockedByAdminOnly;
 
   const listRef = useRef(null);
   const noticeTimerRef = useRef(null);
@@ -499,6 +507,11 @@ export default function CampusThread() {
 
         setHasMore(Boolean(res.hasMore));
         setNextBefore(res.nextBefore || null);
+        // History also carries the current switches, so a reconnect or an
+        // older-page fetch self-heals any missed live broadcast.
+        if (typeof res.slowMode === "boolean") setSlowMode(res.slowMode);
+        if (res.slowModeSeconds) setSlowModeSeconds(res.slowModeSeconds);
+        if (typeof res.adminOnly === "boolean") setAdminOnly(res.adminOnly);
 
         const page = Array.isArray(res.messages) ? res.messages : [];
 
@@ -552,6 +565,7 @@ export default function CampusThread() {
         setCanPost(Boolean(res.canPost));
         setSlowMode(Boolean(res.slowMode));
         setSlowModeSeconds(res.slowModeSeconds || 10);
+        setAdminOnly(Boolean(res.adminOnly));
         setMutedUntil(res.mutedUntil || null);
         setCanModerate(Boolean(res.isAdmin));
 
@@ -636,6 +650,20 @@ export default function CampusThread() {
       setCanPost(!payload.mutedUntil);
     };
 
+    // Live switch broadcast from the admin dashboard. Flipping this never
+    // touches `input`, so a non-admin's in-progress draft survives the lock.
+    const onThreadSettingsUpdated = (payload = {}) => {
+      if (typeof payload.slowMode === "boolean") {
+        setSlowMode(payload.slowMode);
+      }
+      if (payload.slowModeSeconds) {
+        setSlowModeSeconds(payload.slowModeSeconds);
+      }
+      if (typeof payload.adminOnly === "boolean") {
+        setAdminOnly(payload.adminOnly);
+      }
+    };
+
     // All friend events that can change a viewer's relationship with a thread
     // sender funnel into one lightweight refresh. The server recomputes the
     // state for the rows this client holds; we never try to correlate senders
@@ -696,6 +724,7 @@ export default function CampusThread() {
     socket.on("thread-message-moderated", onThreadMessageModerated);
     socket.on("thread-error", onThreadError);
     socket.on("thread-restriction-updated", onRestriction);
+    socket.on("thread-settings-updated", onThreadSettingsUpdated);
     socket.on("thread-friend-request-received", onThreadFriendRequestReceived);
     socket.on("thread-friend-request-closed", onThreadFriendRequestClosed);
     socket.on("friend-request-sent", onFriendRelationshipChanged);
@@ -715,6 +744,7 @@ export default function CampusThread() {
       socket.off("thread-message-moderated", onThreadMessageModerated);
       socket.off("thread-error", onThreadError);
       socket.off("thread-restriction-updated", onRestriction);
+      socket.off("thread-settings-updated", onThreadSettingsUpdated);
       socket.off("thread-friend-request-received", onThreadFriendRequestReceived);
       socket.off("thread-friend-request-closed", onThreadFriendRequestClosed);
       socket.off("friend-request-sent", onFriendRelationshipChanged);
@@ -757,7 +787,7 @@ export default function CampusThread() {
 
   const handleSend = () => {
     const text = input.trim();
-    if (!text || !socket || sending || !canPost) return;
+    if (!text || !socket || sending || !canSend) return;
 
     setSending(true);
 
@@ -767,6 +797,7 @@ export default function CampusThread() {
       if (!res?.ok) {
         if (res?.code === "THREAD_BANNED") setStatus("banned");
         if (res?.code === "THREAD_MUTED") setCanPost(false);
+        if (res?.code === "THREAD_ADMIN_ONLY") setAdminOnly(true);
         showNotice(threadErrorText(res?.code, res?.message), "error");
         return;
       }
@@ -777,7 +808,7 @@ export default function CampusThread() {
 
   const sendGif = useCallback(
     (gif) => {
-      if (!socket || !canPost) return;
+      if (!socket || !canSend) return;
 
       const replyTo = buildReplyPayload();
       socket.emit(
@@ -787,6 +818,7 @@ export default function CampusThread() {
           if (!res?.ok) {
             if (res?.code === "THREAD_BANNED") setStatus("banned");
             if (res?.code === "THREAD_MUTED") setCanPost(false);
+            if (res?.code === "THREAD_ADMIN_ONLY") setAdminOnly(true);
             showNotice(threadErrorText(res?.code, res?.message), "error");
             return;
           }
@@ -796,7 +828,7 @@ export default function CampusThread() {
     },
     // buildReplyPayload only reads refs/state included here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [socket, canPost, showNotice, replyTarget]
+    [socket, canSend, showNotice, replyTarget]
   );
 
   const handleReact = (messageId, emoji) => {
@@ -1185,6 +1217,11 @@ export default function CampusThread() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {adminOnly && (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[0.58rem] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-full px-2.5 py-1">
+                  Admin-only posting
+                </span>
+              )}
               {slowMode && (
                 <span className="hidden sm:inline-flex items-center gap-1.5 text-[0.62rem] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-full px-2.5 py-1">
                   Slow mode · {slowModeSeconds}s
@@ -1256,18 +1293,20 @@ export default function CampusThread() {
                 onOpenProfile={openProfileCard}
                 getMessageMenuActions={getThreadMenuActions}
                 onMenuOpenChange={setActionMenuOpen}
-                onReply={(target) =>
+                replyDisabled={postingBlockedByAdminOnly}
+                onReply={(target) => {
+                  if (postingBlockedByAdminOnly) return;
                   setReplyTarget({
                     messageId: target._id,
                     content: target.type === "gif" ? "GIF" : target.content || "",
                     isOwn: Boolean(target.mine),
-                  })
-                }
+                  });
+                }}
                 unsendMessage={handleUnsend}
                 onReact={handleReact}
               />
 
-              {mutedUntil && !canPost ? (
+              {mutedUntil && !canPost && !postingBlockedByAdminOnly ? (
                 <div className="shrink-0 border-t border-white/[0.06] bg-[#111418] px-4 py-4 text-center text-xs text-amber-400">
                   You're muted in Campus Thread until{" "}
                   {new Date(mutedUntil).toLocaleString()}.
@@ -1285,7 +1324,7 @@ export default function CampusThread() {
                   onSend={handleSend}
                   onOpenGifs={() => setGifOpen(true)}
                   canPlayGame={false}
-                  isActive={canPost && status === "ready"}
+                  isActive={canSend && status === "ready"}
                   localEnded={false}
                   botMode={true}
                   showChatControls={true}
@@ -1295,6 +1334,11 @@ export default function CampusThread() {
                   replyingTo={replyTarget}
                   cancelReply={() => setReplyTarget(null)}
                   placeholder="Message Campus Thread…"
+                  notice={
+                    postingBlockedByAdminOnly
+                      ? "Only admins can post right now."
+                      : null
+                  }
                 />
               )}
             </>
@@ -1303,7 +1347,7 @@ export default function CampusThread() {
       </div>
 
       <GifPickerSheet
-        open={gifOpen && canPost && status === "ready"}
+        open={gifOpen && canSend && status === "ready"}
         onClose={() => setGifOpen(false)}
         onSelect={sendGif}
         authenticatedFetch={authenticatedFetch}

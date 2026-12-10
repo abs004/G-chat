@@ -209,12 +209,24 @@ function StatCardSkeleton() {
   );
 }
 
-// Global Campus Thread switch. Slow mode forces one message every 10 seconds
-// per user; it is stored in the singleton ThreadSettings document.
+// Global Campus Thread switches. Slow mode forces one message every 10 seconds
+// per user; admin-only mode blocks text/GIF/reply posting for everyone except
+// admins. Both live in the singleton ThreadSettings document.
 function ThreadSettingsCard({ authenticatedFetch }) {
   const [slowMode, setSlowMode] = useState(null);
+  const [adminOnly, setAdminOnly] = useState(null);
+  const [updatedByName, setUpdatedByName] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [confirmingAdminOnly, setConfirmingAdminOnly] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  const applySettings = (data) => {
+    setSlowMode(data.slowMode === true);
+    setAdminOnly(data.adminOnly === true);
+    setUpdatedByName(data.updatedByName || null);
+    setUpdatedAt(data.updatedAt || null);
+  };
 
   const load = useCallback(async () => {
     setError("");
@@ -225,7 +237,7 @@ function ThreadSettingsCard({ authenticatedFetch }) {
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to load thread settings");
-      setSlowMode(data.slowMode === true);
+      applySettings(data);
     } catch (err) {
       setError(err.message);
     }
@@ -235,8 +247,7 @@ function ThreadSettingsCard({ authenticatedFetch }) {
     load();
   }, [load]);
 
-  const toggle = async () => {
-    if (saving || slowMode === null) return;
+  const patchSettings = async (body) => {
     setSaving(true);
     setError("");
     try {
@@ -245,59 +256,172 @@ function ThreadSettingsCard({ authenticatedFetch }) {
         {
           method: "PATCH",
           headers: authHeaders(),
-          body: JSON.stringify({ slowMode: !slowMode }),
+          body: JSON.stringify(body),
         }
       );
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to update thread settings");
-      setSlowMode(data.slowMode === true);
+      applySettings(data);
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
-  return (
-    <div className="mt-6 bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
-            <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 010 18M12 3a15 15 0 000 18" />
-              <circle cx="12" cy="12" r="9" />
-            </svg>
-          </div>
-          <div className="min-w-0">
-            <p className="text-white text-sm font-semibold">Campus Thread slow mode</p>
-            <p className="text-[#6B7280] text-xs leading-relaxed mt-0.5">
-              When on, each user can post once every 10 seconds.
-            </p>
-          </div>
-        </div>
+  const toggleSlowMode = () => {
+    if (saving || slowMode === null) return;
+    patchSettings({ slowMode: !slowMode });
+  };
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={slowMode === true}
-          aria-label="Toggle Campus Thread slow mode"
-          disabled={saving || slowMode === null}
-          onClick={toggle}
-          className={`relative w-11 h-6 rounded-full border transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-default ${
-            slowMode
-              ? "bg-emerald-500 border-emerald-400"
-              : "bg-white/[0.08] border-white/[0.12]"
-          }`}
-        >
-          <span
-            className={`absolute top-[3px] left-[3px] w-[18px] h-[18px] rounded-full bg-white transition-transform ${
-              slowMode ? "translate-x-[20px]" : "translate-x-0"
+  const updateAdminOnly = async (next) => {
+    if (saving || adminOnly === null) return;
+    const ok = await patchSettings({ adminOnly: next });
+    if (ok) setConfirmingAdminOnly(false);
+  };
+
+  const requestToggleAdminOnly = () => {
+    if (saving || adminOnly === null) return;
+    // Turning the lock OFF is safe and immediate. Turning it ON requires an
+    // explicit confirmation because it silences every non-admin instantly.
+    if (adminOnly) {
+      updateAdminOnly(false);
+      return;
+    }
+    setConfirmingAdminOnly(true);
+  };
+
+  return (
+    <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className="bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+              <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 010 18M12 3a15 15 0 000 18" />
+                <circle cx="12" cy="12" r="9" />
+              </svg>
+            </div>
+            <div className="min-w-0">
+              <p className="text-white text-sm font-semibold">Campus Thread slow mode</p>
+              <p className="text-[#6B7280] text-xs leading-relaxed mt-0.5">
+                When on, each user can post once every 10 seconds.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={slowMode === true}
+            aria-label="Toggle Campus Thread slow mode"
+            disabled={saving || slowMode === null}
+            onClick={toggleSlowMode}
+            className={`relative w-11 h-6 rounded-full border transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-default ${
+              slowMode
+                ? "bg-emerald-500 border-emerald-400"
+                : "bg-white/[0.08] border-white/[0.12]"
             }`}
-          />
-        </button>
+          >
+            <span
+              className={`absolute top-[3px] left-[3px] w-[18px] h-[18px] rounded-full bg-white transition-transform ${
+                slowMode ? "translate-x-[20px]" : "translate-x-0"
+              }`}
+            />
+          </button>
+        </div>
       </div>
 
-      {error && <p className="text-red-400 text-xs">{error}</p>}
+      <div className="bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
+              <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4" />
+              </svg>
+            </div>
+            <div className="min-w-0">
+              <p className="text-white text-sm font-semibold">Admin-only posting</p>
+              <p className="text-[#6B7280] text-xs leading-relaxed mt-0.5">
+                When on, only admins can send text, GIFs and replies. Everyone
+                can still read and react.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={adminOnly === true}
+            aria-label="Toggle Campus Thread admin-only posting"
+            disabled={saving || adminOnly === null || confirmingAdminOnly}
+            onClick={requestToggleAdminOnly}
+            className={`relative w-11 h-6 rounded-full border transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-default ${
+              adminOnly
+                ? "bg-amber-500 border-amber-400"
+                : "bg-white/[0.08] border-white/[0.12]"
+            }`}
+          >
+            <span
+              className={`absolute top-[3px] left-[3px] w-[18px] h-[18px] rounded-full bg-white transition-transform ${
+                adminOnly ? "translate-x-[20px]" : "translate-x-0"
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
+          <p className={`text-xs font-semibold ${adminOnly ? "text-amber-400" : "text-[#9CA3AF]"}`}>
+            {adminOnly === null
+              ? "Loading…"
+              : adminOnly
+                ? "On — only admins can post"
+                : "Off — everyone can post"}
+          </p>
+          <p className="text-[#6B7280] text-[0.68rem] mt-1">
+            {updatedAt
+              ? updatedByName
+                ? `Last changed by ${updatedByName} · ${formatDate(updatedAt)}`
+                : `Last changed ${formatDate(updatedAt)}`
+              : "No changes recorded yet"}
+          </p>
+        </div>
+
+        {confirmingAdminOnly && (
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 flex flex-col gap-2">
+            <p className="text-amber-300 text-xs font-semibold">
+              Turn on admin-only posting?
+            </p>
+            <p className="text-[#D1D5DB] text-[0.68rem] leading-relaxed">
+              Regular members will not be able to send messages until you turn
+              this off. They can still read, react and unsend their old posts.
+            </p>
+            <div className="flex items-center gap-2 mt-1">
+              <button
+                type="button"
+                onClick={() => updateAdminOnly(true)}
+                disabled={saving}
+                className="text-[0.68rem] font-semibold px-3 py-1.5 rounded-lg bg-amber-500 text-black border-none cursor-pointer disabled:opacity-50"
+              >
+                {saving ? "Enabling…" : "Enable"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingAdminOnly(false)}
+                disabled={saving}
+                className="text-[0.68rem] font-semibold px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {error && <p className="text-red-400 text-xs">{error}</p>}
+      </div>
     </div>
   );
 }

@@ -106,6 +106,14 @@ const rejectMuted = (socket, ack) =>
     "THREAD_MUTED"
   );
 
+const rejectAdminOnly = (socket, ack) =>
+  reject(
+    socket,
+    ack,
+    "Only admins can post right now.",
+    "THREAD_ADMIN_ONLY"
+  );
+
 const rejectRateLimited = (socket, ack, message = "You're sending messages too fast") =>
   reject(socket, ack, message, "THREAD_RATE_LIMITED");
 
@@ -145,6 +153,20 @@ const joinThreadRoom = async (socket) => {
   if (typeof socket?.join === "function") {
     await socket.join(THREAD_ROOM);
   }
+};
+
+/**
+ * Broadcasts the current slow-mode/admin-only switches to everyone currently
+ * in the thread room, so non-admin composers lock/unlock without a refresh.
+ */
+export const broadcastThreadSettings = (io, settings = {}) => {
+  if (!io || typeof io.to !== "function") return;
+
+  io.to(THREAD_ROOM).emit("thread-settings-updated", {
+    slowMode: settings.slowMode === true,
+    adminOnly: settings.adminOnly === true,
+    slowModeSeconds: Math.round(THREAD_SLOW_MODE_INTERVAL_MS / 1000),
+  });
 };
 
 /**
@@ -251,13 +273,14 @@ const registerThreadHandlers = (socket, io) => {
         avatarOptions: state.avatarOptions,
         slowMode: settings.slowMode,
         slowModeSeconds: Math.round(THREAD_SLOW_MODE_INTERVAL_MS / 1000),
+        adminOnly: settings.adminOnly,
         mutedUntil: state.mutedUntil,
         canPost: state.canPost,
         canRead: state.canRead,
-        // Server-authoritative moderation flag. The client only uses it to
-        // decide whether to show the admin Remove action; the REST route
-        // re-checks requireAdmin on every request.
-        isAdmin: socket.isAdmin === true,
+        // Server-authoritative admin flag read with the access state. The
+        // client uses it for admin-only posting and the moderator Remove
+        // action; the REST route re-checks requireAdmin on every request.
+        isAdmin: state.isAdmin === true,
       });
     } catch (err) {
       console.error("[Thread] join-thread error:", err?.message || err);
@@ -275,7 +298,10 @@ const registerThreadHandlers = (socket, io) => {
 
   socket.on("get-thread-history", async ({ before } = {}, ack) => {
     try {
-      const state = await getThreadState(socket.userId);
+      const [state, settings] = await Promise.all([
+        getThreadState(socket.userId),
+        getThreadSettings(),
+      ]);
       if (!state.canRead) return rejectBanned(socket, ack);
 
       const page = await getThreadHistory({
@@ -284,7 +310,13 @@ const registerThreadHandlers = (socket, io) => {
         viewerIsAdmin: socket.isAdmin === true,
       });
 
-      ack?.({ ok: true, ...page });
+      ack?.({
+        ok: true,
+        ...page,
+        slowMode: settings.slowMode,
+        slowModeSeconds: Math.round(THREAD_SLOW_MODE_INTERVAL_MS / 1000),
+        adminOnly: settings.adminOnly,
+      });
     } catch (err) {
       console.error("[Thread] get-thread-history error:", err?.message || err);
       reject(socket, ack, "Couldn't load thread history.", "THREAD_ERROR");
@@ -370,6 +402,14 @@ const registerThreadHandlers = (socket, io) => {
         if (!state.canRead) return rejectBanned(socket, ack);
         if (!state.canPost) return rejectMuted(socket, ack);
 
+        // Read the switch and the sender's current admin flag from the
+        // database on every send. `socket.isAdmin` is only a cached login-time
+        // claim and must never authorize a post.
+        const settings = await getThreadSettings();
+        if (settings.adminOnly && !state.isAdmin) {
+          return rejectAdminOnly(socket, ack);
+        }
+
         if (!consumeThreadQuota(socket.userId)) {
           return rejectRateLimited(socket, ack);
         }
@@ -393,10 +433,14 @@ const registerThreadHandlers = (socket, io) => {
           }
         }
 
-        const settings = await getThreadSettings();
         const now = Date.now();
 
-        if (settings.slowMode) {
+        // Admins are exempt from slow mode while admin-only posting is on;
+        // only admins can post, and the burst limiter above still applies.
+        const slowModeApplies =
+          settings.slowMode && !(settings.adminOnly && state.isAdmin);
+
+        if (slowModeApplies) {
           const previous = lastSentAt.get(socket.userId?.toString()) || 0;
           const remaining = THREAD_SLOW_MODE_INTERVAL_MS - (now - previous);
           if (previous && remaining > 0) {
@@ -418,6 +462,7 @@ const registerThreadHandlers = (socket, io) => {
           avatarOptions: state.avatarOptions || {},
           content: encryptMessage(masked),
           type: isGif ? "gif" : "text",
+          postedInAdminOnly: settings.adminOnly === true,
           ...(gifField ? { gif: gifField } : {}),
           ...(replyToField ? { replyTo: replyToField } : {}),
         });

@@ -186,6 +186,7 @@ const MessageBubble = ({
   onReply,
   unsendMessage,
   onReact,
+  replyDisabled = false,
   botMode = false,
   // Thread-only additions. The 1v1 chat leaves these at their defaults so its
   // long-press sheet and hover controls keep working exactly as before.
@@ -228,7 +229,7 @@ const MessageBubble = ({
       const clamped = Math.min(dx, SWIPE_MAX_TRANSLATE);
       setSwipeX(clamped);
 
-      if (dx >= SWIPE_THRESHOLD && !swipeTriggered.current) {
+      if (dx >= SWIPE_THRESHOLD && !swipeTriggered.current && !replyDisabled) {
         swipeTriggered.current = true;
         onReply?.(message);
       }
@@ -250,6 +251,18 @@ const MessageBubble = ({
   const showRemovedPlaceholder = isModerated && message.adminView !== true;
   const showRemovedOriginal = isModerated && message.adminView === true;
   const interactionsDisabled = botMode || isModerated;
+
+  // Only rows created while admin-only posting was on carry this flag. It is
+  // shown to every viewer, independent of whether the author is still an admin.
+  const adminModeBadge =
+    message.postedInAdminOnly === true ? (
+      <span
+        className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[0.58rem] font-semibold text-amber-400"
+        aria-label="Posted during admin-only mode"
+      >
+        Admin
+      </span>
+    ) : null;
 
   // Thread menus are opt-in. The same sheet is reused, but on desktop it is
   // rendered as a cursor-positioned menu instead of the 1v1 bottom sheet.
@@ -527,15 +540,17 @@ const MessageBubble = ({
   // are injected through `menuActions` by the Campus Thread page.
   const menuItems = [];
   if (!isModerated) {
-    menuItems.push({
-      key: "reply",
-      label: "Reply",
-      icon: <CornerDownLeft size={16} />,
-      onSelect: () => {
-        closeActionMenu();
-        onReply?.(message);
-      },
-    });
+    if (!replyDisabled) {
+      menuItems.push({
+        key: "reply",
+        label: "Reply",
+        icon: <CornerDownLeft size={16} />,
+        onSelect: () => {
+          closeActionMenu();
+          onReply?.(message);
+        },
+      });
+    }
 
     if (isOwn) {
       menuItems.push({
@@ -676,17 +691,22 @@ const MessageBubble = ({
             >
               <Trash2 size={14} className="text-[#9CA3AF] hover:text-red-400 transition-colors" />
             </button>
-            <button
-              onClick={() => onReply?.(message)}
-              className="bg-[#1a1f26] border border-white/[0.08] rounded-lg p-1.5 cursor-pointer flex items-center justify-center hover:bg-white/[0.05]"
-              aria-label="Reply"
-            >
-              <CornerDownLeft size={14} className="text-[#9CA3AF]" />
-            </button>
+            {!replyDisabled && (
+              <button
+                onClick={() => onReply?.(message)}
+                className="bg-[#1a1f26] border border-white/[0.08] rounded-lg p-1.5 cursor-pointer flex items-center justify-center hover:bg-white/[0.05]"
+                aria-label="Reply"
+              >
+                <CornerDownLeft size={14} className="text-[#9CA3AF]" />
+              </button>
+            )}
           </div>
           )}
 
           <div className="flex flex-col items-end">
+            {adminModeBadge && (
+              <div className="self-end mb-0.5">{adminModeBadge}</div>
+            )}
             {moderationMeta}
             {!botMode && !showRemovedPlaceholder && <ReplyQuote />}
             {renderedContent}
@@ -748,7 +768,7 @@ const MessageBubble = ({
         )}
 
         {/* Desktop hover reply button (right side for received messages) */}
-        {!interactionsDisabled && (
+        {!interactionsDisabled && !replyDisabled && (
         <button
           onClick={() => onReply?.(message)}
           className="absolute -right-8 bottom-2 bg-[#1a1f26] border border-white/[0.08] rounded-lg p-1.5 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer hidden md:flex items-center justify-center"
@@ -773,6 +793,9 @@ const MessageBubble = ({
                 {partnerNickname}
               </span>
             )
+          )}
+          {adminModeBadge && (
+            <div className="self-start mb-0.5">{adminModeBadge}</div>
           )}
           {moderationMeta}
           {!botMode && !showRemovedPlaceholder && <ReplyQuote />}
