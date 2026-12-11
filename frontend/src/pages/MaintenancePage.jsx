@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { Wrench } from "lucide-react";
 
 /** Ambient dots — mirrors the style used in ChatLanding.jsx */
@@ -35,11 +36,33 @@ function AmbientDots() {
   );
 }
 
+const formatEta = (eta) => {
+  if (!eta) return null;
+  const date = new Date(eta);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
 /**
- * Shown to non-admin users when VITE_MAINTENANCE_MODE=true.
- * Purely informational — no user actions required.
+ * Shown to non-admin users while maintenance mode is on.
+ * Safe to render without auth; unauthenticated visitors get a staff-login link.
  */
-export default function MaintenancePage() {
+export default function MaintenancePage({
+  message,
+  eta,
+  showStaffLogin = false,
+}) {
+  const displayMessage =
+    (message && String(message).trim()) ||
+    "G-Chat is undergoing scheduled maintenance. We're working hard to improve your experience.";
+  const etaText = formatEta(eta);
+
   return (
     <div
       className="min-h-screen bg-[#0D0F12] text-white relative overflow-hidden flex items-center justify-center"
@@ -63,14 +86,25 @@ export default function MaintenancePage() {
 
         {/* Subtitle */}
         <p className="text-[#9CA3AF] text-sm sm:text-base leading-relaxed mb-6">
-          G-Chat is undergoing scheduled maintenance. We're working hard to improve your experience.
+          {displayMessage}
         </p>
 
         {/* Status */}
         <div className="flex items-center gap-2 bg-white/[0.04] border border-white/[0.08] rounded-xl px-5 py-3">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block shrink-0" />
-          <span className="text-[#9CA3AF] text-sm">Expected downtime: a few hours</span>
+          <span className="text-[#9CA3AF] text-sm">
+            {etaText ? `Expected back: ${etaText}` : "Expected downtime: a few hours"}
+          </span>
         </div>
+
+        {showStaffLogin && (
+          <Link
+            to="/login"
+            className="mt-6 text-[#6B7280] hover:text-emerald-400 text-xs no-underline transition-colors"
+          >
+            Staff login
+          </Link>
+        )}
       </div>
 
       <link rel="preconnect" href="https://fonts.googleapis.com" />

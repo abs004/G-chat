@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { useSocket } from "../../context/SocketContext.jsx";
+import { useMaintenance } from "../../context/maintenanceContext.js";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 
 const INVITE_BLOCKED_ROUTES = new Set([
@@ -22,6 +23,7 @@ const INVITE_BLOCKED_ROUTES = new Set([
 const FriendInviteLayer = () => {
   const { authReady, token, nickname, isAdmin } = useAuth();
   const { socket } = useSocket();
+  const { enabled: maintenanceEnabled } = useMaintenance();
   const navigate = useNavigate();
   const location = useLocation();
   const pathnameRef = useRef(location.pathname);
@@ -32,8 +34,7 @@ const FriendInviteLayer = () => {
   const [responding, setResponding] = useState(false);
   const activeInviteRef = useRef(null);
 
-  const maintenanceMode =
-    import.meta.env.VITE_MAINTENANCE_MODE === "true" && !isAdmin;
+  const maintenanceMode = maintenanceEnabled && !isAdmin;
   const allowed =
     Boolean(authReady && token && nickname) &&
     !INVITE_BLOCKED_ROUTES.has(location.pathname) &&

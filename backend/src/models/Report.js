@@ -90,6 +90,9 @@ reportSchema.index({ reported: 1, status: 1 });
 reportSchema.index({ conversationId: 1 });
 // Used by the thread purge to protect messages with pending reports.
 reportSchema.index({ threadMessageId: 1, status: 1 });
+// One batched lookup per history page: does THIS viewer already have a report
+// on each message? The compound order matches that query exactly.
+reportSchema.index({ reporter: 1, threadMessageId: 1 });
 
 const Report = mongoose.model("Report", reportSchema);
 

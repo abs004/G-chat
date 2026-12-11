@@ -1,7 +1,10 @@
 import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext.jsx";
 import { SocketProvider } from "./context/SocketContext.jsx";
+import { MaintenanceProvider } from "./context/MaintenanceContext.jsx";
+import { useMaintenance } from "./context/maintenanceContext.js";
 import ProtectedRoute from "./components/common/ProtectedRoute.jsx";
+import MaintenanceBanner from "./components/common/MaintenanceBanner.jsx";
 import FriendInviteLayer from "./components/friends/FriendInviteLayer.jsx";
 import Login from "./pages/Login.jsx";
 import Signup from "./pages/Signup.jsx";
@@ -60,11 +63,53 @@ function NicknameRoute({ children }) {
   return children;
 }
 
+/**
+ * Public routes stay reachable during maintenance so an admin can sign in
+ * (and so password recovery/verification links keep working). Everything else
+ * shows MaintenancePage for non-admins.
+ */
+const PUBLIC_DURING_MAINTENANCE = new Set([
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-pending",
+  "/verify-email",
+]);
+
+const MaintenanceGate = ({ children }) => {
+  const { token, isAdmin } = useAuth();
+  const { enabled, message, eta, ready } = useMaintenance();
+  const location = useLocation();
+
+  // Fail open until the first status read completes.
+  if (!ready) return children;
+  if (
+    enabled &&
+    !isAdmin &&
+    !PUBLIC_DURING_MAINTENANCE.has(location.pathname)
+  ) {
+    return (
+      <MaintenancePage
+        message={message}
+        eta={eta}
+        showStaffLogin={!token}
+      />
+    );
+  }
+  return children;
+};
+
 const RootLayout = () => (
   <AuthProvider>
     <SocketProvider>
-      <Outlet />
-      <FriendInviteLayer />
+      <MaintenanceProvider>
+        <MaintenanceBanner />
+        <MaintenanceGate>
+          <Outlet />
+        </MaintenanceGate>
+        <FriendInviteLayer />
+      </MaintenanceProvider>
     </SocketProvider>
   </AuthProvider>
 );
@@ -87,17 +132,6 @@ const AdminRoute = ({ children }) => {
   if (!token) return <Navigate to="/login" replace />;
   const isAdmin = localStorage.getItem("isAdmin") === "true";
   if (!isAdmin) return <Navigate to="/chat-landing" replace />;
-  return children;
-};
-
-/**
- * Shows MaintenancePage instead of the chat when maintenance mode is on,
- * unless the logged-in user is an admin. Every other route is unaffected.
- */
-const MaintenanceRoute = ({ children }) => {
-  const isMaintenanceMode = import.meta.env.VITE_MAINTENANCE_MODE === "true";
-  const isAdmin = localStorage.getItem("isAdmin") === "true";
-  if (isMaintenanceMode && !isAdmin) return <MaintenancePage />;
   return children;
 };
 
@@ -157,9 +191,7 @@ const router = createBrowserRouter(
         path="/chat"
         element={
           <NicknameRoute>
-            <MaintenanceRoute>
-              <ChatRoute />
-            </MaintenanceRoute>
+            <ChatRoute />
           </NicknameRoute>
         }
       />
@@ -175,9 +207,7 @@ const router = createBrowserRouter(
         path="/campus-thread"
         element={
           <NicknameRoute>
-            <MaintenanceRoute>
-              <CampusThread />
-            </MaintenanceRoute>
+            <CampusThread />
           </NicknameRoute>
         }
       />

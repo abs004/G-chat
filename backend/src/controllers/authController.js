@@ -281,7 +281,15 @@ export const handleReport = async (req, res, next) => {
         status: "pending",
       }).select("_id");
       if (existing) {
-        return res.status(400).json({ message: "You have already reported this message" });
+        // A repeat report is a no-op, not an error: the viewer already has the
+        // message covered, so tell the client the same success state it would
+        // get from a fresh report. No second row is created, so the distinct
+        // reporter count used by auto-hide cannot change.
+        return res.status(200).json({
+          message: "You have already reported this message",
+          reportedByMe: true,
+          alreadyReported: true,
+        });
       }
 
       const report = new Report({
@@ -336,7 +344,10 @@ export const handleReport = async (req, res, next) => {
         console.error("[Report] Failed to send admin email:", err.message)
       );
 
-      return res.status(201).json({ message: "Report submitted. We will review it shortly." });
+      return res.status(201).json({
+        message: "Report submitted. We will review it shortly.",
+        reportedByMe: true,
+      });
     }
 
     if (!reportedUserId || !conversationId) {

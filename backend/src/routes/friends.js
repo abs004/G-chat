@@ -1,6 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import authenticateToken from "../middleware/auth.js";
+import maintenanceGuard from "../middleware/maintenanceGuard.js";
 import requireNickname from "../middleware/requireNickname.js";
 import {
   handleGetFriends,
@@ -25,8 +26,8 @@ const friendsLimiter = rateLimit({
   },
 });
 
-// All friends routes require auth + a chosen nickname.
-router.use(friendsLimiter, authenticateToken, requireNickname);
+// All friends routes require auth, the maintenance gate and a chosen nickname.
+router.use(friendsLimiter, authenticateToken, maintenanceGuard, requireNickname);
 
 router.get("/", handleGetFriends);
 // Must be registered before the parameterised routes below.

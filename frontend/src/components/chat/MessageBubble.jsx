@@ -196,6 +196,7 @@ const MessageBubble = ({
   keyboardMenu = false,
   disableTextSelection = false,
   onMenuOpenChange = null,
+  menuCloseSignal = 0,
   unsendLabel = "Delete",
 }) => {
   const { avatarSeed, avatarOptions } = useAuth();
@@ -287,6 +288,7 @@ const MessageBubble = ({
   const [menuPosition, setMenuPosition] = useState(null);
   const pressTimer = useRef(null);
   const menuRef = useRef(null);
+  const lastMenuCloseSignalRef = useRef(menuCloseSignal);
 
   const clearPressTimer = () => {
     if (pressTimer.current) {
@@ -315,6 +317,15 @@ const MessageBubble = ({
     if (!showActionSheet) return undefined;
     return () => onMenuOpenChange?.(false);
   }, [showActionSheet, onMenuOpenChange]);
+
+  // The page can ask every row to drop its menu (for example after a report
+  // succeeds). This also releases the friend-request popup queue pause.
+  useEffect(() => {
+    if (menuCloseSignal === lastMenuCloseSignalRef.current) return;
+    lastMenuCloseSignalRef.current = menuCloseSignal;
+    setShowActionSheet(false);
+    onMenuOpenChange?.(false);
+  }, [menuCloseSignal, onMenuOpenChange]);
 
   const handleTouchStart = (e) => {
     // Swipe-to-reply stays available for normal messages, but not on the

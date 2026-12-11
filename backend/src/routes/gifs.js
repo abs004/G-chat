@@ -1,6 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import authenticateToken from "../middleware/auth.js";
+import maintenanceGuard from "../middleware/maintenanceGuard.js";
 import { handleSearchGifs, handleTrendingGifs } from "../controllers/gifController.js";
 
 const router = Router();
@@ -19,8 +20,8 @@ const gifLimiter = rateLimit({
   },
 });
 
-// Every GIF route requires authentication and is rate limited.
-router.use(gifLimiter, authenticateToken);
+// Every GIF route requires authentication, the maintenance gate and is rate limited.
+router.use(gifLimiter, authenticateToken, maintenanceGuard);
 
 router.get("/search", handleSearchGifs);
 router.get("/trending", handleTrendingGifs);

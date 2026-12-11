@@ -338,6 +338,7 @@ test("posting stores an encrypted message and broadcasts without any user id", a
       "reactions",
       "relationship",
       "replyTo",
+      "reportedByMe",
       "type",
     ].sort()
   );
@@ -2342,9 +2343,17 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   assert.equal(stored.autoHidden, false);
   assert.equal(stored.autoHiddenAt, null);
 
-  // A repeat report from the same account is rejected and never counts twice.
+  // A repeat report from the same account is an idempotent success and never
+  // counts twice toward the distinct-reporter threshold.
   const duplicate = await postThreadReport(reporterOne, message);
-  assert.equal(duplicate.status, 400);
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.body.reportedByMe, true);
+  assert.equal(duplicate.body.alreadyReported, true);
+  assert.equal(
+    await Report.countDocuments({ threadMessageId: message._id }),
+    2,
+    "the duplicate created no extra report row"
+  );
   stored = await ThreadMessage.findById(message._id).lean();
   assert.equal(stored.autoHidden, false);
 
@@ -2449,6 +2458,127 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   assert.equal(threadCard.threadAutoHidden, true);
   assert.equal(threadCard.threadReportCount, 3);
   assert.equal(threadCard.threadDeletedByAdmin, false);
+});
+
+test("thread history flags only the viewer's own report and keeps reporter data private", async () => {
+  const author = await createUser("own-report-author");
+  const viewer = await createUser("own-report-viewer");
+  const other = await createUser("own-report-other");
+
+  const base = Date.now() - 60 * 1000;
+  const viewerReported = await createThreadMessage(author, "reported by viewer", {
+    createdAt: new Date(base),
+  });
+  const otherReported = await createThreadMessage(author, "reported by other", {
+    createdAt: new Date(base + 1000),
+  });
+  const unreported = await createThreadMessage(author, "not reported", {
+    createdAt: new Date(base + 2000),
+  });
+
+  const viewerReport = await postThreadReport(viewer, viewerReported);
+  assert.equal(viewerReport.status, 201);
+  assert.equal(viewerReport.body.reportedByMe, true);
+  assert.equal((await postThreadReport(other, otherReported)).status, 201);
+
+  // One message per page proves the flag survives older-page loads.
+  const newestPage = await getThreadHistory({
+    viewerId: viewer._id,
+    limit: 1,
+  });
+  assert.equal(newestPage.messages.length, 1);
+  assert.equal(String(newestPage.messages[0]._id), String(unreported._id));
+  assert.equal(newestPage.messages[0].reportedByMe, false);
+
+  const middlePage = await getThreadHistory({
+    viewerId: viewer._id,
+    limit: 1,
+    before: newestPage.nextBefore,
+  });
+  assert.equal(String(middlePage.messages[0]._id), String(otherReported._id));
+  assert.equal(
+    middlePage.messages[0].reportedByMe,
+    false,
+    "another account's report never marks the viewer"
+  );
+
+  const oldestPage = await getThreadHistory({
+    viewerId: viewer._id,
+    limit: 1,
+    before: middlePage.nextBefore,
+  });
+  assert.equal(String(oldestPage.messages[0]._id), String(viewerReported._id));
+  assert.equal(oldestPage.messages[0].reportedByMe, true);
+
+  // A reconnect replays the same per-viewer state through the socket.
+  const reconnectSocket = connect(viewer);
+  const joined = await emitWithAck(reconnectSocket, "join-thread", {});
+  assert.equal(joined.ok, true);
+  const reconnected = await emitWithAck(
+    reconnectSocket,
+    "get-thread-history",
+    {}
+  );
+  assert.equal(reconnected.ok, true);
+  const again = (doc) =>
+    reconnected.messages.find((m) => String(m._id) === String(doc._id));
+  assert.equal(again(viewerReported).reportedByMe, true);
+  assert.equal(again(otherReported).reportedByMe, false);
+  assert.equal(again(unreported).reportedByMe, false);
+
+  // Non-admins never receive reporter identities or report counts.
+  const shaped = again(viewerReported);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(shaped, "autoHiddenReportCount"),
+    false
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(shaped, "reporter"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(shaped, "reportCount"), false);
+  const serialized = JSON.stringify(reconnected);
+  for (const user of [viewer, other, author]) {
+    assert.ok(
+      !serialized.includes(user._id.toString()),
+      "thread history exposes no account id"
+    );
+  }
+});
+
+test("thread history uses one batched report lookup per page", async () => {
+  const author = await createUser("batch-author");
+  const viewer = await createUser("batch-viewer");
+
+  const messages = [];
+  for (let index = 0; index < 4; index += 1) {
+    messages.push(
+      await createThreadMessage(author, `batch report ${index}`, {
+        createdAt: new Date(Date.now() - 10 * 60 * 1000 + index * 1000),
+      })
+    );
+  }
+
+  assert.equal((await postThreadReport(viewer, messages[0])).status, 201);
+  assert.equal((await postThreadReport(viewer, messages[2])).status, 201);
+
+  const originalFind = Report.find;
+  let findCalls = 0;
+  Report.find = function countedFind(...args) {
+    findCalls += 1;
+    return originalFind.apply(this, args);
+  };
+
+  try {
+    const page = await getThreadHistory({ viewerId: viewer._id });
+    const byId = (doc) =>
+      page.messages.find((m) => String(m._id) === String(doc._id));
+    assert.equal(byId(messages[0]).reportedByMe, true);
+    assert.equal(byId(messages[1]).reportedByMe, false);
+    assert.equal(byId(messages[2]).reportedByMe, true);
+    assert.equal(byId(messages[3]).reportedByMe, false);
+  } finally {
+    Report.find = originalFind;
+  }
+
+  assert.equal(findCalls, 1, "one batch lookup for the whole history page");
 });
 
 test("auto-hide respects settings, admin authors, moderator removals and dismissals", async () => {

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import authenticateToken from "../middleware/auth.js";
+import maintenanceGuard from "../middleware/maintenanceGuard.js";
 import { sendError, sendSuccess } from "../utils/response.js";
 import User from "../models/User.js";
 
@@ -20,7 +21,7 @@ const settingsLimiter = rateLimit({
  * GET /profile
  * Returns the authenticated user's ID and privacy/notification settings.
  */
-router.get("/", authenticateToken, async (req, res, next) => {
+router.get("/", authenticateToken, maintenanceGuard, async (req, res, next) => {
   try {
     const user = await User.findById(req.user.userId)
       .select(
@@ -51,7 +52,7 @@ router.get("/", authenticateToken, async (req, res, next) => {
  * "Friend online notifications" is the master switch for pushes this user
  * receives about any friend. At least one recognised setting must be present.
  */
-router.patch("/", authenticateToken, settingsLimiter, async (req, res, next) => {
+router.patch("/", authenticateToken, maintenanceGuard, settingsLimiter, async (req, res, next) => {
   try {
     const {
       appearOffline,
