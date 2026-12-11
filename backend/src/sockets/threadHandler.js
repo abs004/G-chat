@@ -165,6 +165,7 @@ export const broadcastThreadSettings = (io, settings = {}) => {
   io.to(THREAD_ROOM).emit("thread-settings-updated", {
     slowMode: settings.slowMode === true,
     adminOnly: settings.adminOnly === true,
+    autoHideEnabled: settings.autoHideEnabled !== false,
     slowModeSeconds: Math.round(THREAD_SLOW_MODE_INTERVAL_MS / 1000),
   });
 };
@@ -202,6 +203,117 @@ export const broadcastThreadMessageModerated = async (
 };
 
 /**
+ * Broadcasts an automatic review hold. Reuses the moderated event so existing
+ * clients replace the row immediately; the extra `autoHidden` flag tells the UI
+ * to show "Hidden pending review" instead of a moderator-removal placeholder.
+ * Admins also receive the distinct reporter count for the evidence badge.
+ */
+export const broadcastThreadMessageAutoHidden = async (
+  io,
+  doc,
+  reportCount = 0
+) => {
+  if (!doc) return;
+
+  const identities = await loadThreadIdentities([doc.sender, doc.deletedByAdminId]);
+  const authorIdentity = doc.sender
+    ? identities.get(doc.sender.toString()) || null
+    : null;
+
+  await emitToThreadRoom(io, "thread-message-moderated", (recipient) =>
+    toClientThreadMessage(doc, recipient.userId, authorIdentity, null, {
+      viewerIsAdmin: recipient.isAdmin === true,
+      autoHiddenReportCount: reportCount,
+    })
+  );
+};
+
+/**
+ * One batched broadcast for an admin bulk removal. The payload is still shaped
+ * per recipient, so regular users only ever receive placeholders while admin
+ * sockets keep the original evidence. Only ONE event is emitted per recipient,
+ * regardless of how many messages were removed.
+ */
+export const broadcastThreadMessagesModerated = async (
+  io,
+  docs = [],
+  moderatorNickname = null
+) => {
+  const messages = (Array.isArray(docs) ? docs : []).filter(Boolean);
+  if (messages.length === 0) return;
+
+  const identityIds = [];
+  for (const doc of messages) {
+    if (doc.sender) identityIds.push(doc.sender);
+    if (doc.deletedByAdminId && typeof doc.deletedByAdminId === "object") {
+      identityIds.push(doc.deletedByAdminId);
+    }
+  }
+  const identities = await loadThreadIdentities(identityIds);
+
+  await emitToThreadRoom(io, "thread-messages-moderated", (recipient) => ({
+    messages: messages.map((doc) => {
+      const authorId = doc.sender?.toString();
+      return toClientThreadMessage(
+        doc,
+        recipient.userId,
+        authorId ? identities.get(authorId) || null : null,
+        null,
+        {
+          viewerIsAdmin: recipient.isAdmin === true,
+          moderatorNickname,
+        }
+      );
+    }),
+  }));
+};
+
+/**
+ * Broadcasts a restored auto-hidden message with its original content. The
+ * message is marked dismissed in the database, so a later report cannot hide
+ * it again automatically.
+ */
+export const broadcastThreadMessageRestored = async (io, doc) => {
+  if (!doc) return;
+
+  const identities = await loadThreadIdentities([
+    doc.sender,
+    doc.replyTo?.sender,
+  ]);
+  const authorId = doc.sender?.toString();
+  const replyAuthorId = doc.replyTo?.sender?.toString();
+
+  await emitToThreadRoom(
+    io,
+    "thread-message-restored",
+    (recipient, relationships) => {
+      const entry = relationships?.get(String(recipient.userId));
+      return toClientThreadMessage(
+        doc,
+        recipient.userId,
+        authorId ? identities.get(authorId) || null : null,
+        replyAuthorId ? identities.get(replyAuthorId) || null : null,
+        {
+          viewerIsAdmin: recipient.isAdmin === true,
+          relationship: entry?.relationship,
+          friendshipId: entry?.friendshipId,
+          relationshipExpiresAt: entry?.expiresAt,
+        }
+      );
+    },
+    {
+      // The restored message is visible again, so its per-viewer friend state
+      // must be correct immediately, exactly like a fresh live message.
+      prepare: (sockets) =>
+        loadThreadRelationshipsByViewer(
+          doc.sender,
+          sockets.map((socket) => socket.userId).filter(Boolean)
+        ),
+    }
+  );
+};
+
+/**
  * Validates the optional reply quote supplied by a client.
  *
  * Only the quoted message id is trusted: the content, author and nickname are
@@ -224,6 +336,7 @@ const buildReplyToField = async (replyTo) => {
     _id: replyTo.messageId,
     deletedByUser: { $ne: true },
     deletedByAdmin: { $ne: true },
+    autoHidden: { $ne: true },
   })
     .select("sender nickname handle content type createdAt")
     .lean();
@@ -274,6 +387,7 @@ const registerThreadHandlers = (socket, io) => {
         slowMode: settings.slowMode,
         slowModeSeconds: Math.round(THREAD_SLOW_MODE_INTERVAL_MS / 1000),
         adminOnly: settings.adminOnly,
+        autoHideEnabled: settings.autoHideEnabled !== false,
         mutedUntil: state.mutedUntil,
         canPost: state.canPost,
         canRead: state.canRead,
@@ -316,6 +430,7 @@ const registerThreadHandlers = (socket, io) => {
         slowMode: settings.slowMode,
         slowModeSeconds: Math.round(THREAD_SLOW_MODE_INTERVAL_MS / 1000),
         adminOnly: settings.adminOnly,
+        autoHideEnabled: settings.autoHideEnabled !== false,
       });
     } catch (err) {
       console.error("[Thread] get-thread-history error:", err?.message || err);
@@ -357,7 +472,7 @@ const registerThreadHandlers = (socket, io) => {
       }
 
       const rows = await ThreadMessage.find({ _id: { $in: ids } })
-        .select("sender deletedByUser deletedByAdmin")
+        .select("sender deletedByUser deletedByAdmin autoHidden")
         .lean();
 
       const visible = rows.filter(
@@ -365,7 +480,8 @@ const registerThreadHandlers = (socket, io) => {
           row.sender &&
           row.sender.toString() !== socket.userId?.toString() &&
           row.deletedByUser !== true &&
-          row.deletedByAdmin !== true
+          row.deletedByAdmin !== true &&
+          row.autoHidden !== true
       );
 
       const senderIds = [
@@ -560,6 +676,7 @@ const registerThreadHandlers = (socket, io) => {
         _id: messageId,
         deletedByUser: { $ne: true },
         deletedByAdmin: { $ne: true },
+        autoHidden: { $ne: true },
       })
         .select("createdAt")
         .lean();
@@ -570,7 +687,13 @@ const registerThreadHandlers = (socket, io) => {
       }
 
       const updated = await ThreadMessage.findOneAndUpdate(
-        { _id: message._id },
+        {
+          _id: message._id,
+          deletedByUser: { $ne: true },
+          deletedByAdmin: { $ne: true },
+          // Re-check the hold atomically: a concurrent auto-hide must win.
+          autoHidden: { $ne: true },
+        },
         buildReactionPipeline(
           new mongoose.Types.ObjectId(socket.userId),
           emoji

@@ -516,14 +516,15 @@ const registerFriendHandlers = (socket, io) => {
       // the public 72-hour window, as long as the message row still exists.
       const threadMessage = await ThreadMessage.findById(messageId)
         .select(
-          "sender nickname avatarSeed avatarOptions handle content deletedByUser deletedByAdmin"
+          "sender nickname avatarSeed avatarOptions handle content deletedByUser deletedByAdmin autoHidden"
         )
         .lean();
 
       if (
         !threadMessage ||
         threadMessage.deletedByUser ||
-        threadMessage.deletedByAdmin
+        threadMessage.deletedByAdmin ||
+        threadMessage.autoHidden
       ) {
         return failThread("Message not found", "NOT_FOUND");
       }

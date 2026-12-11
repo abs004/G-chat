@@ -61,7 +61,7 @@ const reportSchema = new Schema({
   // reports currently use this when the reported message is removed.
   actionTaken: {
     type: String,
-    enum: ["thread_message_removed"],
+    enum: ["thread_message_removed", "thread_auto_hide_dismissed"],
     default: null,
   },
   actionTakenAt: {

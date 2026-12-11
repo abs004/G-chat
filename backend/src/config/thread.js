@@ -14,6 +14,11 @@ export const THREAD_FRIEND_REQUEST_TTL_MS = 72 * 60 * 60 * 1000;
 export const THREAD_REQUEST_DAILY_LIMIT = 5;
 export const THREAD_PENDING_REQUEST_LIMIT = 5;
 
+// A Campus Thread message is auto-hidden for review once this many DISTINCT
+// accounts have reported it. The author is never counted, and repeat reports
+// from the same account only count once.
+export const THREAD_AUTO_HIDE_REPORTERS = 3;
+
 // Thread friend-request decline strikes. A single decline is only a warning:
 // the sender may ask again. A second decline inside the strike window blocks
 // that sender from asking that recipient again for five days.

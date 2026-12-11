@@ -15,6 +15,7 @@ import { checkBanStatus } from "../utils/banCheck.js";
 import { validateNickname } from "../utils/nicknameValidation.js";
 import { buildAvatarUpdate } from "../utils/avatarOptions.js";
 import { isCollegeEmail } from "../utils/email.js";
+import { maybeAutoHideThreadMessage } from "../services/threadAutoHideService.js";
 
 
 
@@ -297,6 +298,18 @@ export const handleReport = async (req, res, next) => {
             : [],
       });
       await report.save();
+
+      // The report is already durable. Auto-hide is a best-effort follow-up:
+      // if the threshold handling or its live broadcast fails, the report must
+      // still be accepted and remain visible to moderators.
+      try {
+        await maybeAutoHideThreadMessage(threadMessage._id);
+      } catch (autoHideError) {
+        console.error(
+          "[Report] Auto-hide check failed:",
+          autoHideError?.message || autoHideError
+        );
+      }
 
       const reportedNickname =
         threadMessage.nickname || threadMessage.handle || "Unknown";

@@ -26,6 +26,13 @@ const threadSettingsSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // When true, a thread message is hidden pending review once enough
+    // distinct accounts report it. Disabling this leaves already-hidden
+    // messages hidden until a moderator acts on them.
+    autoHideEnabled: {
+      type: Boolean,
+      default: true,
+    },
     // Audit snapshot for the most recent settings change. `updatedAt` comes
     // from the schema timestamps below; the name is stored so the dashboard can
     // show who changed the setting without an extra lookup.

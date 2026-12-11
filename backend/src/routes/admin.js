@@ -8,6 +8,8 @@ import {
   handleUpdateReportStatus,
   handleGetThreadReportContext,
   handleAdminDeleteThreadMessage,
+  handleRestoreAutoHiddenThreadMessage,
+  handleRemoveRecentThreadMessages,
   handleGetThreadSettings,
   handleUpdateThreadSettings,
   handleSetThreadBan,
@@ -38,6 +40,8 @@ router.patch("/reports/:reportId", handleUpdateReportStatus);
 router.get("/thread/settings", handleGetThreadSettings);
 router.patch("/thread/settings", handleUpdateThreadSettings);
 router.patch("/thread/messages/:messageId/delete", handleAdminDeleteThreadMessage);
+router.patch("/thread/messages/:messageId/restore", handleRestoreAutoHiddenThreadMessage);
+router.post("/users/:userId/thread-messages/remove", handleRemoveRecentThreadMessages);
 router.patch("/users/:userId/thread-ban", handleSetThreadBan);
 router.patch("/users/:userId/thread-mute", handleSetThreadMute);
 

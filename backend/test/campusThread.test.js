@@ -37,6 +37,7 @@ let THREAD_DECLINE_BLOCK_MS;
 let THREAD_DECLINE_STRIKE_WINDOW_MS;
 let THREAD_FRIEND_REQUEST_RECEIVED;
 let THREAD_FRIEND_REQUEST_CLOSED;
+let THREAD_BULK_REMOVE_CAP;
 
 let seq = 0;
 let socketSeq = 0;
@@ -101,6 +102,7 @@ before(async () => {
     handleGetReports,
     handleGetThreadSettings,
     handleUpdateThreadSettings,
+    THREAD_BULK_REMOVE_CAP,
   } = await import("../src/controllers/adminController.js"));
   ({
     recordThreadDecline,
@@ -277,6 +279,15 @@ const eventsNamed = (socket, event) =>
   socket.emitted.filter((entry) => entry.event === event);
 
 const joinThread = (socket) => emitWithAck(socket, "join-thread", {});
+
+// Files a real Campus Thread report through the HTTP endpoint, because the
+// auto-hide threshold is wired into that handler.
+const postThreadReport = (reporter, message, reason = "harassment") =>
+  requestJson(ctx.baseUrl, "/report", {
+    method: "POST",
+    headers: authHeaders(reporter),
+    body: { threadMessageId: message._id.toString(), reason },
+  });
 
 test("posting stores an encrypted message and broadcasts without any user id", async () => {
   const alice = await createUser("thread-alice");
@@ -2283,5 +2294,602 @@ test("1v1 cleanup never touches thread messages", async () => {
     page.messages.some((m) => String(m._id) === String(threadMessage._id)),
     true,
     "the thread message is still visible in thread history"
+  );
+});
+
+test("three distinct reports auto-hide a message and strip it for regular users", async () => {
+  const admin = await createUser("auto-admin", { isAdmin: true });
+  const author = await createUser("auto-author");
+  const reporterOne = await createUser("auto-r1");
+  const reporterTwo = await createUser("auto-r2");
+  const reporterThree = await createUser("auto-r3");
+  const viewer = await createUser("auto-viewer");
+
+  const gif = {
+    url: "https://static.klipy.com/ii/auto-secret.gif",
+    previewUrl: "https://static.klipy.com/ii/auto-secret-preview.jpg",
+    width: 320,
+    height: 200,
+    provider: "klipy",
+  };
+  const message = await createThreadMessage(author, "auto hidden secret", {
+    type: "gif",
+    gif,
+  });
+  const reply = await createThreadMessage(viewer, "quoting the auto secret", {
+    replyTo: {
+      messageId: message._id,
+      sender: author._id,
+      content: message.content,
+      type: "gif",
+      nickname: author.nickname,
+    },
+  });
+  await ThreadMessage.updateOne(
+    { _id: message._id },
+    { $set: { reactions: [{ user: viewer._id, emoji: "👍" }] } }
+  );
+
+  const adminSocket = connect(admin);
+  const viewerSocket = connect(viewer);
+  await joinThread(adminSocket);
+  await joinThread(viewerSocket);
+
+  // Two distinct accounts are below the threshold.
+  assert.equal((await postThreadReport(reporterOne, message)).status, 201);
+  assert.equal((await postThreadReport(reporterTwo, message)).status, 201);
+  let stored = await ThreadMessage.findById(message._id).lean();
+  assert.equal(stored.autoHidden, false);
+  assert.equal(stored.autoHiddenAt, null);
+
+  // A repeat report from the same account is rejected and never counts twice.
+  const duplicate = await postThreadReport(reporterOne, message);
+  assert.equal(duplicate.status, 400);
+  stored = await ThreadMessage.findById(message._id).lean();
+  assert.equal(stored.autoHidden, false);
+
+  // The third distinct account crosses the threshold.
+  assert.equal((await postThreadReport(reporterThree, message)).status, 201);
+  stored = await ThreadMessage.findById(message._id).lean();
+  assert.equal(stored.autoHidden, true);
+  assert.ok(stored.autoHiddenAt, "the hold timestamp is recorded");
+  assert.equal(stored.deletedByAdmin, false);
+
+  // Regular viewers receive a content-free placeholder live.
+  const viewerAuto = eventsNamed(viewerSocket, "thread-message-moderated").at(-1)
+    ?.payload;
+  assert.ok(viewerAuto, "the automatic hold is broadcast to the room");
+  assert.equal(String(viewerAuto._id), String(message._id));
+  assert.equal(viewerAuto.moderated, true);
+  assert.equal(viewerAuto.autoHidden, true);
+  assert.equal(viewerAuto.adminView, false);
+  assert.equal(viewerAuto.content, null);
+  assert.equal(viewerAuto.gif, null);
+  assert.equal(viewerAuto.type, "text");
+  assert.equal(viewerAuto.replyTo, null);
+  assert.deepEqual(viewerAuto.reactions, []);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(viewerAuto, "autoHiddenReportCount"),
+    false,
+    "regular users never receive the reporter count"
+  );
+  assert.ok(!JSON.stringify(viewerAuto).includes("auto hidden secret"));
+  assert.ok(!JSON.stringify(viewerAuto).includes(gif.url));
+
+  // Admins keep the evidence plus the distinct reporter count.
+  const adminAuto = eventsNamed(adminSocket, "thread-message-moderated").at(-1)
+    ?.payload;
+  assert.ok(adminAuto);
+  assert.equal(adminAuto.adminView, true);
+  assert.equal(adminAuto.autoHidden, true);
+  assert.equal(adminAuto.content, "auto hidden secret");
+  assert.equal(adminAuto.gif.url, gif.url);
+  assert.equal(adminAuto.autoHiddenReportCount, 3);
+  assert.ok(adminAuto.autoHiddenAt);
+
+  // The reply snapshot that quoted the hidden message no longer stores the text.
+  const storedReply = await ThreadMessage.findById(reply._id).lean();
+  assert.equal(storedReply.replyTo.content, null);
+  assert.equal(storedReply.replyTo.type, "text");
+
+  // History applies the same rule per viewer, including quoted replies.
+  const viewerPage = await getThreadHistory({ viewerId: viewer._id });
+  const viewerShaped = viewerPage.messages.find(
+    (m) => String(m._id) === String(message._id)
+  );
+  assert.equal(viewerShaped.content, null);
+  assert.equal(viewerShaped.gif, null);
+  assert.equal(viewerShaped.moderated, true);
+  assert.equal(viewerShaped.autoHidden, true);
+  assert.deepEqual(viewerShaped.reactions, []);
+  const viewerReply = viewerPage.messages.find(
+    (m) => String(m._id) === String(reply._id)
+  );
+  assert.equal(viewerReply.replyTo.content, null);
+  assert.equal(viewerReply.replyTo.removed, true);
+  assert.ok(!JSON.stringify(viewerPage).includes("auto hidden secret"));
+
+  const adminPage = await getThreadHistory({
+    viewerId: admin._id,
+    viewerIsAdmin: true,
+  });
+  const adminShaped = adminPage.messages.find(
+    (m) => String(m._id) === String(message._id)
+  );
+  assert.equal(adminShaped.content, "auto hidden secret");
+  assert.equal(adminShaped.gif.url, gif.url);
+  assert.equal(adminShaped.autoHidden, true);
+  assert.equal(adminShaped.autoHiddenReportCount, 3);
+
+  // Reactions and friend requests from a hidden message are refused.
+  const reaction = await emitWithAck(viewerSocket, "react-thread-message", {
+    messageId: message._id.toString(),
+    emoji: "🔥",
+  });
+  assert.equal(reaction.ok, false);
+
+  const reporterSocket = connect(reporterOne, { friends: true });
+  const request = await emitWithAck(
+    reporterSocket,
+    "send-friend-request-from-thread",
+    { messageId: message._id.toString() }
+  );
+  assert.equal(request.ok, false);
+  assert.equal(request.code, "NOT_FOUND");
+
+  // The moderation queue shows the hold and the distinct reporter count.
+  const reportList = createMockResponse();
+  await handleGetReports({ query: {} }, reportList.res, (err) => {
+    throw err;
+  });
+  const threadCard = reportList.body.find(
+    (r) => String(r.threadMessageId) === String(message._id)
+  );
+  assert.ok(threadCard);
+  assert.equal(threadCard.threadAutoHidden, true);
+  assert.equal(threadCard.threadReportCount, 3);
+  assert.equal(threadCard.threadDeletedByAdmin, false);
+});
+
+test("auto-hide respects settings, admin authors, moderator removals and dismissals", async () => {
+  const admin = await createUser("guard-admin", { isAdmin: true });
+  const author = await createUser("guard-author");
+  const reporterOne = await createUser("guard-r1");
+  const reporterTwo = await createUser("guard-r2");
+  const reporterThree = await createUser("guard-r3");
+
+  // Disabled: reports still reach moderators but the message stays visible.
+  await setThreadSettings({ autoHideEnabled: false });
+  const disabledMessage = await createThreadMessage(author, "reports only");
+  for (const reporter of [reporterOne, reporterTwo, reporterThree]) {
+    assert.equal((await postThreadReport(reporter, disabledMessage)).status, 201);
+  }
+  assert.equal(
+    (await ThreadMessage.findById(disabledMessage._id).lean()).autoHidden,
+    false
+  );
+
+  await setThreadSettings({ autoHideEnabled: true });
+
+  // Admin-authored messages are never hidden automatically.
+  const adminMessage = await createThreadMessage(admin, "admin notice");
+  for (const reporter of [reporterOne, reporterTwo, reporterThree]) {
+    assert.equal((await postThreadReport(reporter, adminMessage)).status, 201);
+  }
+  assert.equal(
+    (await ThreadMessage.findById(adminMessage._id).lean()).autoHidden,
+    false
+  );
+
+  // A moderator removal keeps its explicit removal state.
+  const removedMessage = await createThreadMessage(author, "already removed");
+  await ThreadMessage.updateOne(
+    { _id: removedMessage._id },
+    {
+      $set: {
+        deletedByAdmin: true,
+        deletedByAdminAt: new Date(),
+        deletedByAdminId: admin._id,
+        deletedByAdminReason: "manual",
+      },
+    }
+  );
+  for (const reporter of [reporterOne, reporterTwo, reporterThree]) {
+    assert.equal((await postThreadReport(reporter, removedMessage)).status, 201);
+  }
+  const stillRemoved = await ThreadMessage.findById(removedMessage._id).lean();
+  assert.equal(stillRemoved.deletedByAdmin, true);
+  assert.equal(stillRemoved.autoHidden, false);
+
+  // A message a moderator restored is dismissed and never auto-hides again.
+  const dismissedMessage = await createThreadMessage(author, "restored earlier");
+  await ThreadMessage.updateOne(
+    { _id: dismissedMessage._id },
+    { $set: { autoHideDismissed: true } }
+  );
+  for (const reporter of [reporterOne, reporterTwo, reporterThree]) {
+    assert.equal((await postThreadReport(reporter, dismissedMessage)).status, 201);
+  }
+  const dismissed = await ThreadMessage.findById(dismissedMessage._id).lean();
+  assert.equal(dismissed.autoHidden, false);
+  assert.equal(dismissed.autoHideDismissed, true);
+});
+
+test("restoring an auto-hidden message is idempotent and records the report action", async () => {
+  const admin = await createUser("restore-admin", { isAdmin: true });
+  const author = await createUser("restore-author");
+  const reporterOne = await createUser("restore-r1");
+  const reporterTwo = await createUser("restore-r2");
+  const reporterThree = await createUser("restore-r3");
+  const viewer = await createUser("restore-viewer");
+
+  const message = await createThreadMessage(author, "restore me please");
+  for (const reporter of [reporterOne, reporterTwo, reporterThree]) {
+    assert.equal((await postThreadReport(reporter, message)).status, 201);
+  }
+  assert.equal(
+    (await ThreadMessage.findById(message._id).lean()).autoHidden,
+    true
+  );
+
+  const viewerSocket = connect(viewer);
+  await joinThread(viewerSocket);
+
+  // Regular users cannot restore a hold.
+  const forbidden = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/restore`,
+    { method: "PATCH", headers: authHeaders(viewer), body: {} }
+  );
+  assert.equal(forbidden.status, 403);
+
+  const restored = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/restore`,
+    {
+      method: "PATCH",
+      headers: authHeaders(admin),
+      body: { reason: "no violation" },
+    }
+  );
+  assert.equal(restored.status, 200);
+  assert.equal(restored.body.restored, true);
+
+  const stored = await ThreadMessage.findById(message._id).lean();
+  assert.equal(stored.autoHidden, false);
+  assert.equal(stored.autoHideDismissed, true);
+
+  // The restored original is broadcast to the room.
+  const restoredBroadcast = eventsNamed(
+    viewerSocket,
+    "thread-message-restored"
+  ).at(-1)?.payload;
+  assert.ok(restoredBroadcast);
+  assert.equal(restoredBroadcast.content, "restore me please");
+  assert.equal(restoredBroadcast.moderated, false);
+  assert.equal(restoredBroadcast.adminView, false);
+
+  // Each pending report records the dismissal without marking the message
+  // removed, and the moderator/reason are preserved.
+  const reports = await Report.find({ threadMessageId: message._id }).lean();
+  assert.equal(reports.length, 3);
+  for (const report of reports) {
+    assert.equal(report.actionTaken, "thread_auto_hide_dismissed");
+    assert.equal(report.actionTakenBy.toString(), admin._id.toString());
+    assert.equal(report.actionTakenReason, "no violation");
+    assert.ok(report.actionTakenAt);
+  }
+
+  // Restoring again is a no-op success and does not rebroadcast.
+  const restoredEventsBefore = eventsNamed(
+    viewerSocket,
+    "thread-message-restored"
+  ).length;
+  const again = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/restore`,
+    { method: "PATCH", headers: authHeaders(admin), body: {} }
+  );
+  assert.equal(again.status, 200);
+  assert.equal(again.body.alreadyRestored, true);
+  assert.equal(
+    eventsNamed(viewerSocket, "thread-message-restored").length,
+    restoredEventsBefore
+  );
+
+  // New reports after a dismissal cannot hide the message again.
+  const freshReporterOne = await createUser("restore-f1");
+  const freshReporterTwo = await createUser("restore-f2");
+  const freshReporterThree = await createUser("restore-f3");
+  for (const reporter of [
+    freshReporterOne,
+    freshReporterTwo,
+    freshReporterThree,
+  ]) {
+    assert.equal((await postThreadReport(reporter, message)).status, 201);
+  }
+  assert.equal(
+    (await ThreadMessage.findById(message._id).lean()).autoHidden,
+    false
+  );
+
+  // A moderator-removed message cannot be restored through this endpoint.
+  const removed = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/delete`,
+    {
+      method: "PATCH",
+      headers: authHeaders(admin),
+      body: { reason: "final removal" },
+    }
+  );
+  assert.equal(removed.status, 200);
+  const cannotRestore = await requestJson(
+    ctx.baseUrl,
+    `/admin/thread/messages/${message._id}/restore`,
+    { method: "PATCH", headers: authHeaders(admin), body: {} }
+  );
+  assert.equal(cannotRestore.status, 400);
+});
+
+test("bulk removal skips removed/unsent rows, scrubs quotes and broadcasts once", async () => {
+  const admin = await createUser("bulk-admin", { isAdmin: true });
+  const target = await createUser("bulk-target");
+  const other = await createUser("bulk-other");
+  const hour = 60 * 60 * 1000;
+  const now = Date.now();
+
+  const recentOne = await createThreadMessage(target, "recent one");
+  const recentTwo = await createThreadMessage(target, "recent two", {
+    createdAt: new Date(now - 2 * hour),
+  });
+  const older = await createThreadMessage(target, "outside window", {
+    createdAt: new Date(now - 30 * hour),
+  });
+  const alreadyRemoved = await createThreadMessage(target, "already removed");
+  await ThreadMessage.updateOne(
+    { _id: alreadyRemoved._id },
+    {
+      $set: {
+        deletedByAdmin: true,
+        deletedByAdminAt: new Date(now - hour),
+        deletedByAdminId: admin._id,
+        deletedByAdminReason: "earlier removal",
+      },
+    }
+  );
+  const unsent = await createThreadMessage(target, "user unsent");
+  await ThreadMessage.updateOne(
+    { _id: unsent._id },
+    { $set: { deletedByUser: true } }
+  );
+  const untouched = await createThreadMessage(other, "other user message");
+
+  const reply = await createThreadMessage(other, "quoting target", {
+    replyTo: {
+      messageId: recentTwo._id,
+      sender: target._id,
+      content: recentTwo.content,
+      type: "text",
+      nickname: target.nickname,
+    },
+  });
+
+  const report = await Report.create({
+    reporter: other._id,
+    reported: target._id,
+    threadMessageId: recentTwo._id,
+    reason: "spam",
+  });
+
+  const adminSocket = connect(admin);
+  const viewerSocket = connect(other);
+  await joinThread(adminSocket);
+  await joinThread(viewerSocket);
+
+  // Only admins can invoke bulk removal.
+  const forbidden = await requestJson(
+    ctx.baseUrl,
+    `/admin/users/${target._id}/thread-messages/remove`,
+    {
+      method: "POST",
+      headers: authHeaders(other),
+      body: { window: "24h", dryRun: true },
+    }
+  );
+  assert.equal(forbidden.status, 403);
+
+  const invalid = await requestJson(
+    ctx.baseUrl,
+    `/admin/users/${target._id}/thread-messages/remove`,
+    {
+      method: "POST",
+      headers: authHeaders(admin),
+      body: { window: "yesterday", dryRun: true },
+    }
+  );
+  assert.equal(invalid.status, 400);
+
+  // Dry run counts the two recent messages and removes nothing.
+  const dry = await requestJson(
+    ctx.baseUrl,
+    `/admin/users/${target._id}/thread-messages/remove`,
+    {
+      method: "POST",
+      headers: authHeaders(admin),
+      body: { window: "24h", dryRun: true },
+    }
+  );
+  assert.equal(dry.status, 200);
+  assert.equal(dry.body.matchedCount, 2);
+  assert.equal(dry.body.removeCount, 2);
+  assert.equal(dry.body.removedCount, 0);
+  assert.equal(
+    (await ThreadMessage.findById(recentOne._id).lean()).deletedByAdmin,
+    false
+  );
+
+  const removal = await requestJson(
+    ctx.baseUrl,
+    `/admin/users/${target._id}/thread-messages/remove`,
+    {
+      method: "POST",
+      headers: authHeaders(admin),
+      body: { window: "24h", reason: "abuse cleanup" },
+    }
+  );
+  assert.equal(removal.status, 200);
+  assert.equal(removal.body.matchedCount, 2);
+  assert.equal(removal.body.removedCount, 2);
+
+  for (const id of [recentOne._id, recentTwo._id]) {
+    const stored = await ThreadMessage.findById(id).lean();
+    assert.equal(stored.deletedByAdmin, true);
+    assert.equal(stored.deletedByAdminReason, "abuse cleanup");
+    assert.equal(stored.deletedByAdminId.toString(), admin._id.toString());
+  }
+  assert.equal(
+    (await ThreadMessage.findById(older._id).lean()).deletedByAdmin,
+    false,
+    "messages outside the window stay visible"
+  );
+  assert.equal(
+    (await ThreadMessage.findById(untouched._id).lean()).deletedByAdmin,
+    false,
+    "another user's messages are untouched"
+  );
+  const removedRow = await ThreadMessage.findById(alreadyRemoved._id).lean();
+  assert.equal(removedRow.deletedByAdminReason, "earlier removal");
+  const unsentRow = await ThreadMessage.findById(unsent._id).lean();
+  assert.equal(unsentRow.deletedByUser, true);
+  assert.equal(unsentRow.deletedByAdmin, false);
+
+  // Quoted copies of the removed messages are scrubbed in bulk.
+  const replyRow = await ThreadMessage.findById(reply._id).lean();
+  assert.equal(replyRow.replyTo.content, null);
+  assert.equal(replyRow.replyTo.type, "text");
+  assert.equal(replyRow.deletedByAdmin, false);
+
+  // The pending report records the batch action.
+  const updatedReport = await Report.findById(report._id).lean();
+  assert.equal(updatedReport.actionTaken, "thread_message_removed");
+  assert.equal(updatedReport.actionTakenReason, "abuse cleanup");
+
+  // ONE batched event carries both removed messages, shaped per recipient.
+  const viewerBatch = eventsNamed(viewerSocket, "thread-messages-moderated");
+  assert.equal(viewerBatch.length, 1);
+  assert.equal(viewerBatch[0].payload.messages.length, 2);
+  for (const shaped of viewerBatch[0].payload.messages) {
+    assert.equal(shaped.moderated, true);
+    assert.equal(shaped.adminView, false);
+    assert.equal(shaped.content, null);
+  }
+  assert.ok(!JSON.stringify(viewerBatch[0].payload).includes("recent one"));
+  assert.ok(!JSON.stringify(viewerBatch[0].payload).includes("recent two"));
+
+  const adminBatch = eventsNamed(adminSocket, "thread-messages-moderated");
+  assert.equal(adminBatch.length, 1);
+  const adminBodies = adminBatch[0].payload.messages
+    .map((shaped) => shaped.content)
+    .sort();
+  assert.deepEqual(adminBodies, ["recent one", "recent two"]);
+
+  // Admins' own messages are never bulk-removed.
+  const adminProtected = await requestJson(
+    ctx.baseUrl,
+    `/admin/users/${admin._id}/thread-messages/remove`,
+    {
+      method: "POST",
+      headers: authHeaders(admin),
+      body: { window: "all" },
+    }
+  );
+  assert.equal(adminProtected.status, 403);
+});
+
+test("bulk removal caps a very large batch at the documented limit", async () => {
+  const admin = await createUser("cap-admin", { isAdmin: true });
+  const target = await createUser("cap-target");
+
+  const rows = Array.from({ length: THREAD_BULK_REMOVE_CAP + 2 }, () => ({
+    sender: target._id,
+    nickname: target.nickname,
+    avatarSeed: target.avatarSeed,
+    avatarOptions: {},
+    content: encryptMessage("bulk row"),
+    type: "text",
+  }));
+  await ThreadMessage.insertMany(rows, { ordered: false });
+
+  const dry = await requestJson(
+    ctx.baseUrl,
+    `/admin/users/${target._id}/thread-messages/remove`,
+    {
+      method: "POST",
+      headers: authHeaders(admin),
+      body: { window: "all", dryRun: true },
+    }
+  );
+  assert.equal(dry.status, 200);
+  assert.equal(dry.body.matchedCount, THREAD_BULK_REMOVE_CAP + 2);
+  assert.equal(dry.body.removeCount, THREAD_BULK_REMOVE_CAP);
+  assert.equal(dry.body.cap, THREAD_BULK_REMOVE_CAP);
+  assert.equal(dry.body.capped, true);
+});
+
+test("a ban is preserved even when the optional bulk removal fails", async () => {
+  const admin = await createUser("banfail-admin", { isAdmin: true });
+  const target = await createUser("banfail-target");
+  const message = await createThreadMessage(target, "still here");
+
+  const response = await requestJson(
+    ctx.baseUrl,
+    `/admin/users/${target._id}/ban`,
+    {
+      method: "PATCH",
+      headers: authHeaders(admin),
+      body: {
+        duration: "1d",
+        reason: "abuse",
+        removeRecentMessages: true,
+        removalWindow: "not-a-window",
+      },
+    }
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.body.isBanned, true);
+  assert.ok(response.body.removal);
+  assert.equal(response.body.removal.ok, false);
+  assert.equal(response.body.removal.error.includes("window"), true);
+
+  const bannedUser = await User.findById(target._id).lean();
+  assert.equal(bannedUser.isBanned, true);
+  assert.equal(
+    (await ThreadMessage.findById(message._id).lean()).deletedByAdmin,
+    false,
+    "a failed cleanup never removes or resurrects messages"
+  );
+});
+
+test("thread reports are rate limited per account", async () => {
+  const author = await createUser("rl-author");
+  const reporter = await createUser("rl-reporter");
+
+  const messages = [];
+  for (let i = 0; i < 21; i += 1) {
+    messages.push(await createThreadMessage(author, `report target ${i}`));
+  }
+
+  for (let i = 0; i < 20; i += 1) {
+    const response = await postThreadReport(reporter, messages[i]);
+    assert.equal(response.status, 201, `report ${i + 1} is accepted`);
+  }
+
+  const limited = await postThreadReport(reporter, messages[20]);
+  assert.equal(limited.status, 429);
+  assert.equal(
+    await Report.countDocuments({ reporter: reporter._id }),
+    20,
+    "the limited request is never stored"
   );
 });

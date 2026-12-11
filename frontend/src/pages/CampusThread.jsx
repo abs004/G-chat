@@ -145,7 +145,9 @@ function ThreadProfileCard({
   if (isModerated) {
     actionArea = (
       <p className="text-center text-[0.68rem] text-[#6B7280]">
-        This message was removed by a moderator.
+        {message.autoHidden
+          ? "This message is hidden pending review."
+          : "This message was removed by a moderator."}
       </p>
     );
   } else if (relationship === "friend") {
@@ -629,6 +631,52 @@ export default function CampusThread() {
       );
     };
 
+    // One batched event can carry several removed messages. Apply the
+    // server-shaped rows and scrub all quoted snapshots in a single pass.
+    const onThreadMessagesModerated = ({ messages } = {}) => {
+      if (!Array.isArray(messages) || messages.length === 0) return;
+      const byId = new Map(
+        messages
+          .filter((message) => message?._id)
+          .map((message) => [String(message._id), message])
+      );
+      if (byId.size === 0) return;
+
+      setMessages((prev) =>
+        prev.map((existing) => {
+          const replacement = byId.get(String(existing._id));
+          if (replacement) return replacement;
+          if (
+            existing.replyTo?.messageId &&
+            byId.has(String(existing.replyTo.messageId))
+          ) {
+            return {
+              ...existing,
+              replyTo: {
+                ...existing.replyTo,
+                content: null,
+                type: "text",
+                removed: true,
+              },
+            };
+          }
+          return existing;
+        })
+      );
+    };
+
+    // A moderator restored an auto-hidden message. The server sends the full
+    // original shape again, so simply replace the local placeholder.
+    const onThreadMessageRestored = (message) => {
+      if (!message?._id) return;
+      const restoredId = String(message._id);
+      setMessages((prev) =>
+        prev.map((existing) =>
+          String(existing._id) === restoredId ? message : existing
+        )
+      );
+    };
+
     const onThreadError = ({ code, message } = {}) => {
       if (code === "THREAD_BANNED") {
         setStatus("banned");
@@ -722,6 +770,8 @@ export default function CampusThread() {
     socket.on("thread-message-reaction", onThreadMessageReaction);
     socket.on("thread-message-unsent", onThreadMessageUnsent);
     socket.on("thread-message-moderated", onThreadMessageModerated);
+    socket.on("thread-messages-moderated", onThreadMessagesModerated);
+    socket.on("thread-message-restored", onThreadMessageRestored);
     socket.on("thread-error", onThreadError);
     socket.on("thread-restriction-updated", onRestriction);
     socket.on("thread-settings-updated", onThreadSettingsUpdated);
@@ -742,6 +792,8 @@ export default function CampusThread() {
       socket.off("thread-message-reaction", onThreadMessageReaction);
       socket.off("thread-message-unsent", onThreadMessageUnsent);
       socket.off("thread-message-moderated", onThreadMessageModerated);
+      socket.off("thread-messages-moderated", onThreadMessagesModerated);
+      socket.off("thread-message-restored", onThreadMessageRestored);
       socket.off("thread-error", onThreadError);
       socket.off("thread-restriction-updated", onRestriction);
       socket.off("thread-settings-updated", onThreadSettingsUpdated);

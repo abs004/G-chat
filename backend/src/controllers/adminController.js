@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import User from "../models/User.js";
 import Conversation from "../models/Conversation.js";
 import Report from "../models/Report.js";
@@ -11,12 +12,15 @@ import { getIo } from "../sockets/socketRegistry.js";
 import { cancelInvitesForUser } from "../sockets/friendHandler.js";
 import {
   broadcastThreadMessageModerated,
+  broadcastThreadMessageRestored,
+  broadcastThreadMessagesModerated,
   broadcastThreadSettings,
 } from "../sockets/threadHandler.js";
 import {
   getThreadSettings,
   setThreadSettings,
 } from "../services/threadService.js";
+import { THREAD_RETENTION_MS } from "../config/thread.js";
 
 // ── GET /admin/stats ──────────────────────────────────────────────────────────
 
@@ -58,7 +62,7 @@ export const handleGetReports = async (req, res, next) => {
       .populate({
         path: "threadMessageId",
         select:
-          "nickname avatarSeed avatarOptions handle type gif content createdAt deletedByUser deletedByAdmin deletedByAdminAt deletedByAdminReason deletedByAdminId sender",
+          "nickname avatarSeed avatarOptions handle type gif content createdAt deletedByUser deletedByAdmin deletedByAdminAt deletedByAdminReason deletedByAdminId sender autoHidden autoHiddenAt autoHideDismissed",
         // Live author profile, matching the thread and 1v1 avatar source.
         populate: [
           {
@@ -72,6 +76,37 @@ export const handleGetReports = async (req, res, next) => {
         ],
       })
       .sort({ createdAt: -1 });
+
+    // One aggregation for all thread reports on this page. The card shows how
+    // many distinct accounts reported the message, matching the auto-hide
+    // threshold semantics (repeat reports from one account count once).
+    const threadMessageIds = [
+      ...new Set(
+        reports
+          .map((r) => r.threadMessageId?._id || r.threadMessageId)
+          .filter(Boolean)
+          .map((id) => id.toString())
+      ),
+    ];
+    const threadReportCounts = new Map();
+    if (threadMessageIds.length > 0) {
+      const counts = await Report.aggregate([
+        {
+          $match: {
+            threadMessageId: {
+              $in: threadMessageIds.map(
+                (id) => new mongoose.Types.ObjectId(id)
+              ),
+            },
+          },
+        },
+        { $group: { _id: "$threadMessageId", reporters: { $addToSet: "$reporter" } } },
+        { $project: { count: { $size: "$reporters" } } },
+      ]);
+      for (const row of counts) {
+        threadReportCounts.set(row._id.toString(), row.count);
+      }
+    }
 
     const formatted = reports.map(r => {
       const threadMessage = r.threadMessageId;
@@ -121,6 +156,15 @@ export const handleGetReports = async (req, res, next) => {
         ),
         threadDeletedByUser: threadMessage?.deletedByUser === true,
         threadDeletedByAdmin: threadMessage?.deletedByAdmin === true,
+        // Automatic hold vs. a moderator action: separate flags so the card
+        // can show "Auto-hidden pending review" and the distinct reporter count.
+        threadAutoHidden: threadMessage?.autoHidden === true,
+        threadAutoHiddenAt: threadMessage?.autoHiddenAt || null,
+        threadAutoHideDismissed: threadMessage?.autoHideDismissed === true,
+        threadReportCount:
+          threadReportCounts.get(
+            String(threadMessage?._id || r.threadMessageId || "")
+          ) ?? 0,
         threadRemovedAt: threadMessage?.deletedByAdminAt || null,
         threadRemovedBy:
           threadMessage?.deletedByAdminId &&
@@ -244,6 +288,9 @@ const shapeAdminThreadMessage = (msg) => {
     // Admin reads deliberately include removed messages so evidence survives.
     deletedByUser: msg.deletedByUser === true,
     deletedByAdmin: msg.deletedByAdmin === true,
+    autoHidden: msg.autoHidden === true,
+    autoHiddenAt: msg.autoHiddenAt || null,
+    autoHideDismissed: msg.autoHideDismissed === true,
     deletedAt: msg.deletedAt || null,
     deletedByAdminAt: msg.deletedByAdminAt || null,
     deletedByAdminReason: msg.deletedByAdminReason || null,
@@ -310,6 +357,15 @@ export const handleGetThreadReportContext = async (req, res, next) => {
       return res.status(403).json({ message: "This thread message has not been reported" });
     }
 
+    // Distinct reporters, excluding the author. This is the same count the
+    // auto-hide threshold uses and what the admin badge displays.
+    const authorId = message.sender?._id || message.sender || null;
+    const reporterIds = await Report.distinct("reporter", {
+      threadMessageId: message._id,
+      ...(authorId ? { reporter: { $ne: authorId } } : {}),
+    });
+    const reportCount = Array.isArray(reporterIds) ? reporterIds.length : 0;
+
     const [previous, nextMessage, threadRequest] = await Promise.all([
       ThreadMessage.findOne({
         createdAt: { $lt: message.createdAt },
@@ -344,6 +400,10 @@ export const handleGetThreadReportContext = async (req, res, next) => {
 
     return res.json({
       reportedId: message._id.toString(),
+      reportCount,
+      autoHidden: message.autoHidden === true,
+      autoHiddenAt: message.autoHiddenAt || null,
+      autoHideDismissed: message.autoHideDismissed === true,
       threadFriendRequest: threadRequest
         ? {
             friendshipId: threadRequest._id,
@@ -370,7 +430,12 @@ export const handleGetThreadReportContext = async (req, res, next) => {
         : null,
       messages: [
         ...(previous ? [{ ...shapeAdminThreadMessage(previous), context: "previous" }] : []),
-        { ...shapeAdminThreadMessage(message), context: "reported", reported: true },
+        {
+          ...shapeAdminThreadMessage(message),
+          context: "reported",
+          reported: true,
+          autoHideReportCount: reportCount,
+        },
         ...(nextMessage ? [{ ...shapeAdminThreadMessage(nextMessage), context: "next" }] : []),
       ],
     });
@@ -431,6 +496,9 @@ export const handleAdminDeleteThreadMessage = async (req, res, next) => {
     message.deletedByAdminAt = new Date();
     message.deletedByAdminId = req.user.userId;
     message.deletedByAdminReason = reason;
+    // A moderator removal supersedes an automatic hold; the removal metadata
+    // (not the auto-hide badge) is the state the thread and report card show.
+    message.autoHidden = false;
     await message.save();
 
     // Remove copied quote text from replies that referenced this message. The
@@ -489,6 +557,326 @@ export const handleAdminDeleteThreadMessage = async (req, res, next) => {
   }
 };
 
+// ── PATCH /admin/thread/messages/:messageId/restore ──────────────────────────
+
+const normalizeThreadReason = (rawReason) =>
+  typeof rawReason === "string" && rawReason.trim()
+    ? rawReason.trim().slice(0, 200)
+    : null;
+
+/**
+ * Restores an automatically hidden message. The message becomes visible again
+ * and is marked dismissed so a later report cannot hide it automatically.
+ * Moderator-removed messages are intentionally not restorable through this
+ * endpoint: that would silently undo an explicit moderation decision.
+ *
+ * Reporting the same restore twice is idempotent and keeps the action record.
+ */
+export const handleRestoreAutoHiddenThreadMessage = async (req, res, next) => {
+  try {
+    const { messageId } = req.params;
+    const reason = normalizeThreadReason(req.body?.reason);
+
+    let message;
+    try {
+      message = await ThreadMessage.findById(messageId);
+    } catch {
+      message = null;
+    }
+    if (!message) {
+      return res.status(404).json({ message: "Thread message not found" });
+    }
+    if (message.deletedByAdmin === true) {
+      return res.status(400).json({
+        message: "A moderator-removed message cannot be restored this way",
+      });
+    }
+    if (message.autoHidden !== true && message.autoHideDismissed !== true) {
+      return res.status(400).json({ message: "This message is not auto-hidden" });
+    }
+
+    const wasHidden = message.autoHidden === true;
+    let updated = message.toObject();
+    if (wasHidden) {
+      const fresh = await ThreadMessage.findOneAndUpdate(
+        { _id: message._id, deletedByAdmin: { $ne: true } },
+        { $set: { autoHidden: false, autoHideDismissed: true } },
+        { returnDocument: "after" }
+      ).lean();
+      if (!fresh) {
+        return res.status(409).json({
+          message: "This message was removed by a moderator and cannot be restored",
+        });
+      }
+      updated = fresh;
+    }
+
+    // Record the resolution on pending reports. Do not overwrite a stronger
+    // "message removed" action if one is already recorded.
+    await Report.updateMany(
+      {
+        threadMessageId: message._id,
+        status: "pending",
+        actionTaken: { $ne: "thread_message_removed" },
+      },
+      {
+        $set: {
+          actionTaken: "thread_auto_hide_dismissed",
+          actionTakenAt: new Date(),
+          actionTakenBy: req.user.userId,
+          actionTakenReason: reason,
+        },
+      }
+    );
+
+    if (wasHidden) {
+      try {
+        await broadcastThreadMessageRestored(getIo(), updated);
+      } catch (err) {
+        console.error(
+          "[Admin] Failed to broadcast thread restore:",
+          err?.message || err
+        );
+      }
+    }
+
+    return res.json({
+      message: wasHidden
+        ? "Thread message restored"
+        : "Thread message already restored",
+      messageId: message._id,
+      restored: wasHidden,
+      alreadyRestored: !wasHidden,
+      autoHideDismissed: true,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── Bulk removal of a user's recent thread messages ──────────────────────────
+
+const HOUR_MS = 60 * 60 * 1000;
+const THREAD_REMOVE_WINDOWS = Object.freeze({
+  "1h": HOUR_MS,
+  "24h": 24 * HOUR_MS,
+  "72h": THREAD_RETENTION_MS,
+  all: null,
+});
+export const THREAD_BULK_REMOVE_CAP = 500;
+
+const resolveThreadRemovalWindow = (window) => {
+  const key = typeof window === "string" ? window : "24h";
+  if (!Object.prototype.hasOwnProperty.call(THREAD_REMOVE_WINDOWS, key)) {
+    return null;
+  }
+  return { key, ms: THREAD_REMOVE_WINDOWS[key] };
+};
+
+const buildThreadRemovalFilter = (userId, windowMs, now = Date.now()) => {
+  const filter = {
+    sender: userId,
+    deletedByUser: { $ne: true },
+    deletedByAdmin: { $ne: true },
+  };
+  if (windowMs != null) {
+    filter.createdAt = { $gte: new Date(now - windowMs) };
+  }
+  return filter;
+};
+
+/**
+ * Removes up to THREAD_BULK_REMOVE_CAP recent messages by one user.
+ *
+ * The operation is deliberately batched: one capped id query, one updateMany
+ * for the messages, one updateMany for copied reply quotes, one updateMany for
+ * pending report actions, and one live broadcast. Already-removed and
+ * user-unsent rows are skipped. Author admin status is rejected by the caller
+ * and re-checked here so this helper cannot remove an admin's messages.
+ */
+const removeRecentThreadMessages = async ({
+  userId,
+  window = "24h",
+  reason = null,
+  adminId,
+  dryRun = false,
+}) => {
+  const windowInfo = resolveThreadRemovalWindow(window);
+  if (!windowInfo) {
+    const err = new Error("window must be one of 1h, 24h, 72h, all");
+    err.status = 400;
+    throw err;
+  }
+
+  const target = await User.findById(userId).select("isAdmin").lean();
+  if (!target) {
+    const err = new Error("User not found");
+    err.status = 404;
+    throw err;
+  }
+  if (target.isAdmin === true) {
+    const err = new Error("Cannot remove another admin's messages");
+    err.status = 403;
+    throw err;
+  }
+
+  const now = Date.now();
+  const filter = buildThreadRemovalFilter(userId, windowInfo.ms, now);
+  const matchedCount = await ThreadMessage.countDocuments(filter);
+  const plannedCount = Math.min(matchedCount, THREAD_BULK_REMOVE_CAP);
+  const capped = matchedCount > THREAD_BULK_REMOVE_CAP;
+
+  if (dryRun) {
+    return {
+      dryRun: true,
+      window: windowInfo.key,
+      matchedCount,
+      removeCount: plannedCount,
+      removedCount: 0,
+      cap: THREAD_BULK_REMOVE_CAP,
+      capped,
+    };
+  }
+
+  const rows = await ThreadMessage.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(THREAD_BULK_REMOVE_CAP)
+    .select("_id")
+    .lean();
+  const ids = rows.map((row) => row._id);
+
+  if (ids.length === 0) {
+    return {
+      dryRun: false,
+      window: windowInfo.key,
+      matchedCount,
+      removeCount: 0,
+      removedCount: 0,
+      cap: THREAD_BULK_REMOVE_CAP,
+      capped,
+    };
+  }
+
+  const removedAt = new Date();
+  await ThreadMessage.updateMany(
+    {
+      _id: { $in: ids },
+      deletedByUser: { $ne: true },
+      deletedByAdmin: { $ne: true },
+    },
+    {
+      $set: {
+        deletedByAdmin: true,
+        deletedByAdminAt: removedAt,
+        deletedByAdminId: adminId,
+        deletedByAdminReason: reason,
+        // A moderator removal supersedes any automatic hold.
+        autoHidden: false,
+      },
+    }
+  );
+
+  // Only rows that this operation actually transitioned are broadcast. A
+  // concurrent removal keeps its original metadata and is not overwritten.
+  const removedDocs = await ThreadMessage.find({
+    _id: { $in: ids },
+    deletedByAdmin: true,
+    deletedByAdminAt: removedAt,
+  }).lean();
+
+  // Bulk scrub copied quote text. This covers replies that quoted any of the
+  // selected rows, including rows that were silently skipped by the race above.
+  await ThreadMessage.updateMany(
+    { "replyTo.messageId": { $in: ids } },
+    { $set: { "replyTo.content": null, "replyTo.type": "text" } }
+  );
+
+  // Record the action on every pending report for the removed rows.
+  await Report.updateMany(
+    { threadMessageId: { $in: ids }, status: "pending" },
+    {
+      $set: {
+        actionTaken: "thread_message_removed",
+        actionTakenAt: removedAt,
+        actionTakenBy: adminId,
+        actionTakenReason: reason,
+      },
+    }
+  );
+
+  if (removedDocs.length > 0) {
+    try {
+      const moderator = await User.findById(adminId)
+        .select("nickname email")
+        .lean();
+      await broadcastThreadMessagesModerated(
+        getIo(),
+        removedDocs,
+        moderator?.nickname ||
+          (typeof moderator?.email === "string"
+            ? moderator.email.split("@")[0]
+            : null)
+      );
+    } catch (err) {
+      console.error(
+        "[Admin] Failed to broadcast bulk thread removal:",
+        err?.message || err
+      );
+    }
+  }
+
+  return {
+    dryRun: false,
+    window: windowInfo.key,
+    matchedCount,
+    removeCount: ids.length,
+    removedCount: removedDocs.length,
+    cap: THREAD_BULK_REMOVE_CAP,
+    capped,
+  };
+};
+
+/** POST /admin/users/:userId/thread-messages/remove */
+export const handleRemoveRecentThreadMessages = async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    const { window, reason, dryRun } = req.body ?? {};
+    const result = await removeRecentThreadMessages({
+      userId,
+      window,
+      reason: normalizeThreadReason(reason),
+      adminId: req.user.userId,
+      dryRun: dryRun === true,
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ message: err.message });
+    next(err);
+  }
+};
+
+/**
+ * Best-effort removal used by ban/mute. The account restriction is already
+ * saved before this runs, so a removal failure must never undo or fail it.
+ */
+const removeThreadMessagesSafely = async (options) => {
+  try {
+    return {
+      ok: true,
+      ...(await removeRecentThreadMessages(options)),
+    };
+  } catch (err) {
+    console.error(
+      "[Admin] Recent thread message removal failed:",
+      err?.message || err
+    );
+    return {
+      ok: false,
+      error: err?.message || "Failed to remove recent thread messages",
+    };
+  }
+};
+
 // ── PATCH /admin/users/:userId/thread-ban ────────────────────────────────────
 
 /**
@@ -497,7 +885,12 @@ export const handleAdminDeleteThreadMessage = async (req, res, next) => {
 export const handleSetThreadBan = async (req, res, next) => {
   try {
     const { userId } = req.params;
-    const { banned } = req.body ?? {};
+    const {
+      banned,
+      removeRecentMessages,
+      removalWindow,
+      removalReason,
+    } = req.body ?? {};
 
     if (typeof banned !== "boolean") {
       return res.status(400).json({ message: "banned must be true or false" });
@@ -526,10 +919,21 @@ export const handleSetThreadBan = async (req, res, next) => {
       mutedUntil: updated.threadMutedUntil || null,
     });
 
+    let removal = null;
+    if (banned === true && removeRecentMessages === true) {
+      removal = await removeThreadMessagesSafely({
+        userId,
+        window: removalWindow,
+        reason: normalizeThreadReason(removalReason),
+        adminId: req.user.userId,
+      });
+    }
+
     return res.json({
       userId,
       threadBanned: updated.threadBanned === true,
       threadMutedUntil: updated.threadMutedUntil || null,
+      ...(removal ? { removal } : {}),
     });
   } catch (err) {
     next(err);
@@ -552,7 +956,14 @@ const THREAD_MUTE_DURATIONS = {
 export const handleSetThreadMute = async (req, res, next) => {
   try {
     const { userId } = req.params;
-    const { muted, duration } = req.body ?? {};
+    const {
+      muted,
+      duration,
+      reason,
+      removalReason,
+      removeRecentMessages,
+      removalWindow,
+    } = req.body ?? {};
 
     if (req.user.userId === userId) {
       return res.status(400).json({ message: "You cannot restrict yourself" });
@@ -588,10 +999,21 @@ export const handleSetThreadMute = async (req, res, next) => {
       mutedUntil: updated.threadMutedUntil || null,
     });
 
+    let removal = null;
+    if (muted !== false && removeRecentMessages === true) {
+      removal = await removeThreadMessagesSafely({
+        userId,
+        window: removalWindow,
+        reason: normalizeThreadReason(removalReason || reason),
+        adminId: req.user.userId,
+      });
+    }
+
     return res.json({
       userId,
       threadBanned: updated.threadBanned === true,
       threadMutedUntil: updated.threadMutedUntil || null,
+      ...(removal ? { removal } : {}),
     });
   } catch (err) {
     next(err);
@@ -615,7 +1037,7 @@ export const handleGetThreadSettings = async (_req, res, next) => {
  */
 export const handleUpdateThreadSettings = async (req, res, next) => {
   try {
-    const { slowMode, adminOnly } = req.body ?? {};
+    const { slowMode, adminOnly, autoHideEnabled } = req.body ?? {};
 
     if (slowMode !== undefined && typeof slowMode !== "boolean") {
       return res.status(400).json({ message: "slowMode must be a boolean" });
@@ -623,10 +1045,23 @@ export const handleUpdateThreadSettings = async (req, res, next) => {
     if (adminOnly !== undefined && typeof adminOnly !== "boolean") {
       return res.status(400).json({ message: "adminOnly must be a boolean" });
     }
-    if (slowMode === undefined && adminOnly === undefined) {
+    if (
+      autoHideEnabled !== undefined &&
+      typeof autoHideEnabled !== "boolean"
+    ) {
       return res
         .status(400)
-        .json({ message: "slowMode or adminOnly must be a boolean" });
+        .json({ message: "autoHideEnabled must be a boolean" });
+    }
+    if (
+      slowMode === undefined &&
+      adminOnly === undefined &&
+      autoHideEnabled === undefined
+    ) {
+      return res.status(400).json({
+        message:
+          "slowMode, adminOnly or autoHideEnabled must be a boolean",
+      });
     }
 
     const admin = await User.findById(req.user?.userId)
@@ -635,6 +1070,7 @@ export const handleUpdateThreadSettings = async (req, res, next) => {
     const settings = await setThreadSettings({
       slowMode,
       adminOnly,
+      autoHideEnabled,
       updatedBy: req.user?.userId || null,
       updatedByName: admin?.nickname || null,
     });
@@ -744,7 +1180,13 @@ export const handleGetUsers = async (req, res, next) => {
 export const handleBanUser = async (req, res, next) => {
   try {
     const { userId } = req.params;
-    const { duration, reason } = req.body;
+    const {
+      duration,
+      reason,
+      removeRecentMessages,
+      removalWindow,
+      removalReason,
+    } = req.body;
 
     if (!["1d", "7d", "permanent"].includes(duration)) {
       return res.status(400).json({ message: "Duration must be '1d', '7d', or 'permanent'" });
@@ -804,7 +1246,22 @@ export const handleBanUser = async (req, res, next) => {
       console.error("[Ban] Failed to kick sockets:", kickErr.message);
     }
 
-    return res.json(updated);
+    // Best-effort cleanup. The ban is already durable; a failed removal is
+    // reported in the response but never rolls the ban back.
+    let removal = null;
+    if (removeRecentMessages === true) {
+      removal = await removeThreadMessagesSafely({
+        userId,
+        window: removalWindow,
+        reason:
+          normalizeThreadReason(removalReason || reason) || banReason,
+        adminId: req.user.userId,
+      });
+    }
+
+    const payload = updated.toObject ? updated.toObject() : { ...updated };
+    if (removal) payload.removal = removal;
+    return res.json(payload);
   } catch (err) {
     next(err);
   }

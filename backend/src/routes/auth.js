@@ -1,5 +1,5 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import {
   handleSignup,
   handleLogin,
@@ -47,6 +47,21 @@ const googleLimiter = rateLimit({
   message: { message: "Too many Google sign-in attempts, please try again later" },
 });
 
+// Reports are authenticated and infrequent. Cap them per ACCOUNT (not just per
+// IP) so one signed-in user cannot mass-file reports or spam the moderation
+// queue. The handler is mounted after authenticateToken, so `req.user` exists.
+const reportLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) =>
+    req.user?.userId
+      ? `user:${req.user.userId}`
+      : `ip:${ipKeyGenerator(req.ip)}`,
+  message: { message: "Too many reports, please try again later" },
+});
+
 router.post("/signup", signupLimiter, handleSignup);
 router.post("/login", loginLimiter, handleLogin);
 router.post("/google", googleLimiter, handleGoogleLogin);
@@ -54,7 +69,7 @@ router.post("/refresh", handleRefresh);
 router.post("/logout", handleLogout);
 router.get("/verify-email", handleVerifyEmail);
 router.post("/resend-verification", handleResendVerification);
-router.post("/report", authenticateToken, handleReport);
+router.post("/report", authenticateToken, reportLimiter, handleReport);
 router.post("/accept-terms", authenticateToken, handleAcceptTerms);
 router.patch("/avatar", authenticateToken, handleUpdateAvatar);
 router.post("/forgot-password", handleForgotPassword);

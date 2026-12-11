@@ -248,8 +248,16 @@ const MessageBubble = ({
   // users receive no content at all (placeholder only); admins receive the
   // original body plus a dimmed evidence badge.
   const isModerated = message.moderated === true;
-  const showRemovedPlaceholder = isModerated && message.adminView !== true;
-  const showRemovedOriginal = isModerated && message.adminView === true;
+  const isAutoHidden = isModerated && message.autoHidden === true;
+  const showAutoHiddenPlaceholder =
+    isAutoHidden && message.adminView !== true;
+  const showAutoHiddenOriginal = isAutoHidden && message.adminView === true;
+  const showRemovedPlaceholder =
+    isModerated && message.adminView !== true && !isAutoHidden;
+  const showRemovedOriginal =
+    isModerated && message.adminView === true && !isAutoHidden;
+  const showDimmedOriginal =
+    showRemovedOriginal || showAutoHiddenOriginal;
   const interactionsDisabled = botMode || isModerated;
 
   // Only rows created while admin-only posting was on carry this flag. It is
@@ -454,7 +462,18 @@ const MessageBubble = ({
     menuRef.current.focus({ preventScroll: true });
   }, [showActionSheet, useContextPosition, menuPoint]);
 
-  const moderationMeta = showRemovedOriginal ? (
+  const moderationMeta = showAutoHiddenOriginal ? (
+    <div className="flex flex-wrap items-center gap-1.5 px-1 mb-0.5 text-[0.58rem] text-amber-400/80">
+      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-semibold">
+        <ShieldAlert size={10} /> Auto-hidden:{" "}
+        {message.autoHiddenReportCount ?? 0}{" "}
+        {(message.autoHiddenReportCount ?? 0) === 1 ? "report" : "reports"}
+      </span>
+      {message.autoHiddenAt && (
+        <span>{new Date(message.autoHiddenAt).toLocaleString()}</span>
+      )}
+    </div>
+  ) : showRemovedOriginal ? (
     <div className="flex flex-wrap items-center gap-1.5 px-1 mb-0.5 text-[0.58rem] text-red-400/80">
       <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-semibold">
         <ShieldAlert size={10} /> Removed by moderator
@@ -476,13 +495,18 @@ const MessageBubble = ({
     </div>
   ) : null;
 
-  const renderedContent = showRemovedPlaceholder ? (
+  const renderedContent = showAutoHiddenPlaceholder ? (
+    <div className="max-w-full min-w-0 px-4 py-2.5 rounded-2xl border border-dashed border-amber-500/25 bg-amber-500/[0.04] text-amber-300/80 text-xs italic flex items-center gap-1.5">
+      <ShieldAlert size={13} className="shrink-0" />
+      Hidden pending review
+    </div>
+  ) : showRemovedPlaceholder ? (
     <div className="max-w-full min-w-0 px-4 py-2.5 rounded-2xl border border-dashed border-white/[0.12] bg-white/[0.03] text-[#6B7280] text-xs italic flex items-center gap-1.5">
       <ShieldAlert size={13} className="shrink-0" />
       Message removed by moderator
     </div>
   ) : message.type === "gif" ? (
-    <div className={showRemovedOriginal ? "opacity-60" : ""}>
+    <div className={showDimmedOriginal ? "opacity-60" : ""}>
       <GifContent gif={message.gif} />
     </div>
   ) : (
@@ -491,7 +515,7 @@ const MessageBubble = ({
         isOwn
           ? "rounded-2xl rounded-br-sm bg-emerald-500 text-white shadow-[0_2px_8px_rgba(16,185,129,0.25)]"
           : "rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/[0.07] text-[#E5E7EB]"
-      } ${showRemovedOriginal ? "opacity-60" : ""}`}
+      } ${showDimmedOriginal ? "opacity-60" : ""}`}
     >
       {message.content}
     </div>

@@ -120,6 +120,24 @@ const threadMessageSchema = new mongoose.Schema(
       ref: "User",
       default: null,
     },
+    // ── Automatic review hold ───────────────────────────────────────────────
+    // Set when enough distinct accounts report this message. Non-admin viewers
+    // receive a neutral "Hidden pending review" placeholder; admins keep the
+    // original body plus the reporter count for moderation.
+    autoHidden: {
+      type: Boolean,
+      default: false,
+    },
+    autoHiddenAt: {
+      type: Date,
+      default: null,
+    },
+    // A moderator can restore an auto-hidden message. Dismissed messages must
+    // not be hidden again automatically, even if more reports arrive.
+    autoHideDismissed: {
+      type: Boolean,
+      default: false,
+    },
     // ── Moderator removal ───────────────────────────────────────────────────
     // Kept separate from user unsend so the admin dashboard can tell who
     // removed the message. Users see a neutral placeholder; admins keep the

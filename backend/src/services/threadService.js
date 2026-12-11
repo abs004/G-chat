@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Friendship from "../models/Friendship.js";
+import Report from "../models/Report.js";
 import ThreadMessage from "../models/ThreadMessage.js";
 import ThreadSettings from "../models/ThreadSettings.js";
 import User from "../models/User.js";
@@ -41,6 +42,8 @@ export const getThreadSettings = async () => {
   return {
     slowMode: doc?.slowMode === true,
     adminOnly: doc?.adminOnly === true,
+    // Older singleton documents predate this switch; treat them as enabled.
+    autoHideEnabled: doc ? doc.autoHideEnabled !== false : true,
     updatedAt: doc?.updatedAt || null,
     updatedBy: doc?.updatedBy ? doc.updatedBy.toString() : null,
     updatedByName: doc?.updatedByName || null,
@@ -57,12 +60,16 @@ export const getThreadSettings = async () => {
 export const setThreadSettings = async ({
   slowMode,
   adminOnly,
+  autoHideEnabled,
   updatedBy = null,
   updatedByName = null,
 } = {}) => {
   const update = {};
   if (typeof slowMode === "boolean") update.slowMode = slowMode;
   if (typeof adminOnly === "boolean") update.adminOnly = adminOnly;
+  if (typeof autoHideEnabled === "boolean") {
+    update.autoHideEnabled = autoHideEnabled;
+  }
 
   if (Object.keys(update).length > 0) {
     update.updatedBy = updatedBy;
@@ -78,6 +85,7 @@ export const setThreadSettings = async ({
   return {
     slowMode: doc?.slowMode === true,
     adminOnly: doc?.adminOnly === true,
+    autoHideEnabled: doc ? doc.autoHideEnabled !== false : true,
     updatedAt: doc?.updatedAt || null,
     updatedBy: doc?.updatedBy ? doc.updatedBy.toString() : null,
     updatedByName: doc?.updatedByName || null,
@@ -397,6 +405,7 @@ export const toClientThreadMessage = (
     viewerIsAdmin = false,
     quotedRemoved = false,
     moderatorNickname = null,
+    autoHiddenReportCount = null,
     relationship = THREAD_RELATIONSHIP.NONE,
     friendshipId = null,
     relationshipExpiresAt = null,
@@ -404,7 +413,13 @@ export const toClientThreadMessage = (
 ) => {
   const type = doc.type === "gif" ? "gif" : "text";
   const author = authorIdentity || identityFromSnapshot(doc);
-  const moderated = doc.deletedByAdmin === true;
+  const moderatorRemoved = doc.deletedByAdmin === true;
+  const autoHidden = doc.autoHidden === true;
+  const autoHideDismissed = doc.autoHideDismissed === true;
+  // Both states hide the original payload from regular users. Admins keep the
+  // evidence and a badge explaining whether a moderator or the report threshold
+  // caused the hold.
+  const moderated = moderatorRemoved || autoHidden;
   const hiddenFromUser = moderated && !viewerIsAdmin;
   const mine =
     Boolean(viewerId) && doc.sender?.toString() === viewerId.toString();
@@ -466,11 +481,33 @@ export const toClientThreadMessage = (
     adminView: Boolean(viewerIsAdmin),
     deletedByUser: doc.deletedByUser === true,
     postedInAdminOnly: doc.postedInAdminOnly === true,
+    // Only present when relevant, keeping the normal message shape unchanged.
+    ...(autoHidden ? { autoHidden: true } : {}),
     ...(viewerIsAdmin
       ? {
-          removedAt: moderated ? doc.deletedByAdminAt || null : null,
-          removedBy: moderated ? moderatorNickname || null : null,
-          removedReason: moderated ? doc.deletedByAdminReason || null : null,
+          // Dismissal is moderation-only state; regular users simply see the
+          // restored message again.
+          ...(autoHideDismissed ? { autoHideDismissed: true } : {}),
+          // Moderator removal metadata stays separate from the auto-hide hold,
+          // so the dashboard can tell the two states apart.
+          ...(moderatorRemoved
+            ? {
+                removedAt: doc.deletedByAdminAt || null,
+                removedBy: moderatorNickname || null,
+                removedReason: doc.deletedByAdminReason || null,
+              }
+            : {}),
+          ...(autoHidden
+            ? {
+                autoHiddenAt: doc.autoHiddenAt || null,
+                // Admins see "Auto-hidden: N reports". The count never reaches
+                // regular users.
+                autoHiddenReportCount:
+                  autoHiddenReportCount == null
+                    ? null
+                    : Number(autoHiddenReportCount),
+              }
+            : {}),
           deletedAt: doc.deletedAt || null,
         }
       : {}),
@@ -533,7 +570,13 @@ export const getThreadHistory = async (
   // moderator placeholders are skipped because they never show a relationship.
   const relationshipSenders = [];
   for (const row of page) {
-    if (!row.sender || row.deletedByAdmin === true) continue;
+    if (
+      !row.sender ||
+      row.deletedByAdmin === true ||
+      row.autoHidden === true
+    ) {
+      continue;
+    }
     if (viewerId && row.sender.toString() === viewerId.toString()) continue;
     relationshipSenders.push(row.sender);
   }
@@ -552,13 +595,38 @@ export const getThreadHistory = async (
         .filter((id) => id && mongoose.isValidObjectId(id))
     ),
   ];
+  // Admins see \"Auto-hidden: N reports\". Count distinct reporters for the
+  // auto-hidden rows on this page in a single aggregation. Regular users never
+  // receive this metadata.
+  const autoHideCounts = new Map();
+  if (viewerIsAdmin) {
+    const autoHiddenIds = page
+      .filter((row) => row.autoHidden === true)
+      .map((row) => row._id);
+    if (autoHiddenIds.length > 0) {
+      const counts = await Report.aggregate([
+        { $match: { threadMessageId: { $in: autoHiddenIds } } },
+        {
+          $group: {
+            _id: "$threadMessageId",
+            reporters: { $addToSet: "$reporter" },
+          },
+        },
+        { $project: { count: { $size: "$reporters" } } },
+      ]);
+      for (const row of counts) {
+        autoHideCounts.set(row._id.toString(), row.count);
+      }
+    }
+  }
+
   const quotedRemovedIds = new Set();
   if (quotedIds.length > 0) {
     const quotedRows = await ThreadMessage.find({ _id: { $in: quotedIds } })
-      .select("deletedByAdmin")
+      .select("deletedByAdmin autoHidden")
       .lean();
     for (const quoted of quotedRows) {
-      if (quoted.deletedByAdmin === true) {
+      if (quoted.deletedByAdmin === true || quoted.autoHidden === true) {
         quotedRemovedIds.add(quoted._id.toString());
       }
     }
@@ -585,6 +653,9 @@ export const getThreadHistory = async (
           relationship: relationshipEntry?.relationship,
           friendshipId: relationshipEntry?.friendshipId,
           relationshipExpiresAt: relationshipEntry?.expiresAt,
+          autoHiddenReportCount: row.autoHidden
+            ? autoHideCounts.get(row._id.toString()) || 0
+            : null,
         }
       );
     }),

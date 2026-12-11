@@ -215,6 +215,7 @@ function StatCardSkeleton() {
 function ThreadSettingsCard({ authenticatedFetch }) {
   const [slowMode, setSlowMode] = useState(null);
   const [adminOnly, setAdminOnly] = useState(null);
+  const [autoHideEnabled, setAutoHideEnabled] = useState(null);
   const [updatedByName, setUpdatedByName] = useState(null);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [confirmingAdminOnly, setConfirmingAdminOnly] = useState(false);
@@ -224,6 +225,7 @@ function ThreadSettingsCard({ authenticatedFetch }) {
   const applySettings = (data) => {
     setSlowMode(data.slowMode === true);
     setAdminOnly(data.adminOnly === true);
+    setAutoHideEnabled(data.autoHideEnabled !== false);
     setUpdatedByName(data.updatedByName || null);
     setUpdatedAt(data.updatedAt || null);
   };
@@ -282,6 +284,11 @@ function ThreadSettingsCard({ authenticatedFetch }) {
     if (ok) setConfirmingAdminOnly(false);
   };
 
+  const toggleAutoHide = () => {
+    if (saving || autoHideEnabled === null) return;
+    patchSettings({ autoHideEnabled: !autoHideEnabled });
+  };
+
   const requestToggleAdminOnly = () => {
     if (saving || adminOnly === null) return;
     // Turning the lock OFF is safe and immediate. Turning it ON requires an
@@ -294,7 +301,7 @@ function ThreadSettingsCard({ authenticatedFetch }) {
   };
 
   return (
-    <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-2">
+    <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-3">
       <div className="bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
@@ -421,6 +428,61 @@ function ThreadSettingsCard({ authenticatedFetch }) {
         )}
 
         {error && <p className="text-red-400 text-xs">{error}</p>}
+      </div>
+
+      <div className="bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-rose-500/10 text-rose-400 flex items-center justify-center shrink-0">
+              <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.9 4.2A10.4 10.4 0 0112 4c5 0 9 4 10 8a11.8 11.8 0 01-2.2 4.1M6.1 6.1C3.9 7.6 2.6 9.8 2 12c1 4 5 8 10 8a10.6 10.6 0 004.1-.8" />
+              </svg>
+            </div>
+            <div className="min-w-0">
+              <p className="text-white text-sm font-semibold">Auto-hide reported messages</p>
+              <p className="text-[#6B7280] text-xs leading-relaxed mt-0.5">
+                After 3 different accounts report a message, hide it pending review.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoHideEnabled === true}
+            aria-label="Toggle Campus Thread auto-hide"
+            disabled={saving || autoHideEnabled === null}
+            onClick={toggleAutoHide}
+            className={`relative w-11 h-6 rounded-full border transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-default ${
+              autoHideEnabled
+                ? "bg-rose-500 border-rose-400"
+                : "bg-white/[0.08] border-white/[0.12]"
+            }`}
+          >
+            <span
+              className={`absolute top-[3px] left-[3px] w-[18px] h-[18px] rounded-full bg-white transition-transform ${
+                autoHideEnabled ? "translate-x-[20px]" : "translate-x-0"
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
+          <p className={`text-xs font-semibold ${autoHideEnabled ? "text-rose-400" : "text-[#9CA3AF]"}`}>
+            {autoHideEnabled === null
+              ? "Loading…"
+              : autoHideEnabled
+                ? "On — reported messages hide automatically"
+                : "Off — only moderators can hide messages"}
+          </p>
+          <p className="text-[#6B7280] text-[0.68rem] mt-1">
+            {updatedAt
+              ? updatedByName
+                ? `Last changed by ${updatedByName} · ${formatDate(updatedAt)}`
+                : `Last changed ${formatDate(updatedAt)}`
+              : "No changes recorded yet"}
+          </p>
+        </div>
       </div>
     </div>
   );
@@ -659,11 +721,12 @@ function ChatModal({ conversationId, onClose, authenticatedFetch }) {
   );
 }
 
-function ThreadReportModal({ messageId, authenticatedFetch, onClose }) {
+function ThreadReportModal({ messageId, authenticatedFetch, onClose, onRefresh }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [removeTarget, setRemoveTarget] = useState(null);
   const [removeReason, setRemoveReason] = useState("");
 
@@ -706,10 +769,36 @@ function ThreadReportModal({ messageId, authenticatedFetch, onClose }) {
       setRemoveTarget(null);
       setRemoveReason("");
       await load();
+      onRefresh?.();
     } catch (err) {
       setError(err.message);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const restoreMessage = async (targetId) => {
+    if (restoring || !targetId) return;
+    setRestoring(true);
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/thread/messages/${targetId}/restore`,
+        {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify(removeReason.trim() ? { reason: removeReason.trim() } : {}),
+        }
+      );
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.message || "Failed to restore message");
+      setRemoveTarget(null);
+      setRemoveReason("");
+      await load();
+      onRefresh?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -801,6 +890,16 @@ function ThreadReportModal({ messageId, authenticatedFetch, onClose }) {
                       Reported
                     </span>
                   )}
+                  {msg.autoHidden && (
+                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-amber-400">
+                      Auto-hidden: {msg.autoHideReportCount ?? data?.reportCount ?? 0} reports
+                    </span>
+                  )}
+                  {msg.autoHideDismissed && !msg.autoHidden && (
+                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-emerald-400">
+                      Auto-hide restored
+                    </span>
+                  )}
                   {msg.deletedByUser && (
                     <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-red-400">
                       Deleted by user
@@ -861,20 +960,31 @@ function ThreadReportModal({ messageId, authenticatedFetch, onClose }) {
                 </div>
               )}
 
-              <div className="flex items-center gap-2 justify-between">
+              <div className="flex items-center gap-2 justify-between flex-wrap">
                 <span className="text-[0.6rem] text-[#374151]">{formatDate(msg.createdAt)}</span>
-                {!msg.deletedByAdmin && (
-                  <button
-                    onClick={() => {
-                      setRemoveTarget(String(msg._id));
-                      setRemoveReason("");
-                    }}
-                    disabled={deleting}
-                    className="text-[0.65rem] font-semibold px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 cursor-pointer transition-all disabled:opacity-50"
-                  >
-                    Remove message
-                  </button>
-                )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {msg.autoHidden && (
+                    <button
+                      onClick={() => restoreMessage(String(msg._id))}
+                      disabled={restoring || deleting}
+                      className="text-[0.65rem] font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20 cursor-pointer transition-all disabled:opacity-50"
+                    >
+                      {restoring ? "Restoring…" : "Restore"}
+                    </button>
+                  )}
+                  {!msg.deletedByAdmin && (
+                    <button
+                      onClick={() => {
+                        setRemoveTarget(String(msg._id));
+                        setRemoveReason("");
+                      }}
+                      disabled={deleting || restoring}
+                      className="text-[0.65rem] font-semibold px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 cursor-pointer transition-all disabled:opacity-50"
+                    >
+                      Confirm removal
+                    </button>
+                  )}
+                </div>
               </div>
 
               {removeTarget === String(msg._id) && (
@@ -917,6 +1027,171 @@ function ThreadReportModal({ messageId, authenticatedFetch, onClose }) {
 }
 
 
+// Manual bulk cleanup from a report card. Always shows a dry-run count before
+// the moderator can confirm, and defaults to the last 24 hours.
+function BulkRemoveModal({ user, authenticatedFetch, onClose, onRemoved }) {
+  const [removalWindow, setRemovalWindow] = useState("24h");
+  const [reason, setReason] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!authenticatedFetch || !user?._id) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLoadingPreview(true);
+      setError("");
+      try {
+        const res = await authenticatedFetch(
+          `${API_BASE_URL}/admin/users/${user._id}/thread-messages/remove`,
+          {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify({ window: removalWindow, dryRun: true }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || "Failed to count messages");
+        if (!cancelled) setPreview(data);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setLoadingPreview(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [removalWindow, authenticatedFetch, user?._id]);
+
+  const confirm = async () => {
+    if (removing || !authenticatedFetch || !user?._id) return;
+    setRemoving(true);
+    setError("");
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/users/${user._id}/thread-messages/remove`,
+        {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            window: removalWindow,
+            reason: reason.trim() || undefined,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Failed to remove messages");
+      onRemoved?.(data);
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div
+        className="bg-[#111418] border border-white/[0.08] rounded-2xl p-6 max-w-md w-full flex flex-col gap-4 shadow-2xl"
+        style={{ fontFamily: "'Sora', sans-serif" }}
+      >
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-white font-semibold text-base">Remove recent messages</h3>
+            <p className="text-[#6B7280] text-xs mt-0.5 truncate max-w-[280px]">
+              {user.email}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            disabled={removing}
+            className="text-[#6B7280] hover:text-white p-1.5 rounded-lg hover:bg-white/[0.05] border-none bg-transparent cursor-pointer disabled:opacity-50"
+          >
+            <svg fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="w-4 h-4">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        {error && (
+          <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-xl px-3.5 py-2.5">
+            {error}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          <label className="text-[0.65rem] font-semibold text-[#9CA3AF] uppercase tracking-wider">
+            Window
+          </label>
+          <select
+            value={removalWindow}
+            onChange={(e) => setRemovalWindow(e.target.value)}
+            disabled={removing}
+            className="w-full px-3 py-2 text-xs text-white bg-white/[0.04] border border-white/[0.08] rounded-lg outline-none focus:border-red-500/40 disabled:opacity-50"
+          >
+            <option value="1h">Last 1 hour</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="72h">Last 72 hours</option>
+            <option value="all">All remaining messages</option>
+          </select>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label className="text-[0.65rem] font-semibold text-[#9CA3AF] uppercase tracking-wider">
+            Reason (optional)
+          </label>
+          <input
+            type="text"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={200}
+            disabled={removing}
+            placeholder="Visible to moderators in the report card"
+            className="w-full px-3 py-2 text-xs text-white bg-white/[0.04] border border-white/[0.08] rounded-lg outline-none placeholder-[#4B5563] focus:border-red-500/40 disabled:opacity-50"
+          />
+        </div>
+
+        <div className="rounded-xl border border-red-500/20 bg-red-500/[0.04] px-3.5 py-2.5 text-xs text-[#D1D5DB]">
+          {loadingPreview
+            ? "Counting messages…"
+            : preview
+              ? preview.matchedCount === 0
+                ? "No Campus Thread messages match this window."
+                : `${preview.removeCount} message${preview.removeCount === 1 ? "" : "s"} will be removed${
+                    preview.capped ? ` (capped at ${preview.cap})` : ""
+                  }.`
+              : "Calculating…"}
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5 pt-1 border-t border-white/[0.06]">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={removing}
+            className="text-xs font-semibold px-4 py-2 rounded-xl text-[#9CA3AF] hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer border-none bg-transparent disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={confirm}
+            disabled={removing || loadingPreview || preview?.removeCount === 0}
+            className="text-xs font-semibold px-4 py-2 rounded-xl bg-red-500/20 border border-red-500/30 text-red-400 hover:bg-red-500/30 transition-all cursor-pointer disabled:opacity-50"
+          >
+            {removing ? "Removing…" : "Confirm removal"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ReportCard({ report, onRefresh, authenticatedFetch }) {
   const [chatOpen, setChatOpen] = useState(false);
   const [threadOpen, setThreadOpen] = useState(false);
@@ -924,6 +1199,7 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [banModalOpen, setBanModalOpen] = useState(false);
   const [banDuration, setBanDuration] = useState("1d");
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   const isPending = report.status === "pending";
 
@@ -948,7 +1224,7 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
     }
   };
 
-  const banUser = async (duration, reason) => {
+  const banUser = async (duration, reason, removalOptions) => {
     setLoadingAction(`ban-${duration}`);
     try {
       const reportedId = report.reported?._id ?? report.reported;
@@ -957,7 +1233,17 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
         {
           method: "PATCH",
           headers: authHeaders(),
-          body: JSON.stringify({ duration, reason }),
+          body: JSON.stringify({
+            duration,
+            reason,
+            ...(removalOptions
+              ? {
+                  removeRecentMessages: true,
+                  removalWindow: removalOptions.window,
+                  removalReason: reason,
+                }
+              : {}),
+          }),
         }
       );
       if (!res.ok) {
@@ -1039,6 +1325,24 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
                 {report.threadPreview || "Message unavailable"}
               </p>
             )}
+            {report.threadReportCount > 0 && (
+              <p className="text-[0.65rem] text-[#6B7280] mt-0.5">
+                {report.threadReportCount} distinct{" "}
+                {report.threadReportCount === 1 ? "report" : "reports"}
+              </p>
+            )}
+            {report.threadAutoHidden && !report.threadDeletedByAdmin && (
+              <span className="self-start mt-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-amber-400">
+                Auto-hidden pending review
+              </span>
+            )}
+            {report.threadAutoHideDismissed &&
+              !report.threadAutoHidden &&
+              !report.threadDeletedByAdmin && (
+                <span className="self-start mt-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-emerald-400">
+                  Auto-hide restored
+                </span>
+              )}
             {report.threadDeletedByUser && (
               <span className="self-start mt-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-red-400">
                 Deleted by user
@@ -1052,6 +1356,11 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
             {report.actionTaken === "thread_message_removed" && (
               <span className="self-start mt-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-emerald-400">
                 Action taken: message removed
+              </span>
+            )}
+            {report.actionTaken === "thread_auto_hide_dismissed" && (
+              <span className="self-start mt-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[0.6rem] font-semibold text-emerald-400">
+                Action taken: auto-hide restored
               </span>
             )}
             {report.threadRemovedReason && (
@@ -1117,6 +1426,15 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
               </svg>
               View Thread Context
+            </button>
+            <button
+              onClick={() => setBulkOpen(true)}
+              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 cursor-pointer transition-all"
+            >
+              <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-3.5 h-3.5">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+              Remove recent messages
             </button>
           </div>
         )}
@@ -1232,6 +1550,7 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
         <ThreadReportModal
           messageId={report.threadMessageId}
           onClose={() => setThreadOpen(false)}
+          onRefresh={onRefresh}
           authenticatedFetch={authenticatedFetch}
         />
       )}
@@ -1246,11 +1565,24 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
           initialDuration={banDuration}
           defaultReason={`Reported for ${report.reason}`}
           isLoading={!!loadingAction}
+          authenticatedFetch={authenticatedFetch}
           onClose={() => setBanModalOpen(false)}
-          onConfirm={async (duration, reason) => {
-            await banUser(duration, reason);
+          onConfirm={async (duration, reason, removalOptions) => {
+            await banUser(duration, reason, removalOptions);
             setBanModalOpen(false);
           }}
+        />
+      )}
+
+      {bulkOpen && (
+        <BulkRemoveModal
+          user={{
+            _id: report.reported?._id ?? report.reported,
+            email: report.reported?.email ?? "Reported user",
+          }}
+          authenticatedFetch={authenticatedFetch}
+          onClose={() => setBulkOpen(false)}
+          onRemoved={() => onRefresh?.()}
         />
       )}
     </>
@@ -1411,10 +1743,23 @@ function UserReportsModal({ userId, authenticatedFetch, onClose }) {
 }
 
 // Modal: specify ban duration and reason
-function BanModal({ user, initialDuration = "1d", defaultReason = "", isLoading, onClose, onConfirm }) {
+function BanModal({
+  user,
+  initialDuration = "1d",
+  defaultReason = "",
+  isLoading,
+  onClose,
+  onConfirm,
+  authenticatedFetch,
+}) {
   const [duration, setDuration] = useState(initialDuration);
   const [reason, setReason] = useState(defaultReason);
   const [error, setError] = useState("");
+  const [removeRecentMessages, setRemoveRecentMessages] = useState(false);
+  const [removalWindow, setRemovalWindow] = useState("24h");
+  const [removalPreview, setRemovalPreview] = useState(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState("");
 
   const PRESET_REASONS = [
     "Violation of community guidelines",
@@ -1424,11 +1769,52 @@ function BanModal({ user, initialDuration = "1d", defaultReason = "", isLoading,
     "Impersonation",
   ];
 
+  // Dry-run count only. Nothing is removed until the ban is confirmed.
+  useEffect(() => {
+    if (!removeRecentMessages || !authenticatedFetch || !user?._id) {
+      setRemovalPreview(null);
+      setPreviewError("");
+      return undefined;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setPreviewing(true);
+      setPreviewError("");
+      try {
+        const res = await authenticatedFetch(
+          `${API_BASE_URL}/admin/users/${user._id}/thread-messages/remove`,
+          {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify({ window: removalWindow, dryRun: true }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || "Failed to count messages");
+        if (!cancelled) setRemovalPreview(data);
+      } catch (err) {
+        if (!cancelled) setPreviewError(err.message);
+      } finally {
+        if (!cancelled) setPreviewing(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [removeRecentMessages, removalWindow, authenticatedFetch, user?._id]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
     try {
-      await onConfirm(duration, reason.trim() || undefined);
+      await onConfirm(
+        duration,
+        reason.trim() || undefined,
+        removeRecentMessages ? { window: removalWindow } : null
+      );
     } catch (err) {
       setError(err.message || "Failed to ban user");
     }
@@ -1528,6 +1914,61 @@ function BanModal({ user, initialDuration = "1d", defaultReason = "", isLoading,
             This reason will be displayed to the user when they attempt to log in.
           </p>
 
+          {/* Optional Campus Thread cleanup. Unchecked by default. */}
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3 flex flex-col gap-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={removeRecentMessages}
+                onChange={(e) => setRemoveRecentMessages(e.target.checked)}
+                disabled={isLoading}
+                className="mt-0.5 accent-red-500"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-xs font-semibold text-[#D1D5DB]">
+                  Also remove this user&apos;s recent Campus Thread messages
+                </span>
+                <span className="text-[0.65rem] text-[#6B7280] leading-relaxed">
+                  Removes up to 500 messages. The ban still applies if cleanup fails.
+                </span>
+              </span>
+            </label>
+
+            {removeRecentMessages && (
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[0.65rem] font-semibold text-[#9CA3AF] uppercase tracking-wider">
+                  Remove messages from
+                </label>
+                <select
+                  value={removalWindow}
+                  onChange={(e) => setRemovalWindow(e.target.value)}
+                  disabled={isLoading}
+                  className="w-full px-3 py-2 text-xs text-white bg-white/[0.04] border border-white/[0.08] rounded-lg outline-none focus:border-red-500/40 disabled:opacity-50"
+                >
+                  <option value="1h">Last 1 hour</option>
+                  <option value="24h">Last 24 hours</option>
+                  <option value="72h">Last 72 hours</option>
+                  <option value="all">All remaining messages</option>
+                </select>
+                <p className="text-[0.65rem] text-[#6B7280]">
+                  {previewing
+                    ? "Counting messages…"
+                    : previewError
+                      ? previewError
+                      : removalPreview
+                        ? removalPreview.matchedCount === 0
+                          ? "No thread messages match this window."
+                          : `${removalPreview.removeCount} message${removalPreview.removeCount === 1 ? "" : "s"} will be removed${
+                              removalPreview.capped
+                                ? ` (capped at ${removalPreview.cap})`
+                                : ""
+                            }.`
+                        : "Select a window to preview the count."}
+                </p>
+              </div>
+            )}
+          </div>
+
           {/* Action buttons */}
           <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/[0.06]">
             <button
@@ -1595,7 +2036,7 @@ function BanHistoryModal({ user, onClose }) {
   );
 }
 
-function BanActions({ user, currentUserId, onAction, loadingId }) {
+function BanActions({ user, currentUserId, onAction, loadingId, authenticatedFetch }) {
   const [open, setOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedDuration, setSelectedDuration] = useState("1d");
@@ -1671,9 +2112,10 @@ function BanActions({ user, currentUserId, onAction, loadingId }) {
           user={user}
           initialDuration={selectedDuration}
           isLoading={isLoading}
+          authenticatedFetch={authenticatedFetch}
           onClose={() => setModalOpen(false)}
-          onConfirm={async (duration, reason) => {
-            await onAction(user._id, "ban", duration, reason);
+          onConfirm={async (duration, reason, removalOptions) => {
+            await onAction(user._id, "ban", duration, reason, removalOptions);
             setModalOpen(false);
           }}
         />
@@ -1682,9 +2124,227 @@ function BanActions({ user, currentUserId, onAction, loadingId }) {
   );
 }
 
+// Mute a user in Campus Thread, with the same optional recent-message cleanup
+// offered by the account-ban dialog.
+function ThreadMuteModal({
+  user,
+  authenticatedFetch,
+  isLoading,
+  onClose,
+  onConfirm,
+}) {
+  const [duration, setDuration] = useState("24h");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [removeRecentMessages, setRemoveRecentMessages] = useState(false);
+  const [removalWindow, setRemovalWindow] = useState("24h");
+  const [removalPreview, setRemovalPreview] = useState(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState("");
+
+  const durations = [
+    { label: "15 min", value: "15m" },
+    { label: "1 hour", value: "1h" },
+    { label: "24 hours", value: "24h" },
+    { label: "7 days", value: "7d" },
+  ];
+
+  useEffect(() => {
+    if (!removeRecentMessages || !authenticatedFetch || !user?._id) {
+      setRemovalPreview(null);
+      setPreviewError("");
+      return undefined;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setPreviewing(true);
+      setPreviewError("");
+      try {
+        const res = await authenticatedFetch(
+          `${API_BASE_URL}/admin/users/${user._id}/thread-messages/remove`,
+          {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify({ window: removalWindow, dryRun: true }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || "Failed to count messages");
+        if (!cancelled) setRemovalPreview(data);
+      } catch (err) {
+        if (!cancelled) setPreviewError(err.message);
+      } finally {
+        if (!cancelled) setPreviewing(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [removeRecentMessages, removalWindow, authenticatedFetch, user?._id]);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    try {
+      await onConfirm(
+        duration,
+        reason.trim() || undefined,
+        removeRecentMessages ? { window: removalWindow } : null
+      );
+    } catch (err) {
+      setError(err.message || "Failed to mute user");
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div
+        className="bg-[#111418] border border-white/[0.08] rounded-2xl p-6 max-w-md w-full flex flex-col gap-5 shadow-2xl"
+        style={{ fontFamily: "'Sora', sans-serif" }}
+      >
+        <div className="flex items-center justify-between shrink-0">
+          <div>
+            <h3 className="text-white font-semibold text-base">Mute in Campus Thread</h3>
+            <p className="text-[#6B7280] text-xs mt-0.5 truncate max-w-[280px]">
+              {user.email}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            disabled={isLoading}
+            className="text-[#6B7280] hover:text-white p-1.5 rounded-lg hover:bg-white/[0.05] border-none bg-transparent cursor-pointer transition-colors disabled:opacity-50"
+          >
+            <svg fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="w-4 h-4">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        {error && (
+          <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs rounded-xl px-3.5 py-2.5">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-[#9CA3AF] uppercase tracking-wider">
+              Duration
+            </label>
+            <div className="grid grid-cols-4 gap-2">
+              {durations.map(({ label, value }) => (
+                <button
+                  type="button"
+                  key={value}
+                  onClick={() => setDuration(value)}
+                  className={`text-xs font-semibold py-2 px-1 rounded-xl border transition-all cursor-pointer ${
+                    duration === value
+                      ? "bg-amber-500/20 border-amber-500/50 text-amber-400"
+                      : "bg-white/[0.03] border-white/[0.07] text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-[#9CA3AF] uppercase tracking-wider">
+              Note (optional)
+            </label>
+            <input
+              type="text"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Shown to moderators only"
+              maxLength={200}
+              disabled={isLoading}
+              className="w-full px-3.5 py-2.5 text-xs text-white bg-white/[0.04] border border-white/[0.08] rounded-xl outline-none transition-all placeholder-[#4B5563] focus:border-amber-500 focus:bg-white/[0.06] disabled:opacity-50"
+            />
+          </div>
+
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3 flex flex-col gap-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={removeRecentMessages}
+                onChange={(e) => setRemoveRecentMessages(e.target.checked)}
+                disabled={isLoading}
+                className="mt-0.5 accent-red-500"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-xs font-semibold text-[#D1D5DB]">
+                  Also remove this user&apos;s recent Campus Thread messages
+                </span>
+                <span className="text-[0.65rem] text-[#6B7280] leading-relaxed">
+                  Removes up to 500 messages. The mute still applies if cleanup fails.
+                </span>
+              </span>
+            </label>
+
+            {removeRecentMessages && (
+              <div className="flex flex-col gap-1.5">
+                <select
+                  value={removalWindow}
+                  onChange={(e) => setRemovalWindow(e.target.value)}
+                  disabled={isLoading}
+                  className="w-full px-3 py-2 text-xs text-white bg-white/[0.04] border border-white/[0.08] rounded-lg outline-none focus:border-red-500/40 disabled:opacity-50"
+                >
+                  <option value="1h">Last 1 hour</option>
+                  <option value="24h">Last 24 hours</option>
+                  <option value="72h">Last 72 hours</option>
+                  <option value="all">All remaining messages</option>
+                </select>
+                <p className="text-[0.65rem] text-[#6B7280]">
+                  {previewing
+                    ? "Counting messages…"
+                    : previewError
+                      ? previewError
+                      : removalPreview
+                        ? removalPreview.matchedCount === 0
+                          ? "No thread messages match this window."
+                          : `${removalPreview.removeCount} message${removalPreview.removeCount === 1 ? "" : "s"} will be removed${
+                              removalPreview.capped
+                                ? ` (capped at ${removalPreview.cap})`
+                                : ""
+                            }.`
+                        : "Select a window to preview the count."}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/[0.06]">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isLoading}
+              className="text-xs font-semibold px-4 py-2 rounded-xl text-[#9CA3AF] hover:text-white hover:bg-white/[0.05] transition-colors cursor-pointer border-none bg-transparent disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="text-xs font-semibold px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-500/30 text-amber-400 hover:bg-amber-500/30 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+            >
+              {isLoading ? "Muting…" : "Confirm Mute"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 // Campus Thread per-user restrictions. Shown next to the normal ban menu so
 // moderators can mute someone without banning the whole account.
-function ThreadActions({ user, onAction, loadingId }) {
+function ThreadActions({ user, onAction, loadingId, authenticatedFetch }) {
+  const [muteOpen, setMuteOpen] = useState(false);
   const isLoading = loadingId === user._id;
   const isMuted =
     user.threadMutedUntil && new Date(user.threadMutedUntil).getTime() > Date.now();
@@ -1692,46 +2352,67 @@ function ThreadActions({ user, onAction, loadingId }) {
   if (user.isAdmin) return null;
 
   return (
-    <div className="flex items-center gap-1.5 flex-wrap mt-1">
-      <button
-        type="button"
-        disabled={isLoading}
-        onClick={() => {
-          onAction(
-            user._id,
-            user.threadBanned ? "thread-unban" : "thread-ban"
-          ).catch(() => {});
-        }}
-        className={`text-[0.62rem] font-semibold px-2 py-1 rounded-lg border cursor-pointer transition-all disabled:opacity-50 ${
-          user.threadBanned
-            ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20"
-            : "bg-white/[0.03] border-white/[0.07] text-[#9CA3AF] hover:text-red-400 hover:border-red-500/20"
-        }`}
-      >
-        {isLoading ? "…" : user.threadBanned ? "Thread unban" : "Thread ban"}
-      </button>
-
-      {!user.threadBanned && (
+    <>
+      <div className="flex items-center gap-1.5 flex-wrap mt-1">
         <button
           type="button"
           disabled={isLoading}
           onClick={() => {
             onAction(
               user._id,
-              isMuted ? "thread-unmute" : "thread-mute",
-              "24h"
+              user.threadBanned ? "thread-unban" : "thread-ban"
             ).catch(() => {});
           }}
           className={`text-[0.62rem] font-semibold px-2 py-1 rounded-lg border cursor-pointer transition-all disabled:opacity-50 ${
-            isMuted
+            user.threadBanned
               ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20"
-              : "bg-white/[0.03] border-white/[0.07] text-[#9CA3AF] hover:text-amber-400 hover:border-amber-500/20"
+              : "bg-white/[0.03] border-white/[0.07] text-[#9CA3AF] hover:text-red-400 hover:border-red-500/20"
           }`}
         >
-          {isMuted ? "Unmute" : "Mute 24h"}
+          {isLoading ? "…" : user.threadBanned ? "Thread unban" : "Thread ban"}
         </button>
+
+        {!user.threadBanned && (
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={() => {
+              if (isMuted) {
+                onAction(user._id, "thread-unmute").catch(() => {});
+              } else {
+                setMuteOpen(true);
+              }
+            }}
+            className={`text-[0.62rem] font-semibold px-2 py-1 rounded-lg border cursor-pointer transition-all disabled:opacity-50 ${
+              isMuted
+                ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20"
+                : "bg-white/[0.03] border-white/[0.07] text-[#9CA3AF] hover:text-amber-400 hover:border-amber-500/20"
+            }`}
+          >
+            {isMuted ? "Unmute" : "Mute"}
+          </button>
+        )}
+      </div>
+
+      {muteOpen && (
+        <ThreadMuteModal
+          user={user}
+          authenticatedFetch={authenticatedFetch}
+          isLoading={isLoading}
+          onClose={() => setMuteOpen(false)}
+          onConfirm={async (duration, reason, removalOptions) => {
+            await onAction(
+              user._id,
+              "thread-mute",
+              duration,
+              reason,
+              removalOptions
+            );
+            setMuteOpen(false);
+          }}
+        />
       )}
-    </div>
+    </>
   );
 }
 
@@ -1880,9 +2561,20 @@ function UserCard({ user, currentUserId, onAction, loadingId, authenticatedFetch
 
         <div className="flex items-center justify-between gap-2">
           <UserStatusBadge user={user} />
-          <BanActions user={user} currentUserId={currentUserId} onAction={onAction} loadingId={loadingId} />
+          <BanActions
+            user={user}
+            currentUserId={currentUserId}
+            onAction={onAction}
+            loadingId={loadingId}
+            authenticatedFetch={authenticatedFetch}
+          />
         </div>
-        <ThreadActions user={user} onAction={onAction} loadingId={loadingId} />
+        <ThreadActions
+          user={user}
+          onAction={onAction}
+          loadingId={loadingId}
+          authenticatedFetch={authenticatedFetch}
+        />
       </div>
 
       {reportsOpen && <UserReportsModal userId={user._id} authenticatedFetch={authenticatedFetch} onClose={() => setReportsOpen(false)} />}
@@ -1926,24 +2618,42 @@ function UsersTab({ authenticatedFetch }) {
     return () => clearTimeout(t);
   }, [search, fetchUsers]);
 
-  const handleAction = async (userId, action, duration, reason) => {
+  const handleAction = async (userId, action, duration, reason, removalOptions) => {
     setLoadingId(userId);
     try {
       let url;
       let body;
+      const removalFields = removalOptions
+        ? {
+            removeRecentMessages: true,
+            removalWindow: removalOptions.window,
+            removalReason: reason,
+          }
+        : {};
 
       if (action === "thread-ban" || action === "thread-unban") {
         url = `${API_BASE_URL}/admin/users/${userId}/thread-ban`;
-        body = JSON.stringify({ banned: action === "thread-ban" });
+        body = JSON.stringify({
+          banned: action === "thread-ban",
+          ...removalFields,
+        });
       } else if (action === "thread-mute") {
         url = `${API_BASE_URL}/admin/users/${userId}/thread-mute`;
-        body = JSON.stringify({ muted: true, duration: duration || "24h" });
+        body = JSON.stringify({
+          muted: true,
+          duration: duration || "24h",
+          reason,
+          ...removalFields,
+        });
       } else if (action === "thread-unmute") {
         url = `${API_BASE_URL}/admin/users/${userId}/thread-mute`;
         body = JSON.stringify({ muted: false });
       } else {
         url = `${API_BASE_URL}/admin/users/${userId}/${action}`;
-        body = action === "ban" ? JSON.stringify({ duration, reason }) : undefined;
+        body =
+          action === "ban"
+            ? JSON.stringify({ duration, reason, ...removalFields })
+            : undefined;
       }
 
       const res = await authenticatedFetch(url, {
@@ -2063,8 +2773,19 @@ function UsersTab({ authenticatedFetch }) {
                     <BanHistoryCell user={user} />
                   </td>
                   <td className="px-4 py-3.5">
-                    <BanActions user={user} currentUserId={currentUserId} onAction={handleAction} loadingId={loadingId} />
-                    <ThreadActions user={user} onAction={handleAction} loadingId={loadingId} />
+                    <BanActions
+                      user={user}
+                      currentUserId={currentUserId}
+                      onAction={handleAction}
+                      loadingId={loadingId}
+                      authenticatedFetch={authenticatedFetch}
+                    />
+                    <ThreadActions
+                      user={user}
+                      onAction={handleAction}
+                      loadingId={loadingId}
+                      authenticatedFetch={authenticatedFetch}
+                    />
                   </td>
                 </tr>
               ))}
