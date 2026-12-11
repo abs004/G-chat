@@ -2,11 +2,27 @@ import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Friendship from "../models/Friendship.js";
+import ThreadMessage from "../models/ThreadMessage.js";
 import User from "../models/User.js";
 import { checkBanStatus } from "../utils/banCheck.js";
 import { emitToUser, getUserSockets, isOnline } from "./presence.js";
 import { removeUserFromQueue } from "./matchHandler.js";
 import { sendFriendInvitePush } from "../controllers/pushController.js";
+import { getThreadPreview } from "../services/threadService.js";
+import {
+  THREAD_FRIEND_REQUEST_TTL_MS,
+  THREAD_PENDING_REQUEST_LIMIT,
+  THREAD_REQUEST_DAILY_LIMIT,
+} from "../config/thread.js";
+import {
+  clearThreadDecline,
+  findThreadDeclineBlock,
+  recordThreadDecline,
+} from "../services/threadDeclineService.js";
+import {
+  emitThreadFriendRequestClosed,
+  emitThreadFriendRequestReceived,
+} from "../services/threadFriendRequestLive.js";
 
 const MAX_FRIENDS = 50;
 const MAX_REQUESTS_PER_HOUR = 10;
@@ -16,6 +32,16 @@ const MAX_INVITES_PER_HOUR = 20;
 const INVITE_TTL_MS = 30 * 1000;
 const OFFLINE_INVITE_TTL_MS = 2 * 60 * 1000;
 const FRIEND_UNREACHABLE_MESSAGE = "Couldn't reach this friend right now";
+
+// ── Campus Thread friend-request protections ─────────────────────────────────
+// Thread requests are capped separately from direct-chat requests so one
+// surface cannot exhaust the other's budget. Both caps are DB-backed counts
+// over Friendship documents with origin "thread"; they survive restarts.
+const startOfUtcDay = () => {
+  const now = new Date();
+  now.setUTCHours(0, 0, 0, 0);
+  return now;
+};
 
 /**
  * In-memory rate limit: Map<userId, timestamps[]> of friend requests sent in
@@ -307,6 +333,19 @@ const acceptFriendship = async (friendship, io) => {
 
   if (!accepted) return null;
 
+  // A completed relationship supersedes any directional strike memory, so a
+  // later re-request after unfriending is not pre-blocked by an old decline.
+  if (accepted.origin === "thread") {
+    const recipient =
+      accepted.requestedBy.toString() === accepted.userA.toString()
+        ? accepted.userB
+        : accepted.userA;
+    await clearThreadDecline(accepted.requestedBy, recipient);
+    // The pending request no longer exists, so every thread popup for the
+    // recipient (including other tabs/devices) must close.
+    await emitThreadFriendRequestClosed(io, recipient, accepted._id);
+  }
+
   await emitAccepted(io, accepted);
   return accepted;
 };
@@ -439,6 +478,234 @@ const registerFriendHandlers = (socket, io) => {
     }
   });
 
+  // ── send-friend-request-from-thread ──────────────────────────────────────
+  // Payload: { messageId } only. The server resolves the sender from the
+  // thread message, so the client never learns or supplies an account id.
+  //
+  // Protections:
+  //   - recipient opt-out setting;
+  //   - existing friendship / mutual-request auto-accept;
+  //   - global ban check on the recipient;
+  //   - daily outgoing cap (5) and pending-per-sender cap (5), both counted
+  //     from Friendship rows so they survive restarts;
+  //   - friend-list limit on both sides;
+  //   - 72-hour pending TTL and directional decline strikes (the first decline
+  //     does not block; a second decline within the strike window blocks for
+  //     5 days);
+  //   - no push notification is sent for thread-originated requests.
+  socket.on("send-friend-request-from-thread", async ({ messageId } = {}, ack) => {
+    const respond = typeof ack === "function" ? ack : () => {};
+    const failThread = (message, code = "GENERIC", extra = {}) => {
+      fail(socket, message, code);
+      respond({ ok: false, code, message, ...extra });
+    };
+
+    try {
+      const me = socket.userId;
+
+      if (!(await ensureNickname(socket))) {
+        respond({ ok: false, code: "GENERIC" });
+        return;
+      }
+
+      if (typeof messageId !== "string" || !mongoose.isValidObjectId(messageId)) {
+        return failThread("Message not found", "NOT_FOUND");
+      }
+
+      // Deliberately no createdAt window filter: a request may be sent after
+      // the public 72-hour window, as long as the message row still exists.
+      const threadMessage = await ThreadMessage.findById(messageId)
+        .select(
+          "sender nickname avatarSeed avatarOptions handle content deletedByUser deletedByAdmin autoHidden"
+        )
+        .lean();
+
+      if (
+        !threadMessage ||
+        threadMessage.deletedByUser ||
+        threadMessage.deletedByAdmin ||
+        threadMessage.autoHidden
+      ) {
+        return failThread("Message not found", "NOT_FOUND");
+      }
+
+      const partnerId = threadMessage.sender.toString();
+      if (partnerId === me) {
+        return failThread("You can't send a friend request to yourself", "SELF");
+      }
+
+      const { banned } = await checkBanStatus(partnerId);
+      if (banned) {
+        return failThread(
+          "This user is currently unavailable",
+          "PARTNER_UNAVAILABLE"
+        );
+      }
+
+      const partner = await User.findById(partnerId)
+        .select("threadFriendRequestsOptOut")
+        .lean();
+      if (partner?.threadFriendRequestsOptOut === true) {
+        return failThread(
+          "This person isn't accepting friend requests from the thread.",
+          "THREAD_REQUESTS_OPTED_OUT"
+        );
+      }
+
+      // Only needed for legacy thread messages created before nickname
+      // snapshots existed.
+      const senderProfile = await User.findById(me)
+        .select("nickname avatarSeed avatarOptions")
+        .lean();
+
+      const pair = buildPair(me, partnerId);
+      const existing = await Friendship.findOne({ pairKey: pair.pairKey });
+
+      if (existing?.status === "accepted") {
+        return failThread("You are already friends", "ALREADY_FRIENDS");
+      }
+
+      if (existing?.status === "pending") {
+        // The other side already asked — treat this as a mutual request.
+        if (existing.requestedBy.toString() !== me) {
+          const accepted = await acceptFriendship(existing, io);
+          if (!accepted) {
+            return failThread("Request already sent", "REQUEST_ALREADY_SENT");
+          }
+          respond({ ok: true, accepted: true, friendshipId: existing._id });
+          return;
+        }
+        // Not a failure from the user's point of view: the card must show
+        // "Request sent" + Cancel. Include the opaque request id so the client
+        // can offer Cancel without another round-trip.
+        return failThread("Request already sent", "REQUEST_ALREADY_SENT", {
+          friendshipId: existing._id,
+        });
+      }
+
+      // A second decline inside the strike window silently blocks new requests
+      // for five days. A first strike (or an ended block) does not block. The
+      // rejection is byte-for-byte identical to the opt-out one so the sender
+      // cannot tell a block from an opt-out, or learn the strike count/date.
+      const blocked = await findThreadDeclineBlock(me, partnerId);
+      if (blocked) {
+        return failThread(
+          "This person isn't accepting friend requests from the thread.",
+          "THREAD_REQUESTS_OPTED_OUT"
+        );
+      }
+
+      // The checks above return before any friendship row is created, so a
+      // blocked attempt never consumes the daily or pending thread-request
+      // quota (both are counted from Friendship rows).
+
+      const [
+        myFriendCount,
+        partnerFriendCount,
+        pendingMine,
+        sentToday,
+      ] = await Promise.all([
+        countAcceptedFriends(me),
+        countAcceptedFriends(partnerId),
+        Friendship.countDocuments({
+          requestedBy: me,
+          status: "pending",
+          origin: "thread",
+        }),
+        // DB-backed so it survives restarts, unlike the previous in-memory
+        // counter. UTC midnight bounds the "day".
+        Friendship.countDocuments({
+          requestedBy: me,
+          origin: "thread",
+          createdAt: { $gte: startOfUtcDay() },
+        }),
+      ]);
+
+      if (myFriendCount >= MAX_FRIENDS || partnerFriendCount >= MAX_FRIENDS) {
+        return failThread("Friend limit reached", "FRIEND_LIMIT");
+      }
+
+      if (pendingMine >= THREAD_PENDING_REQUEST_LIMIT) {
+        return failThread(
+          "You already have too many pending thread friend requests.",
+          "THREAD_PENDING_LIMIT"
+        );
+      }
+
+      if (sentToday >= THREAD_REQUEST_DAILY_LIMIT) {
+        return failThread(
+          "Too many thread friend requests today. Please try again later.",
+          "RATE_LIMITED"
+        );
+      }
+
+      const friendship = new Friendship({
+        userA: pair.userA,
+        userB: pair.userB,
+        pairKey: pair.pairKey,
+        status: "pending",
+        requestedBy: me,
+        origin: "thread",
+        threadMessageId: threadMessage._id,
+        // Snapshot the public thread identity the recipient already saw.
+        // Falls back to the sender's current profile for legacy rows.
+        threadNickname:
+          threadMessage.nickname || threadMessage.handle || senderProfile?.nickname || null,
+        threadAvatarSeed:
+          threadMessage.avatarSeed || senderProfile?.avatarSeed || "default",
+        threadAvatarOptions:
+          threadMessage.avatarOptions ||
+          senderProfile?.avatarOptions ||
+          null,
+        // Moderation-only context. The recipient card never receives this;
+        // GET /friends/thread-requests deliberately omits it.
+        threadPreview: getThreadPreview(threadMessage, 80),
+        pendingExpiresAt: new Date(Date.now() + THREAD_FRIEND_REQUEST_TTL_MS),
+      });
+
+      await friendship.save();
+
+      socket.emit("friend-request-sent", { friendshipId: friendship._id });
+      // Recipient's live tabs get the badge/event only; no push is sent.
+      emitToUser(partnerId, "friend-request-received", {
+        friendshipId: friendship._id,
+      });
+
+      // Live popup only for the recipient's sockets that have Campus Thread
+      // open. Payload uses the requester's current public profile (the same
+      // resolution as the Friends tab card) and carries no message preview or
+      // account ids.
+      const liveAvatarOptions =
+        senderProfile?.avatarOptions &&
+        typeof senderProfile.avatarOptions === "object"
+          ? senderProfile.avatarOptions
+          : friendship.threadAvatarOptions &&
+              typeof friendship.threadAvatarOptions === "object"
+            ? friendship.threadAvatarOptions
+            : {};
+      await emitThreadFriendRequestReceived(io, partnerId, {
+        friendshipId: friendship._id,
+        nickname:
+          senderProfile?.nickname ||
+          friendship.threadNickname ||
+          friendship.threadHandle ||
+          "Someone",
+        avatarSeed:
+          senderProfile?.avatarSeed || friendship.threadAvatarSeed || "default",
+        avatarOptions: liveAvatarOptions,
+        expiresAt: friendship.pendingExpiresAt,
+      });
+
+      respond({ ok: true, friendshipId: friendship._id });
+    } catch (err) {
+      if (err?.code === 11000) {
+        return failThread("Request already sent", "REQUEST_ALREADY_SENT");
+      }
+      emitInternalError(socket, "send-friend-request-from-thread", err);
+      respond({ ok: false, code: "GENERIC" });
+    }
+  });
+
   // ── respond-friend-request ───────────────────────────────────────────────
   // Payload: { friendshipId, accept }. Only the non-requester member may
   // respond, and only while the original conversation is still active.
@@ -470,11 +737,15 @@ const registerFriendHandlers = (socket, io) => {
         return fail(socket, "You cannot respond to your own request");
       }
 
-      const conversation = await Conversation.findById(
-        friendship.conversationId
-      ).select("isActive");
-      if (!conversation || !conversation.isActive) {
-        return fail(socket, "This chat has ended");
+      // Thread-originated requests are not tied to an active 1v1 chat; they
+      // remain answerable from the Friends tab for their normal pending TTL.
+      if (friendship.origin !== "thread") {
+        const conversation = await Conversation.findById(
+          friendship.conversationId
+        ).select("isActive");
+        if (!conversation || !conversation.isActive) {
+          return fail(socket, "This chat has ended");
+        }
       }
 
       if (!accept) {
@@ -485,12 +756,28 @@ const registerFriendHandlers = (socket, io) => {
         });
         if (!deleted) return fail(socket, "Friend request not found");
 
+        // Thread-origin declines are remembered directionally. The first
+        // decline is only strike 1; a second decline within the strike window
+        // starts the 5-day block. The requester still receives the same event
+        // as before, so this memory is never surfaced.
+        if (deleted.origin === "thread") {
+          await recordThreadDecline({
+            sender: deleted.requestedBy,
+            recipient: me,
+          });
+        }
+
         await emitToUserSockets(
           io,
           friendship.requestedBy.toString(),
           "friend-request-declined",
           { friendshipId: friendship._id }
         );
+
+        if (friendship.origin === "thread") {
+          // Close the popup on every thread tab/device of the decliner.
+          await emitThreadFriendRequestClosed(io, me, friendship._id);
+        }
         return;
       }
 
@@ -577,6 +864,13 @@ const registerFriendHandlers = (socket, io) => {
             "friend-request-cancelled",
             { friendshipId: friendship._id }
           );
+          if (friendship.origin === "thread") {
+            await emitThreadFriendRequestClosed(
+              io,
+              partnerId,
+              friendship._id
+            );
+          }
         } catch (notifyErr) {
           // The delete already succeeded; a notification failure must not make
           // the requester believe the cancellation failed.

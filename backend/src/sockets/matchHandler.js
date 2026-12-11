@@ -3,6 +3,7 @@ import User from "../models/User.js";
 import { scheduleMessageDeletion } from "../utils/messageCleanup.js";
 import { sendMatchNotification } from "../controllers/pushController.js";
 import { closeRoomGames } from "../games/index.js";
+import botService from "../bot/botService.js";
 
 /**
  * In-memory queue of users waiting to be matched.
@@ -30,6 +31,10 @@ export const removeUserFromQueue = (userId) => {
     }
     return false;
   });
+
+  // Bot hook: a queued user who is removed (e.g. friend invite accepted) is no
+  // longer waiting, so any offer timer or active bot session ends.
+  botService.handleQueueCancelled(id);
 };
 
 /** Returns true when the user currently has an entry in the matchmaking queue. */
@@ -38,6 +43,10 @@ export const isUserWaiting = (userId) => {
   if (!id) return false;
   return waitingQueue.some((entry) => entry.userId?.toString() === id);
 };
+
+// Offer timers check this before emitting, so a stale timer can never offer
+// the bot to someone who already left the queue.
+botService.setQueueChecker(isUserWaiting);
 
 /**
  * Grace-period timers for disconnected users.
@@ -116,6 +125,8 @@ const registerMatchHandlers = async (socket, io) => {
 
     // Immediately remove self from queue to prevent concurrent pick-ups
     waitingQueue = waitingQueue.filter((u) => u.socket.id !== socket.id);
+    // Bot hook: this match-me cycle starts by leaving the queue.
+    botService.handleDequeued(userId);
 
     // If the user reconnects within the grace period, cancel the pending cleanup
     // so the conversation and messages are not wiped.
@@ -139,6 +150,8 @@ const registerMatchHandlers = async (socket, io) => {
             .find(p => p.toString() !== userId);
           const partnerUser = await User.findById(partnerId)
             .select("avatarSeed avatarOptions nickname");
+          // Bot hook: a real match/rejoin always ends the bot immediately.
+          botService.handleMatched(userId);
           return socket.emit("match-found", {
             conversationId: existingConv._id,
             partnerUserId: partnerId,
@@ -172,6 +185,8 @@ const registerMatchHandlers = async (socket, io) => {
           .find(p => p.toString() !== userId);
         const partnerUser = await User.findById(partnerId).select("avatarSeed avatarOptions nickname");
         socket.join(roomId);
+        // Bot hook: rejoining an existing real conversation ends the bot.
+        botService.handleMatched(userId);
         return socket.emit("match-found", {
           conversationId: existingConversation._id,
           partnerUserId: partnerId,
@@ -222,6 +237,8 @@ const registerMatchHandlers = async (socket, io) => {
       // add self to the queue and wait for a new user or the window to expire.
       if (!partner) {
         waitingQueue.push({ userId, socket });
+        // Bot hook: the user entered the waiting queue.
+        botService.handleEnqueued(userId);
         socket.emit("waiting", { message: "Looking for a match..." });
         console.log(`[PUSH-DBG] User ${userId} entered waiting queue (hard-avoid branch) | queue length=${waitingQueue.length}`);
 
@@ -252,6 +269,8 @@ const registerMatchHandlers = async (socket, io) => {
         // Put the other back in the queue
         if (socketRooms.length === 0) {
           waitingQueue.unshift(partner); // put partner back at front
+          // Bot hook: the partner is queued again after an aborted match.
+          botService.handleEnqueued(partner.userId);
         }
         return;
       }
@@ -275,6 +294,8 @@ const registerMatchHandlers = async (socket, io) => {
         const roomId = conversation._id.toString();
         socket.join(roomId);
         await Conversation.findByIdAndUpdate(conversation._id, { isActive: false });
+        // Bot hook: this user is receiving a match-found payload.
+        botService.handleMatched(userId);
         socket.emit("match-found", {
           conversationId: conversation._id,
           partnerUserId: partner.userId,
@@ -301,6 +322,9 @@ const registerMatchHandlers = async (socket, io) => {
       ]);
 
       // Emit separately so each user receives their own partner's userId and avatar
+      // Bot hook: both users have a real match now; end any bot sessions before
+      // the existing match-found flow continues unchanged.
+      botService.handleMatched(userId);
       socket.emit("match-found", {
         conversationId: conversation._id,
         partnerUserId: partner.userId,
@@ -321,6 +345,8 @@ const registerMatchHandlers = async (socket, io) => {
         console.log(`[PUSH-DBG] Cancelled notifyTimer for matched partner ${partner.userId}`);
       }
 
+      // Bot hook: the partner also has a real match now.
+      botService.handleMatched(partner.userId);
       partner.socket.emit("match-found", {
         conversationId: conversation._id,
         partnerUserId: userId,
@@ -330,6 +356,8 @@ const registerMatchHandlers = async (socket, io) => {
       });
     } else {
       waitingQueue.push({ userId, socket });
+      // Bot hook: the user entered the waiting queue.
+      botService.handleEnqueued(userId);
       socket.emit("waiting", { message: "Looking for a match..." });
       console.log(`[PUSH-DBG] User ${userId} entered waiting queue (empty-queue branch) | queue length=${waitingQueue.length}`);
 
@@ -382,6 +410,8 @@ const registerMatchHandlers = async (socket, io) => {
     // Remove by socket.id (not userId) so a user with two open tabs
     // only loses the tab that actually left, not both queue entries.
     waitingQueue = waitingQueue.filter((u) => u.socket.id !== socket.id);
+    // Bot hook: leaving a chat also leaves the queue.
+    botService.handleQueueCancelled(socket.userId);
 
     // Cancel any pending push notification timer for this socket
     if (socket.notifyTimer) {
@@ -404,6 +434,8 @@ const registerMatchHandlers = async (socket, io) => {
     socket.matchEpoch = (socket.matchEpoch || 0) + 1;
 
     waitingQueue = waitingQueue.filter((u) => u.socket.id !== socket.id);
+    // Bot hook: the Chat page left the waiting screen.
+    botService.handleQueueCancelled(socket.userId);
 
     // Cancel any pending push notification timer for this socket
     if (socket.notifyTimer) {

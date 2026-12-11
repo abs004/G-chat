@@ -4,6 +4,7 @@ import authenticateToken from "../middleware/auth.js";
 import requireNickname from "../middleware/requireNickname.js";
 import {
   handleGetFriends,
+  handleGetThreadFriendRequests,
   handleRemoveFriend,
   handleUpdateNotifyOnline,
 } from "../controllers/friendController.js";
@@ -28,6 +29,8 @@ const friendsLimiter = rateLimit({
 router.use(friendsLimiter, authenticateToken, requireNickname);
 
 router.get("/", handleGetFriends);
+// Must be registered before the parameterised routes below.
+router.get("/thread-requests", handleGetThreadFriendRequests);
 router.patch("/:friendshipId/notify", handleUpdateNotifyOnline);
 router.delete("/:friendshipId", handleRemoveFriend);
 

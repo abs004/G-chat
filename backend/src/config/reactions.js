@@ -50,4 +50,41 @@ export const toClientReactions = (reactions, viewerId) => {
   return shaped;
 };
 
+/**
+ * Aggregated variant for public surfaces such as Campus Thread:
+ * `[{ emoji, count, mine }]`. No user identifiers are included, and the
+ * viewer's own reaction is marked with `mine`.
+ *
+ * @param {Array<{ user?: unknown, emoji?: string }>|undefined|null} reactions
+ * @param {string|import("mongoose").Types.ObjectId} viewerId
+ * @returns {Array<{ emoji: string, count: number, mine: boolean }>}
+ */
+export const toClientReactionSummary = (reactions, viewerId) => {
+  if (!Array.isArray(reactions)) return [];
+  const viewer = viewerId == null ? null : viewerId.toString();
+  const groups = new Map();
+
+  for (const reaction of reactions) {
+    if (typeof reaction?.emoji !== "string") continue;
+    if (!isAllowedReaction(reaction.emoji)) continue;
+
+    const group = groups.get(reaction.emoji) || {
+      emoji: reaction.emoji,
+      count: 0,
+      mine: false,
+    };
+    group.count += 1;
+    if (
+      viewer !== null &&
+      reaction.user != null &&
+      reaction.user.toString() === viewer
+    ) {
+      group.mine = true;
+    }
+    groups.set(reaction.emoji, group);
+  }
+
+  return [...groups.values()];
+};
+
 export default ALLOWED_REACTIONS;

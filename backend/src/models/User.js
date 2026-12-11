@@ -75,6 +75,24 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    // ── Campus Thread restrictions ───────────────────────────────────────────
+    // Admin-controlled thread ban: blocks both reading and posting.
+    threadBanned: {
+      type: Boolean,
+      default: false,
+    },
+    // Admin-controlled thread mute: a future date blocks posting but still
+    // allows reading. null/absent means not muted.
+    threadMutedUntil: {
+      type: Date,
+      default: null,
+    },
+    // Recipient opt-out for friend requests that originate from a thread
+    // message. Existing 1v1-chat requests are unaffected.
+    threadFriendRequestsOptOut: {
+      type: Boolean,
+      default: false,
+    },
     // ── Password Reset ───────────────────────────────────────────────────────
     passwordResetToken: {
       type: String,

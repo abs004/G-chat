@@ -7,6 +7,9 @@ import registerMatchHandlers from "./matchHandler.js";
 import registerMessageHandlers from "./messageHandler.js";
 import registerFriendHandlers from "./friendHandler.js";
 import registerGameHandlers from "./gameHandler.js";
+import registerThreadHandlers from "./threadHandler.js";
+import registerBotHandlers from "./bot.js";
+import botService from "../bot/botService.js";
 import {
   addUserSocket,
   removeUserSocket,
@@ -177,6 +180,10 @@ const initSocket = (httpServer) => {
     registerMessageHandlers(socket, io);
     registerFriendHandlers(socket, io);
     registerGameHandlers(socket, io);
+    // Campus Thread is a separate public room. Its handlers never call the
+    // bot service, so Umesh can never read from or post to the thread.
+    registerThreadHandlers(socket, io);
+    registerBotHandlers(socket, io);
 
     socket.on("disconnect", () => {
       // ── Remove this socket from the presence tracker ────────────────────
@@ -188,6 +195,10 @@ const initSocket = (httpServer) => {
       // Start the offline grace period only after the final socket is gone.
       if (!stillOnline) {
         handleUserDisconnected(socket.userId);
+        // Bot hook: with no sockets left, clear any offer timer and end the
+        // in-memory bot session. The bot never enters presence, so this has no
+        // effect on the online count.
+        botService.handleAllSocketsDisconnected(socket.userId);
       }
 
       // Broadcast the updated counts to admins and all users.

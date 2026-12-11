@@ -7,12 +7,14 @@ import Login from "./pages/Login.jsx";
 import Signup from "./pages/Signup.jsx";
 import ChatLanding from "./pages/ChatLanding.jsx";
 import Chat from "./pages/Chat.jsx";
+import CampusThread from "./pages/CampusThread.jsx";
 import Friends from "./pages/Friends.jsx";
 import VerificationPending from "./pages/VerificationPending.jsx";
 import VerifyEmail from "./pages/VerifyEmail.jsx";
 import TermsOfUse from "./pages/TermsOfUse.jsx";
 import Admin from "./pages/Admin.jsx";
 import Settings from "./pages/Settings.jsx";
+import Profile from "./pages/Profile.jsx";
 import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import AvatarSetup from "./pages/AvatarSetup.jsx";
@@ -166,6 +168,24 @@ const router = createBrowserRouter(
         element={
           <NicknameRoute>
             <Friends />
+          </NicknameRoute>
+        }
+      />
+      <Route
+        path="/campus-thread"
+        element={
+          <NicknameRoute>
+            <MaintenanceRoute>
+              <CampusThread />
+            </MaintenanceRoute>
+          </NicknameRoute>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <NicknameRoute>
+            <Profile />
           </NicknameRoute>
         }
       />

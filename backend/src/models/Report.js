@@ -19,10 +19,21 @@ const reportSchema = new Schema({
     ref: "User",
     required: true,
   },
+  // Exactly one of conversationId / threadMessageId is present:
+  //   - 1v1 reports reference the conversation;
+  //   - Campus Thread reports reference the reported message and derive the
+  //     reported account server-side (never trusted from the client).
   conversationId: {
     type: Schema.Types.ObjectId,
     ref: "Conversation",
-    required: true,
+    required: function () {
+      return !this.threadMessageId;
+    },
+  },
+  threadMessageId: {
+    type: Schema.Types.ObjectId,
+    ref: "ThreadMessage",
+    default: null,
   },
   reason: {
     type: String,
@@ -45,6 +56,29 @@ const reportSchema = new Schema({
     enum: ["pending", "reviewed", "dismissed"],
     default: "pending",
   },
+  // Records a moderation action taken directly from a report, so the dashboard
+  // can show the report was acted on even before its status is updated. Thread
+  // reports currently use this when the reported message is removed.
+  actionTaken: {
+    type: String,
+    enum: ["thread_message_removed", "thread_auto_hide_dismissed"],
+    default: null,
+  },
+  actionTakenAt: {
+    type: Date,
+    default: null,
+  },
+  actionTakenBy: {
+    type: Schema.Types.ObjectId,
+    ref: "User",
+    default: null,
+  },
+  actionTakenReason: {
+    type: String,
+    trim: true,
+    maxlength: 200,
+    default: null,
+  },
   createdAt: {
     type: Date,
     default: Date.now,
@@ -54,6 +88,8 @@ const reportSchema = new Schema({
 // Efficient lookups for the admin dashboard
 reportSchema.index({ reported: 1, status: 1 });
 reportSchema.index({ conversationId: 1 });
+// Used by the thread purge to protect messages with pending reports.
+reportSchema.index({ threadMessageId: 1, status: 1 });
 
 const Report = mongoose.model("Report", reportSchema);
 

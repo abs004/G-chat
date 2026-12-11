@@ -1,4 +1,7 @@
 import mongoose from "mongoose";
+import { THREAD_FRIEND_REQUEST_TTL_MS } from "../config/thread.js";
+
+const CONVERSATION_PENDING_TTL_MS = 10 * 60 * 1000;
 
 /**
  * Friendship — a relationship between two users that may have started during
@@ -43,11 +46,54 @@ const friendshipSchema = new mongoose.Schema(
     },
     // The conversation in which the request was sent. Used only to verify that
     // the chat is still active when the request is answered — no message data
-    // is ever copied here.
+    // is ever copied here. Thread-originated requests have no conversation and
+    // are instead tied to the triggering thread message.
     conversationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Conversation",
-      required: true,
+      required: function () {
+        return this.origin !== "thread";
+      },
+    },
+    // Where the request came from. Existing requests default to "conversation"
+    // so old documents and the original code path are unchanged.
+    origin: {
+      type: String,
+      enum: ["conversation", "thread"],
+      default: "conversation",
+    },
+    // Thread-origin metadata. threadNickname / threadAvatarSeed power the
+    // recipient's pending-request card and intentionally contain no account
+    // identity. threadPreview is moderation-only context and is never sent to
+    // the recipient. threadHandle is retained only so documents created before
+    // the nickname migration can still be shown.
+    threadMessageId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ThreadMessage",
+      default: null,
+    },
+    threadNickname: {
+      type: String,
+      default: null,
+    },
+    threadAvatarSeed: {
+      type: String,
+      default: null,
+    },
+    threadAvatarOptions: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    // Legacy field: old thread requests stored a random anonymous handle.
+    // New requests never write it; readers fall back to it so existing
+    // documents keep working until they expire naturally.
+    threadHandle: {
+      type: String,
+      default: null,
+    },
+    threadPreview: {
+      type: String,
+      default: null,
     },
     acceptedAt: {
       type: Date,
@@ -68,9 +114,11 @@ const friendshipSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
-    // While pending this is set to now + 10 minutes. The TTL index below
-    // deletes stale pending requests automatically. On accept this field is
-    // unset so accepted friendships never expire.
+    // While pending this is set to now + TTL. 1v1 requests keep the original
+    // 10-minute TTL; thread-originated requests get the full 72-hour thread
+    // window. The TTL index below deletes stale pending requests
+    // automatically. On accept this field is unset so accepted friendships
+    // never expire.
     //
     // No path-level `default` here: Mongoose applies path defaults when
     // hydrating a document, which would make an accepted document (where the
@@ -83,13 +131,18 @@ const friendshipSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Pending friendships get a 10-minute TTL; accepted ones never expire.
+// 1v1 pending friendships keep their 10-minute TTL; thread requests stay
+// answerable for 72 hours. Accepted friendships never expire.
 // (findOneAndUpdate accept paths $unset the field explicitly and do not run
 // document middleware, so both mechanisms are intentional.)
 friendshipSchema.pre("validate", function () {
   if (this.status === "pending") {
     if (!this.pendingExpiresAt) {
-      this.pendingExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+      const ttl =
+        this.origin === "thread"
+          ? THREAD_FRIEND_REQUEST_TTL_MS
+          : CONVERSATION_PENDING_TTL_MS;
+      this.pendingExpiresAt = new Date(Date.now() + ttl);
     }
   } else {
     this.pendingExpiresAt = undefined;
@@ -106,6 +159,14 @@ friendshipSchema.index({ pendingExpiresAt: 1 }, { expireAfterSeconds: 0 });
 // Efficient "friends of this user with this status" lookups in both directions.
 friendshipSchema.index({ userA: 1, status: 1 });
 friendshipSchema.index({ userB: 1, status: 1 });
+
+// Pending thread-origin requests shown in the Friends tab, and the pending
+// per-sender cap.
+friendshipSchema.index({ status: 1, origin: 1, requestedBy: 1 });
+// DB-backed daily thread-request count (UTC day, sender, origin).
+friendshipSchema.index({ origin: 1, requestedBy: 1, createdAt: 1 });
+// Keeps thread messages referenced by a friend request around for context.
+friendshipSchema.index({ threadMessageId: 1 });
 
 const Friendship = mongoose.model("Friendship", friendshipSchema);
 

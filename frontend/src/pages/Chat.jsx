@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, UserPlus, Check, X } from "lucide-react";
 import useChat from "../hooks/useChat.js";
+import useBot from "../hooks/useBot.js";
 import useQuestionGame from "../hooks/useQuestionGame.js";
 import MatchingScreen from "../components/chat/MatchingScreen.jsx";
 import ChatSidebar from "../components/chat/ChatSidebar.jsx";
@@ -9,9 +10,26 @@ import MessageList from "../components/chat/MessageList.jsx";
 import ChatInputBar from "../components/chat/ChatInputBar.jsx";
 import QuestionGameSheet from "../components/chat/QuestionGame.jsx";
 import GifPickerSheet from "../components/chat/GifPickerSheet.jsx";
+import IncomingFriendRequest from "../components/chat/IncomingFriendRequest.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
+
+/**
+ * Brief confirmation shown when a real match interrupts a Umesh chat.
+ * Styled like the existing Settings toast.
+ */
+function BotMatchToast() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-24 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-[#04110C] shadow-xl sm:bottom-6"
+    >
+      A real student just joined, you&apos;re connected.
+    </div>
+  );
+}
 
 /**
  * Report modal for submitting user reports.
@@ -180,6 +198,22 @@ export default function Chat() {
     sendFriendRequest, respondFriendRequest, cancelFriendRequest,
   } = useChat();
 
+  // Umesh is only offered while the user is still in the matchmaking queue.
+  const bot = useBot({ waiting: isMatching });
+  const [showBotMatchToast, setShowBotMatchToast] = useState(false);
+
+  useEffect(() => {
+    // "match" is the normal bot interruption. A real match that arrives while
+    // the signed-off transcript is still showing ("limit") gets the same toast.
+    const isMatch = bot.endedReason === "match";
+    const isMatchAfterLimit = bot.endedReason === "limit" && Boolean(conversationId);
+    if (!isMatch && !isMatchAfterLimit) return undefined;
+
+    setShowBotMatchToast(true);
+    const timer = setTimeout(() => setShowBotMatchToast(false), 3000);
+    return () => clearTimeout(timer);
+  }, [bot.endedReason, conversationId]);
+
   const navigate = useNavigate();
   const { authenticatedFetch } = useAuth();
 
@@ -286,14 +320,41 @@ export default function Chat() {
     }
   };
 
+  const handleCancelMatchAndBot = () => {
+    // Leaving the queue also ends an open bot chat; the server drops the
+    // memory-only session and the local transcript is cleared immediately.
+    bot.leave();
+    handleCancelMatch();
+  };
+
   if (isMatching || holdMatched) {
     return (
-      <MatchingScreen
-        onCancel={handleCancelMatch}
-        matched={holdMatched && !isMatching}
-        gameOpen={gameOpen}
-        onGameOpenChange={setGameOpen}
-      />
+      <>
+        <MatchingScreen
+          onCancel={handleCancelMatchAndBot}
+          matched={holdMatched && !isMatching}
+          gameOpen={gameOpen}
+          onGameOpenChange={setGameOpen}
+          botOffer={bot.offerAvailable}
+          botSession={bot.session}
+          botMessages={bot.messages}
+          botTyping={bot.botTyping}
+          botReplyCount={bot.replyCount}
+          botEnded={bot.endedReason === "limit" && Boolean(bot.session)}
+          botNotice={
+            bot.limitNotice
+              ? "Umesh needs a break. You're still in the queue."
+              : ""
+          }
+          onBotStart={bot.start}
+          onBotDismiss={bot.dismissOffer}
+          onBotSend={bot.send}
+          onBotLeave={bot.leave}
+          onBotBackToWaiting={bot.backToWaiting}
+          userId={userId}
+        />
+        {showBotMatchToast && <BotMatchToast />}
+      </>
     );
   }
   if (!isMatching && !conversationId && !localEnded) return null;
@@ -480,25 +541,11 @@ export default function Chat() {
 
           {/* Incoming friend request */}
           {friendStatus === "received" && isActive && !localEnded && (
-            <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 bg-emerald-500/[0.06] border-b border-emerald-500/15">
-              <p className="flex-1 text-xs text-[#9CA3AF] leading-snug">
-                <span className="font-semibold text-white">{partnerNickname || "Your partner"}</span> wants to be friends
-              </p>
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <button
-                  onClick={() => respondFriendRequest(false)}
-                  className="flex-1 sm:flex-none min-h-[44px] px-4 py-3 rounded-xl bg-white/[0.05] border border-white/[0.08] text-[#D1D5DB] text-xs font-semibold hover:bg-white/[0.09] transition-colors duration-200"
-                >
-                  Decline
-                </button>
-                <button
-                  onClick={() => respondFriendRequest(true)}
-                  className="flex-1 sm:flex-none min-h-[44px] px-4 py-3 rounded-xl bg-emerald-500 text-[#04110C] text-xs font-semibold hover:bg-emerald-400 transition-colors duration-200"
-                >
-                  Accept
-                </button>
-              </div>
-            </div>
+            <IncomingFriendRequest
+              nickname={partnerNickname}
+              onAccept={() => respondFriendRequest(true)}
+              onDecline={() => respondFriendRequest(false)}
+            />
           )}
 
           <MessageList messages={messages} userId={userId} isActive={isActive} isTyping={isTyping} partnerAvatarSeed={partnerAvatarSeed} partnerAvatarOptions={partnerAvatarOptions} partnerNickname={partnerNickname} onReply={handleReply} unsendMessage={unsendMessage} onReact={reactToMessage} gameCards={questionGame.cards} gameSecondsLeft={questionGame.secondsLeft} onAcceptInvite={questionGame.acceptInvite} onDeclineInvite={questionGame.declineInvite} onNextQuestion={questionGame.nextQuestion} onEndGame={questionGame.endGame} />
@@ -604,6 +651,8 @@ export default function Chat() {
           success={reportSuccess}
         />
       )}
+
+      {showBotMatchToast && <BotMatchToast />}
 
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet" />

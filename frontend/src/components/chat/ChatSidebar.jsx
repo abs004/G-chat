@@ -1,9 +1,14 @@
-import { UserPlus, Check, X } from "lucide-react";
+import { UserPlus, Check, X, Globe } from "lucide-react";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 
 /**
- * Sidebar for the chat page.
+ * Sidebar for the 1v1 chat and the public Campus Thread.
+ *
+ * Both surfaces share the same desktop rail (logo, current profile, safety
+ * reminder). `variant="thread"` only changes the active nav label and hides
+ * the per-conversation friend/report actions, which have no single partner to
+ * act on in the public thread.
  */
 const ChatSidebar = ({
   userId,
@@ -15,9 +20,11 @@ const ChatSidebar = ({
   isCancellingFriendRequest,
   onFriendClick,
   onCancelFriendClick,
+  variant = "chat",
 }) => {
   const { avatarSeed, avatarOptions } = useAuth();
-  
+  const isThread = variant === "thread";
+
   return (
   <aside
     className="hidden md:flex w-[240px] min-w-[240px] bg-[#111418] border-r border-white/[0.06] flex-col p-5 gap-4 overflow-y-auto"
@@ -51,11 +58,18 @@ const ChatSidebar = ({
 
     {/* Nav */}
     <nav className="flex flex-col gap-0.5">
-      <button className="flex items-center gap-2.5 bg-emerald-500/10 border-none rounded-xl px-3 py-2.5 text-emerald-400 font-semibold text-sm cursor-pointer text-left w-full transition-all duration-200">
-        <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4 shrink-0">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-3 3-3-3z" />
-        </svg>
-        1v1 Chat
+      <button
+        aria-current={isThread ? "page" : undefined}
+        className="flex items-center gap-2.5 bg-emerald-500/10 border-none rounded-xl px-3 py-2.5 text-emerald-400 font-semibold text-sm cursor-default text-left w-full transition-all duration-200"
+      >
+        {isThread ? (
+          <Globe size={16} className="shrink-0" />
+        ) : (
+          <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4 shrink-0">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-3 3-3-3z" />
+          </svg>
+        )}
+        {isThread ? "Campus Thread" : "1v1 Chat"}
       </button>
     </nav>
 
@@ -73,7 +87,7 @@ const ChatSidebar = ({
       <p className="text-[0.72rem] text-[#6B7280] leading-snug mb-3">
         Never share personal info — your phone, address, or full name.
       </p>
-      {friendStatus !== "received" && (
+      {!isThread && friendStatus !== "received" && (
         friendStatus === "sent" ? (
           <div className="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-1">
             <button
@@ -162,18 +176,20 @@ const ChatSidebar = ({
           </button>
         )
       )}
-      <button
-        onClick={onReportClick}
-        disabled={!canReport}
-        className={`flex items-center gap-1.5 bg-transparent border-none text-xs font-semibold p-0 transition-opacity duration-200 ${
-          canReport ? "text-red-400 cursor-pointer hover:opacity-70" : "text-[#4B5563] cursor-not-allowed"
-        }`}
-      >
-        <svg fill="currentColor" viewBox="0 0 20 20" className="w-3.5 h-3.5">
-          <path fillRule="evenodd" d="M3 6a3 3 0 013-3h10a1 1 0 01.8 1.6L14.25 8l2.55 3.4A1 1 0 0116 13H6a1 1 0 00-1 1v3a1 1 0 11-2 0V6z" clipRule="evenodd" />
-        </svg>
-        Report this user
-      </button>
+      {!isThread && (
+        <button
+          onClick={onReportClick}
+          disabled={!canReport}
+          className={`flex items-center gap-1.5 bg-transparent border-none text-xs font-semibold p-0 transition-opacity duration-200 ${
+            canReport ? "text-red-400 cursor-pointer hover:opacity-70" : "text-[#4B5563] cursor-not-allowed"
+          }`}
+        >
+          <svg fill="currentColor" viewBox="0 0 20 20" className="w-3.5 h-3.5">
+            <path fillRule="evenodd" d="M3 6a3 3 0 013-3h10a1 1 0 01.8 1.6L14.25 8l2.55 3.4A1 1 0 0116 13H6a1 1 0 00-1 1v3a1 1 0 11-2 0V6z" clipRule="evenodd" />
+          </svg>
+          Report this user
+        </button>
+      )}
     </div>
   </aside>
   );

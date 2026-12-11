@@ -5,6 +5,7 @@ import env from "../config/env.js";
 import Report from "../models/Report.js";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
+import ThreadMessage from "../models/ThreadMessage.js";
 import { cancelMessageDeletion } from "../utils/messageCleanup.js";
 import { sendEmail } from "../services/emailService.js";
 import User from "../models/User.js";
@@ -14,6 +15,7 @@ import { checkBanStatus } from "../utils/banCheck.js";
 import { validateNickname } from "../utils/nicknameValidation.js";
 import { buildAvatarUpdate } from "../utils/avatarOptions.js";
 import { isCollegeEmail } from "../utils/email.js";
+import { maybeAutoHideThreadMessage } from "../services/threadAutoHideService.js";
 
 
 
@@ -228,16 +230,117 @@ export const handleResendVerification = async (req, res, next) => {
  */
 export const handleReport = async (req, res, next) => {
   try {
-    const { reportedUserId, conversationId, reason, description } = req.body;
+    const {
+      reportedUserId,
+      conversationId,
+      threadMessageId,
+      reason,
+      description,
+    } = req.body;
     const reporterId = req.user.userId;
 
-    if (!reportedUserId || !conversationId || !reason) {
-      return res.status(400).json({ message: "reportedUserId, conversationId, and reason are required" });
-    }
-
     const allowedReasons = ["harassment", "impersonation", "spam", "inappropriate", "other"];
+    if (!reason) {
+      return res.status(400).json({ message: "reason is required" });
+    }
     if (!allowedReasons.includes(reason)) {
       return res.status(400).json({ message: "Invalid reason provided" });
+    }
+
+    // ── Campus Thread report ─────────────────────────────────────────────────
+    // Clients send only the thread message id. The reported account is derived
+    // server-side, so a reporter can never attach a report to an arbitrary
+    // user and no account id needs to reach the thread UI.
+    if (threadMessageId) {
+      let threadMessage;
+      try {
+        threadMessage = await ThreadMessage.findById(threadMessageId)
+          .select(
+            "sender nickname avatarSeed handle content type gif"
+          )
+          .lean();
+      } catch {
+        threadMessage = null;
+      }
+
+      if (!threadMessage) {
+        return res.status(404).json({ message: "Message not found" });
+      }
+
+      const reportedThreadUserId = threadMessage.sender?.toString();
+      if (!reportedThreadUserId) {
+        return res.status(404).json({ message: "Message not found" });
+      }
+      if (reporterId === reportedThreadUserId) {
+        return res.status(400).json({ message: "You cannot report yourself" });
+      }
+
+      const existing = await Report.findOne({
+        reporter: reporterId,
+        threadMessageId: threadMessage._id,
+        status: "pending",
+      }).select("_id");
+      if (existing) {
+        return res.status(400).json({ message: "You have already reported this message" });
+      }
+
+      const report = new Report({
+        reporter: reporterId,
+        reported: reportedThreadUserId,
+        threadMessageId: threadMessage._id,
+        reason,
+        description,
+        // Snapshot the reported GIF so moderators can inspect/remove it after
+        // the 72-hour thread purge deletes the original row.
+        gifUrls:
+          threadMessage.type === "gif" && threadMessage.gif?.url
+            ? [threadMessage.gif.url]
+            : [],
+      });
+      await report.save();
+
+      // The report is already durable. Auto-hide is a best-effort follow-up:
+      // if the threshold handling or its live broadcast fails, the report must
+      // still be accepted and remain visible to moderators.
+      try {
+        await maybeAutoHideThreadMessage(threadMessage._id);
+      } catch (autoHideError) {
+        console.error(
+          "[Report] Auto-hide check failed:",
+          autoHideError?.message || autoHideError
+        );
+      }
+
+      const reportedNickname =
+        threadMessage.nickname || threadMessage.handle || "Unknown";
+      const emailBody = `
+        <h2 style="color:#f9fafb;margin-top:0;">New Campus Thread Report</h2>
+        <p style="color:#9ca3af;font-size:15px;line-height:1.6;">
+          <strong>Reporter ID:</strong> ${reporterId}<br/>
+          <strong>Reported User ID:</strong> ${reportedThreadUserId}<br/>
+          <strong>Thread Message ID:</strong> ${threadMessage._id}<br/>
+          <strong>Thread Nickname:</strong> ${reportedNickname}<br/>
+          <strong>Message Type:</strong> ${threadMessage.type || "text"}<br/>
+          ${threadMessage.gif?.url ? `<strong>GIF URL:</strong> ${threadMessage.gif.url}<br/>` : ""}
+          <strong>Reason:</strong> ${reason}<br/>
+          <strong>Description:</strong> ${description || "<em>No description provided</em>"}<br/>
+          <strong>Timestamp:</strong> ${new Date().toUTCString()}
+        </p>
+      `;
+
+      sendEmail({
+        to: env.ADMIN_EMAIL,
+        subject: "New Campus Thread Report — G-Chat",
+        bodyHtml: emailBody,
+      }).catch((err) =>
+        console.error("[Report] Failed to send admin email:", err.message)
+      );
+
+      return res.status(201).json({ message: "Report submitted. We will review it shortly." });
+    }
+
+    if (!reportedUserId || !conversationId) {
+      return res.status(400).json({ message: "reportedUserId, conversationId, and reason are required" });
     }
 
     if (reporterId === reportedUserId) {
