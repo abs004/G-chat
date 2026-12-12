@@ -3,6 +3,7 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 import { CornerDownLeft, ShieldAlert, Trash2 } from "lucide-react";
 import { ALLOWED_REACTIONS, reactionLabel } from "../../constants/reactions.js";
+import AnimatedGif from "../common/AnimatedGif.jsx";
 import BotAvatar from "./BotAvatar.jsx";
 
 const SWIPE_THRESHOLD = 60;
@@ -158,12 +159,13 @@ const GifContent = ({ gif }) => {
           GIF couldn&apos;t load
         </div>
       ) : (
-        <img
-          src={gif.url}
+        <AnimatedGif
+          animatedUrl={gif.animatedUrl || gif.url}
+          stillUrl={gif.previewUrl || gif.url}
+          fallbackUrl={gif.url}
           alt="GIF"
-          loading="lazy"
-          decoding="async"
-          className="h-full w-full object-cover"
+          className="h-full w-full"
+          mediaClassName="h-full w-full object-cover"
           onError={() => setFailed(true)}
         />
       )}

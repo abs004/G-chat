@@ -80,6 +80,8 @@ const createMessage = async ({
   sender,
   conversation,
   content = "hello",
+  type = "text",
+  gif = null,
   deletedByUser = false,
   deletedAt = null,
   deletedBy = null,
@@ -88,6 +90,8 @@ const createMessage = async ({
     sender: sender._id,
     conversation: conversation._id,
     content: encryptMessage(content),
+    type,
+    ...(gif ? { gif } : {}),
     deletedByUser,
     deletedAt,
     deletedBy,
@@ -350,4 +354,77 @@ test("reviewed-report purge deletes all messages including soft-deleted ones, th
     0
   );
   assert.equal(await Conversation.findById(conversation._id), null);
+});
+
+test("a 1v1 report snapshots every GIF rendition users saw", async () => {
+  const alice = await createUser("report-gif-alice");
+  const bob = await createUser("report-gif-bob");
+  const conversation = await createConversation(alice, bob);
+  const gif = {
+    url: "https://static.klipy.com/ii/report/14/af/report.gif",
+    previewUrl: "https://static.klipy.com/ii/report/14/af/report-preview.jpg",
+    animatedUrl: "https://static.klipy.com/ii/report/14/af/report.mp4",
+    animatedPreviewUrl:
+      "https://static.klipy.com/ii/report/14/af/report-preview.webp",
+    width: 498,
+    height: 498,
+    provider: "klipy",
+  };
+
+  await createMessage({
+    sender: alice,
+    conversation,
+    type: "gif",
+    gif,
+  });
+
+  const { handleReport } = await import("../src/controllers/authController.js");
+  const result = { statusCode: 200, body: null };
+  const res = {
+    status(code) {
+      result.statusCode = code;
+      return this;
+    },
+    json(body) {
+      result.body = body;
+      return this;
+    },
+  };
+
+  await handleReport(
+    {
+      body: {
+        reportedUserId: alice._id.toString(),
+        conversationId: conversation._id.toString(),
+        reason: "harassment",
+      },
+      user: { userId: bob._id.toString() },
+    },
+    res,
+    (err) => {
+      throw err;
+    }
+  );
+
+  assert.equal(result.statusCode, 201);
+  const report = await Report.findOne({
+    conversationId: conversation._id,
+  }).lean();
+  assert.ok(report);
+  assert.deepEqual(report.gifUrls, [
+    gif.url,
+    gif.previewUrl,
+    gif.animatedUrl,
+    gif.animatedPreviewUrl,
+  ]);
+  assert.equal(report.gifSnapshots.length, 1);
+  assert.equal(report.gifSnapshots[0].url, gif.url);
+  assert.equal(report.gifSnapshots[0].previewUrl, gif.previewUrl);
+  assert.equal(report.gifSnapshots[0].animatedUrl, gif.animatedUrl);
+  assert.equal(
+    report.gifSnapshots[0].animatedPreviewUrl,
+    gif.animatedPreviewUrl
+  );
+  assert.equal(report.gifSnapshots[0].width, gif.width);
+  assert.equal(report.gifSnapshots[0].height, gif.height);
 });

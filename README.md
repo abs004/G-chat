@@ -228,7 +228,7 @@ npm run dev
 | `VITE_API_URL` | Yes | Base URL for the backend API and Socket.IO connection. |
 | `VITE_VAPID_PUBLIC_KEY` | Yes for push | Public VAPID key used to create the browser push subscription. |
 | `VITE_GOOGLE_CLIENT_ID` | No | Google OAuth client ID. The Google button is hidden when this is empty. |
-| `VITE_MAINTENANCE_MODE` | No | Legacy emergency force-on override. Prefer the admin dashboard toggle; when `true`, the frontend always shows the maintenance page to non-admins. Set `MAINTENANCE_FORCE_ON=true` on the backend too if you need server-side enforcement. |
+| `VITE_MAINTENANCE_MODE` | No | Build-time emergency force-on. When `true` at build time, the frontend shows the maintenance page to everyone, including admins, on all non-auth routes. Requires a rebuild/redeploy to change. Intended for backend outages only; use the admin dashboard for normal maintenance. |
 
 Use local environment files and do not commit production secrets or credentials.
 
@@ -240,7 +240,10 @@ Maintenance mode is controlled at runtime from **Admin → Overview → Maintena
 - Login, signup, refresh, Google sign-in, password reset/verification, the public `GET /api/maintenance-status` endpoint, health checks and all admin routes stay reachable.
 - Turning it on broadcasts `maintenance-updated`, clears non-admins from matchmaking, cancels pending friend-chat invites and disconnects non-admin sockets after a short grace period (`MAINTENANCE_GRACE_MS`). Active 1v1 chats are closed by the existing disconnect cleanup, so no conversations are orphaned.
 - The status is cached in memory for only a few seconds and invalidated immediately on a toggle.
+- The frontend polls the public status on load and every ~45 seconds. A single failed check fails open silently; after three consecutive failures it shows a separate **Can't reach the server** screen and keeps retrying automatically until the server answers.
 - If the database read fails, the API **fails open** (maintenance off) and logs `[Maintenance]` errors, so a database outage cannot lock everyone out. Enforcement still applies as soon as a read succeeds.
+
+**Emergency force-on:** setting `VITE_MAINTENANCE_MODE=true` at build time makes the frontend show the maintenance page to everyone, including admins, on all non-auth routes. It requires a rebuild/redeploy and is intended for backend outages only. Keep the auth/recovery routes reachable so the staff-login link still works; pair it with backend `MAINTENANCE_FORCE_ON=true` if server-side enforcement is needed.
 
 **Recovery:** if the setting is stuck on, sign in as an admin and turn it off from the dashboard. If the dashboard is unreachable, clear the flag directly in MongoDB:
 

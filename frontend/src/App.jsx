@@ -22,6 +22,7 @@ import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import AvatarSetup from "./pages/AvatarSetup.jsx";
 import MaintenancePage from "./pages/MaintenancePage.jsx";
+import ServerUnreachablePage from "./pages/ServerUnreachablePage.jsx";
 
 function RootRedirect() {
   const { token, authReady } = useAuth();
@@ -77,24 +78,58 @@ const PUBLIC_DURING_MAINTENANCE = new Set([
   "/verify-email",
 ]);
 
+/** Brief neutral screen after login while the fresh status check runs. */
+const SessionCheck = () => (
+  <div className="min-h-screen bg-[#0D0F12] flex items-center justify-center">
+    <span className="w-8 h-8 rounded-full border-2 border-emerald-400/20 border-t-emerald-400 animate-spin" />
+  </div>
+);
+
 const MaintenanceGate = ({ children }) => {
   const { token, isAdmin } = useAuth();
-  const { enabled, message, eta, ready } = useMaintenance();
+  const {
+    enabled,
+    message,
+    eta,
+    ready,
+    envForceOn,
+    serverUnreachable,
+    checkingLogin,
+  } = useMaintenance();
   const location = useLocation();
+  const isPublicRoute = PUBLIC_DURING_MAINTENANCE.has(location.pathname);
+
+  // Build-time override: no admin exemption, because force-on exists for
+  // backend outages where admin identity cannot be verified. Auth/recovery
+  // routes stay reachable so the staff-login link can still be used.
+  if (envForceOn && !isPublicRoute) {
+    return <MaintenancePage message={message} eta={eta} showStaffLogin />;
+  }
+
+  // Several status checks failed in a row: this is a connectivity problem, not
+  // necessarily maintenance. Polling continues and the screen recovers itself.
+  if (serverUnreachable && !isPublicRoute) {
+    return <ServerUnreachablePage />;
+  }
 
   // Fail open until the first status read completes.
   if (!ready) return children;
-  if (
-    enabled &&
-    !isAdmin &&
-    !PUBLIC_DURING_MAINTENANCE.has(location.pathname)
-  ) {
+
+  // Do not mount protected pages immediately after login while the provider is
+  // re-checking the status. Otherwise a stale "off" would let the page fire
+  // requests that the backend answers with 503.
+  if (checkingLogin && !isAdmin && !isPublicRoute) {
+    if (enabled) {
+      return (
+        <MaintenancePage message={message} eta={eta} showStaffLogin={false} />
+      );
+    }
+    return <SessionCheck />;
+  }
+
+  if (enabled && !isAdmin && !isPublicRoute) {
     return (
-      <MaintenancePage
-        message={message}
-        eta={eta}
-        showStaffLogin={!token}
-      />
+      <MaintenancePage message={message} eta={eta} showStaffLogin={!token} />
     );
   }
   return children;

@@ -5,6 +5,7 @@ import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
 import { useSocket } from "../context/SocketContext.jsx";
+import AnimatedGif from "../components/common/AnimatedGif.jsx";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -18,6 +19,85 @@ function formatDate(dateStr) {
     day: "2-digit", month: "short", year: "numeric",
     hour: "2-digit", minute: "2-digit",
   });
+}
+
+/** Reserves the stored GIF shape so evidence previews do not shift on load. */
+const gifAspectRatio = (gif) => {
+  const width = Number(gif?.width) > 0 ? Number(gif.width) : 4;
+  const height = Number(gif?.height) > 0 ? Number(gif.height) : 3;
+  return `${width} / ${height}`;
+};
+
+/**
+ * Report-time GIF evidence. `gifSnapshots` is the structured copy captured
+ * with the report; `gifUrls` keeps the older flat list (including reports
+ * filed before snapshots existed) so links are never lost.
+ */
+function ReportGifEvidence({ snapshots, urls, showPreviews = true }) {
+  const allSnapshots = Array.isArray(snapshots)
+    ? snapshots.filter((gif) => gif?.url)
+    : [];
+  const previews = showPreviews ? allSnapshots.slice(0, 6) : [];
+  const links = Array.isArray(urls) ? urls.filter(Boolean) : [];
+
+  if (previews.length === 0 && links.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-[#4B5563] text-[0.65rem] font-semibold uppercase tracking-wide">
+        GIF evidence
+      </p>
+
+      {previews.length > 0 && (
+        <div className="grid grid-cols-2 gap-2">
+          {previews.map((gif) => (
+            <a
+              key={gif.url}
+              href={gif.url}
+              target="_blank"
+              rel="noreferrer"
+              className="block overflow-hidden rounded-lg border border-white/[0.08] bg-black/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+            >
+              <div className="w-full" style={{ aspectRatio: gifAspectRatio(gif) }}>
+                <AnimatedGif
+                  animatedUrl={gif.animatedUrl || gif.url}
+                  stillUrl={gif.previewUrl || gif.url}
+                  fallbackUrl={gif.url}
+                  alt="GIF evidence"
+                  className="h-full w-full"
+                  mediaClassName="h-full w-full object-contain"
+                />
+              </div>
+            </a>
+          ))}
+        </div>
+      )}
+
+      {showPreviews && allSnapshots.length > previews.length && (
+        <p className="text-[0.65rem] text-[#6B7280]">
+          {allSnapshots.length - previews.length} more GIF
+          {allSnapshots.length - previews.length === 1 ? "" : "s"} in the URL
+          list.
+        </p>
+      )}
+
+      {links.length > 0 && (
+        <div className="flex flex-col gap-1">
+          {links.map((url) => (
+            <a
+              key={url}
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-emerald-400 hover:text-emerald-300 text-xs break-all underline underline-offset-2"
+            >
+              {url}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ── Sidebar nav items ─────────────────────────────────────────────────────────
@@ -972,12 +1052,19 @@ function ChatModal({ conversationId, onClose, authenticatedFetch }) {
               </div>
               {msg.type === "gif" && msg.gif?.url ? (
                 <div className="flex flex-col gap-1.5">
-                  <img
-                    src={msg.gif.previewUrl || msg.gif.url}
-                    alt="Reported GIF"
-                    loading="lazy"
-                    className="max-h-40 w-auto max-w-full rounded-lg border border-white/[0.08] object-contain"
-                  />
+                  <div
+                    className="w-[min(14rem,65vw)] max-h-40 max-w-full overflow-hidden rounded-lg border border-white/[0.08] bg-black/20"
+                    style={{ aspectRatio: gifAspectRatio(msg.gif) }}
+                  >
+                    <AnimatedGif
+                      animatedUrl={msg.gif.animatedUrl || msg.gif.url}
+                      stillUrl={msg.gif.previewUrl || msg.gif.url}
+                      fallbackUrl={msg.gif.url}
+                      alt="Reported GIF"
+                      className="h-full w-full"
+                      mediaClassName="h-full w-full object-contain"
+                    />
+                  </div>
                   <a
                     href={msg.gif.url}
                     target="_blank"
@@ -1211,11 +1298,19 @@ function ThreadReportModal({ messageId, authenticatedFetch, onClose, onRefresh }
 
               {msg.type === "gif" && msg.gif?.url ? (
                 <div className="flex flex-col gap-1.5">
-                  <img
-                    src={msg.gif.previewUrl || msg.gif.url}
-                    alt="GIF evidence"
-                    className="max-h-56 w-auto max-w-full rounded-xl border border-white/[0.08] object-contain"
-                  />
+                  <div
+                    className="w-[min(18rem,70vw)] max-h-56 max-w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black/20"
+                    style={{ aspectRatio: gifAspectRatio(msg.gif) }}
+                  >
+                    <AnimatedGif
+                      animatedUrl={msg.gif.animatedUrl || msg.gif.url}
+                      stillUrl={msg.gif.previewUrl || msg.gif.url}
+                      fallbackUrl={msg.gif.url}
+                      alt="GIF evidence"
+                      className="h-full w-full"
+                      mediaClassName="h-full w-full object-contain"
+                    />
+                  </div>
                   <a
                     href={msg.gif.url}
                     target="_blank"
@@ -1591,11 +1686,23 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
             </div>
             {report.threadGif ? (
               <div className="flex flex-col gap-1">
-                <img
-                  src={report.threadGif.previewUrl || report.threadGif.url}
-                  alt="Reported GIF"
-                  className="max-h-40 w-auto max-w-full rounded-lg border border-white/[0.08] object-contain"
-                />
+                <div
+                  className="w-[min(14rem,65vw)] max-h-40 max-w-full overflow-hidden rounded-lg border border-white/[0.08] bg-black/20"
+                  style={{ aspectRatio: gifAspectRatio(report.threadGif) }}
+                >
+                  <AnimatedGif
+                    animatedUrl={
+                      report.threadGif.animatedUrl || report.threadGif.url
+                    }
+                    stillUrl={
+                      report.threadGif.previewUrl || report.threadGif.url
+                    }
+                    fallbackUrl={report.threadGif.url}
+                    alt="Reported GIF"
+                    className="h-full w-full"
+                    mediaClassName="h-full w-full object-contain"
+                  />
+                </div>
                 <a
                   href={report.threadGif.url}
                   target="_blank"
@@ -1671,22 +1778,11 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
           </div>
         )}
 
-        {Array.isArray(report.gifUrls) && report.gifUrls.length > 0 && (
-          <div className="flex flex-col gap-1">
-            <p className="text-[#4B5563] text-[0.65rem] font-semibold uppercase tracking-wide">GIF URLs</p>
-            {report.gifUrls.map((url) => (
-              <a
-                key={url}
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-                className="text-emerald-400 hover:text-emerald-300 text-xs break-all underline underline-offset-2"
-              >
-                {url}
-              </a>
-            ))}
-          </div>
-        )}
+        <ReportGifEvidence
+          snapshots={report.gifSnapshots}
+          urls={report.gifUrls}
+          showPreviews={!report.isThreadReport || !report.threadGif}
+        />
 
         {/* Emails */}
         <div className="grid grid-cols-2 gap-3">

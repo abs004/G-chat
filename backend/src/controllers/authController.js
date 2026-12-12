@@ -17,6 +17,38 @@ import { buildAvatarUpdate } from "../utils/avatarOptions.js";
 import { isCollegeEmail } from "../utils/email.js";
 import { maybeAutoHideThreadMessage } from "../services/threadAutoHideService.js";
 
+/**
+ * Copies the exact GIF renditions a user saw into a report. Only the fields
+ * the client already rendered are kept; anything missing stays null so old
+ * messages (which only have `url`) remain valid.
+ */
+const toGifSnapshot = (gif) => {
+  if (!gif?.url) return null;
+  return {
+    url: gif.url,
+    previewUrl: gif.previewUrl || null,
+    animatedUrl: gif.animatedUrl || null,
+    animatedPreviewUrl: gif.animatedPreviewUrl || null,
+    width: Number(gif.width) > 0 ? Number(gif.width) : null,
+    height: Number(gif.height) > 0 ? Number(gif.height) : null,
+    provider: gif.provider || null,
+  };
+};
+
+/** Flat evidence list kept for existing admin clients and simple links. */
+const collectGifUrls = (snapshots = []) => [
+  ...new Set(
+    snapshots
+      .flatMap((gif) => [
+        gif?.url,
+        gif?.previewUrl,
+        gif?.animatedUrl,
+        gif?.animatedPreviewUrl,
+      ])
+      .filter(Boolean)
+  ),
+];
+
 
 
 /**
@@ -292,18 +324,19 @@ export const handleReport = async (req, res, next) => {
         });
       }
 
+      // Snapshot the reported GIF so moderators can inspect/remove it after
+      // the 72-hour thread purge deletes the original row. Both the flat URL
+      // list and the structured copy carry the animated renditions users saw.
+      const threadGifSnapshot =
+        threadMessage.type === "gif" ? toGifSnapshot(threadMessage.gif) : null;
       const report = new Report({
         reporter: reporterId,
         reported: reportedThreadUserId,
         threadMessageId: threadMessage._id,
         reason,
         description,
-        // Snapshot the reported GIF so moderators can inspect/remove it after
-        // the 72-hour thread purge deletes the original row.
-        gifUrls:
-          threadMessage.type === "gif" && threadMessage.gif?.url
-            ? [threadMessage.gif.url]
-            : [],
+        gifUrls: collectGifUrls(threadGifSnapshot ? [threadGifSnapshot] : []),
+        gifSnapshots: threadGifSnapshot ? [threadGifSnapshot] : [],
       });
       await report.save();
 
@@ -372,20 +405,27 @@ export const handleReport = async (req, res, next) => {
       return res.status(400).json({ message: "This conversation has already been reported" });
     }
 
-    // Create report. Capture the GIF URLs first: the report must keep the
-    // evidence even if the conversation is later purged.
-    let gifUrls = [];
+    // Create report. Capture the GIF renditions first: the report must keep
+    // the evidence even if the conversation is later purged.
+    let gifSnapshots = [];
     try {
       const gifMessages = await Message.find({ conversation: conversationId, type: "gif" })
-        .select("gif.url")
+        .select(
+          "gif.url gif.previewUrl gif.animatedUrl gif.animatedPreviewUrl gif.width gif.height gif.provider"
+        )
         .sort({ createdAt: -1 })
         .limit(100)
         .lean();
-      gifUrls = [
-        ...new Set(gifMessages.map((msg) => msg.gif?.url).filter(Boolean)),
-      ];
+      const seen = new Set();
+      gifSnapshots = gifMessages
+        .map((msg) => toGifSnapshot(msg.gif))
+        .filter((gif) => {
+          if (!gif || seen.has(gif.url)) return false;
+          seen.add(gif.url);
+          return true;
+        });
     } catch (err) {
-      console.error("[Report] Failed to snapshot GIF URLs:", err.message);
+      console.error("[Report] Failed to snapshot GIF evidence:", err.message);
     }
 
     const report = new Report({
@@ -394,7 +434,8 @@ export const handleReport = async (req, res, next) => {
       conversationId,
       reason,
       description,
-      gifUrls,
+      gifUrls: collectGifUrls(gifSnapshots),
+      gifSnapshots,
     });
     await report.save();
 

@@ -141,6 +141,12 @@ test("missing settings document means maintenance is off and status is uncached"
   assert.equal(res.status, 200);
   assert.match(res.headers.get("cache-control") || "", /no-store/);
   assert.equal(res.headers.get("pragma"), "no-cache");
+  // The public status route is rate limited per IP, even though the limit is
+  // deliberately loose. express-rate-limit emits one of these headers.
+  assert.ok(
+    res.headers.get("ratelimit") || res.headers.get("ratelimit-policy"),
+    "status endpoint should send rate-limit headers"
+  );
   assert.deepEqual(await res.json(), {
     enabled: false,
     message: "",

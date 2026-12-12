@@ -542,6 +542,10 @@ const useChat = () => {
       gif: {
         url: gif.url,
         previewUrl: gif.previewUrl,
+        ...(gif.animatedUrl ? { animatedUrl: gif.animatedUrl } : {}),
+        ...(gif.animatedPreviewUrl
+          ? { animatedPreviewUrl: gif.animatedPreviewUrl }
+          : {}),
         width: gif.width,
         height: gif.height,
       },

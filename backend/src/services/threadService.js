@@ -330,6 +330,8 @@ const toClientGif = (gif) => {
   return {
     url: gif.url,
     previewUrl: gif.previewUrl || null,
+    animatedUrl: gif.animatedUrl || null,
+    animatedPreviewUrl: gif.animatedPreviewUrl || null,
     width: gif.width || null,
     height: gif.height || null,
     provider: gif.provider || null,
