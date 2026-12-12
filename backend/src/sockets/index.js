@@ -17,6 +17,7 @@ import {
   isOnline,
 } from "./presence.js";
 import User from "../models/User.js";
+import { getMaintenanceStatus } from "../services/maintenanceService.js";
 import {
   handleUserConnected,
   handleUserDisconnected,
@@ -86,11 +87,13 @@ const initSocket = (httpServer) => {
       return next(new Error("Authentication error: invalid token"));
     }
 
-    // Run the ban check and the admin lookup together so socket setup needs a
-    // single DB round trip instead of two sequential ones. They are independent.
-    const [banResult, userResult] = await Promise.allSettled([
+    // Run the ban check, the admin lookup and the maintenance read together so
+    // socket setup needs one parallel round trip instead of sequential ones.
+    // They are independent.
+    const [banResult, userResult, maintenanceResult] = await Promise.allSettled([
       checkBanStatus(decoded.userId),
       User.findById(decoded.userId).select("isAdmin").lean(),
+      getMaintenanceStatus(),
     ]);
 
     if (banResult.status === "fulfilled" && banResult.value.banned) {
@@ -108,6 +111,23 @@ const initSocket = (httpServer) => {
     // On DB failure we default to non-admin so we fail closed on privilege.
     socket.isAdmin =
       userResult.status === "fulfilled" && !!(userResult.value?.isAdmin);
+
+    // While maintenance is on, only admins may open a socket. A failed status
+    // read fails open (getMaintenanceStatus already handles that), so a
+    // database hiccup cannot lock everyone out.
+    const maintenance =
+      maintenanceResult.status === "fulfilled" ? maintenanceResult.value : null;
+    if (maintenance?.enabled && !socket.isAdmin) {
+      const err = new Error("maintenance: the app is temporarily unavailable");
+      err.data = {
+        code: "MAINTENANCE",
+        message:
+          maintenance.message ||
+          "The app is temporarily unavailable for scheduled maintenance.",
+        eta: maintenance.eta || null,
+      };
+      return next(err);
+    }
 
     next();
   });
@@ -170,6 +190,46 @@ const initSocket = (httpServer) => {
     // register listener first, then emit this event to get the count.
     socket.on("public-get-user-count", () => {
       socket.emit("public-user-count", { count: getUniqueOnlineCount() });
+    });
+
+    // ── Maintenance event guard ────────────────────────────────────────────
+    // New non-admin connections are already refused while maintenance is on.
+    // This second layer drops any event that arrives during the short grace
+    // period before non-admin sockets are disconnected. Admin events pass.
+    socket.use(([event, ...args], next) => {
+      if (socket.isAdmin) return next();
+
+      getMaintenanceStatus()
+        .then((status) => {
+          if (!status.enabled) return next();
+
+          // Ack-aware handlers get a maintenance result instead of silence.
+          const ack = args.length > 0 && typeof args[args.length - 1] === "function"
+            ? args[args.length - 1]
+            : null;
+          if (ack) {
+            try {
+              ack({
+                success: false,
+                code: "MAINTENANCE",
+                message:
+                  status.message ||
+                  "The app is temporarily unavailable for scheduled maintenance.",
+                eta: status.eta || null,
+              });
+            } catch {
+              // Ack failures must not crash the socket.
+            }
+          }
+
+          socket.emit("maintenance-updated", {
+            enabled: true,
+            message: status.message || "",
+            eta: status.eta || null,
+          });
+          // Deliberately do not call next(): the event is dropped.
+        })
+        .catch(() => next());
     });
 
     // Register event groups — each handler file is responsible for its own events.

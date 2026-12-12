@@ -46,9 +46,30 @@ const reportSchema = new Schema({
   },
   // Snapshot of GIF URLs from the reported conversation, captured when the
   // report is filed so the evidence survives even if messages are later
-  // cleaned up.
+  // cleaned up. Includes the static poster and animated renditions as well as
+  // the original GIF URL.
   gifUrls: {
     type: [String],
+    default: [],
+  },
+  // Structured copy of the same evidence. Kept alongside `gifUrls` so admin
+  // previews can render the exact animated rendition (and reserve the stored
+  // aspect ratio) without re-reading a message that may have been purged.
+  gifSnapshots: {
+    type: [
+      new Schema(
+        {
+          url: { type: String, required: true },
+          previewUrl: { type: String, default: null },
+          animatedUrl: { type: String, default: null },
+          animatedPreviewUrl: { type: String, default: null },
+          width: { type: Number, default: null },
+          height: { type: Number, default: null },
+          provider: { type: String, default: null },
+        },
+        { _id: false }
+      ),
+    ],
     default: [],
   },
   status: {
@@ -90,6 +111,9 @@ reportSchema.index({ reported: 1, status: 1 });
 reportSchema.index({ conversationId: 1 });
 // Used by the thread purge to protect messages with pending reports.
 reportSchema.index({ threadMessageId: 1, status: 1 });
+// One batched lookup per history page: does THIS viewer already have a report
+// on each message? The compound order matches that query exactly.
+reportSchema.index({ reporter: 1, threadMessageId: 1 });
 
 const Report = mongoose.model("Report", reportSchema);
 

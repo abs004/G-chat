@@ -1,8 +1,106 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { fetchTrendingGifs, searchGifs } from "../../services/api/gifApi.js";
+import AnimatedGif from "../common/AnimatedGif.jsx";
 
 const SEARCH_DEBOUNCE_MS = 350;
+// Safety cap, not a normal ceiling: a tall picker sheet plus a 2-column grid
+// still fits well under this, so every visible tile can play at once.
+const PICKER_MAX_CONCURRENT_MEDIA = 24;
+
+const sortByWidth = (renditions) =>
+  [...renditions].sort(
+    (a, b) => (Number(a?.width) || 0) - (Number(b?.width) || 0)
+  );
+
+/**
+ * Keeps the picker on xs, with sm allowed only when the caller proved the
+ * link is wired/wifi. md is never chosen deliberately. If the provider ships
+ * a single tier (or only md), the smallest available rendition is still used
+ * so a tile never goes blank.
+ */
+const capRenditions = (renditions, allowSm) => {
+  const sorted = sortByWidth(
+    (Array.isArray(renditions) ? renditions : []).filter((r) => r?.url)
+  );
+  if (sorted.length === 0) return sorted;
+  const allowed = sorted.filter(
+    (rendition) =>
+      rendition.size === "xs" || (allowSm && rendition.size === "sm")
+  );
+  return allowed.length > 0 ? allowed : [sorted[0]];
+};
+
+/**
+ * Picks the animated rendition for the tile. xs is the default; sm is used
+ * only on an explicitly wifi/ethernet link whose tile actually needs more
+ * than the xs width. Save-Data and everything else stays on xs.
+ */
+const pickAnimatedRendition = (
+  renditions,
+  targetWidth,
+  { saveData, allowSm }
+) => {
+  const sorted = capRenditions(renditions, allowSm);
+  if (sorted.length === 0) return null;
+  if (saveData) return sorted[0];
+
+  const xs = sorted.find((rendition) => rendition.size === "xs");
+  const sm = sorted.find((rendition) => rendition.size === "sm");
+  if (!xs) return sorted[0];
+
+  const xsWidth = Number(xs.width) || 0;
+  if (allowSm && sm && xsWidth > 0 && targetWidth > xsWidth) return sm;
+  return xs;
+};
+
+/** Poster/fallback at the same size tier as the animated rendition. */
+const pickTierRendition = (renditions, tier, { saveData, allowSm }) => {
+  const sorted = capRenditions(renditions, allowSm);
+  if (sorted.length === 0) return null;
+  if (saveData) return sorted[0];
+  return sorted.find((rendition) => rendition.size === tier) || sorted[0];
+};
+
+const pickPickerSources = (gif, targetWidth, { saveData, allowSm }) => {
+  const picker = gif?.picker;
+  if (picker) {
+    const animated = pickAnimatedRendition(picker.animated, targetWidth, {
+      saveData,
+      allowSm,
+    });
+    const tier = animated?.size || "xs";
+    const still = pickTierRendition(picker.still, tier, { saveData, allowSm });
+    // Small animated image used only if the video cannot start. Never fall
+    // back to the full-size `url` here: that is exactly the payload the
+    // picker is trying to avoid.
+    const animatedFallback = pickTierRendition(
+      picker.animatedFallback,
+      tier,
+      { saveData, allowSm }
+    );
+    return {
+      animatedUrl:
+        animated?.url || gif.animatedPreviewUrl || gif.animatedUrl || gif.url,
+      stillUrl: still?.url || gif.previewUrl || gif.url,
+      fallbackUrl: animatedFallback?.url || null,
+    };
+  }
+
+  // Older API responses have no ladder metadata, so stay on the xs preview.
+  return {
+    animatedUrl: gif?.animatedPreviewUrl || gif?.animatedUrl || gif?.url,
+    stillUrl: gif?.previewUrl || gif?.url,
+    fallbackUrl: gif?.url,
+  };
+};
+
+/** Estimate before the grid mounts so the first render already picks a tier. */
+const estimateTileWidth = () => {
+  if (typeof window === "undefined") return 200;
+  const sheetWidth = Math.min(window.innerWidth, 512);
+  return Math.max(0, (sheetWidth - 32 - 8) / 2);
+};
 
 /**
  * Compact bottom sheet for picking a GIF.
@@ -23,6 +121,9 @@ const GifPickerSheet = ({ open, onClose, onSelect, authenticatedFetch }) => {
 
   // Monotonic id: responses from a previous query are ignored.
   const requestIdRef = useRef(0);
+  const gridRef = useRef(null);
+  const scrollRef = useRef(null);
+  const [tileWidth, setTileWidth] = useState(estimateTileWidth);
 
   const loadPage = useCallback(async (nextPage, { append = false, term = "" } = {}) => {
     const requestId = ++requestIdRef.current;
@@ -90,10 +191,56 @@ const GifPickerSheet = ({ open, onClose, onSelect, authenticatedFetch }) => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
+  // Measure the rendered tile (grid width minus the 8px gap, halved). The
+  // actual width differs from the estimate on narrow phones and when the
+  // sheet is capped at sm:max-w-lg on desktop.
+  useEffect(() => {
+    if (!open) return undefined;
+    const node = gridRef.current;
+    if (!node) return undefined;
+
+    const measure = () => {
+      const width = node.getBoundingClientRect().width;
+      if (width > 0) setTileWidth(Math.max(0, (width - 8) / 2));
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [open, gifs.length]);
+
   if (!open) return null;
 
+  const connection =
+    typeof navigator !== "undefined" ? navigator.connection : null;
+  const saveData = connection?.saveData === true;
+  const connectionType =
+    typeof connection?.type === "string" ? connection.type : "";
+  // Only an explicit wired/wifi type upgrades the picker to sm. `effectiveType`
+  // alone is deliberately not treated as unmetered: "4g" can still be a
+  // metered cellular link, and it never says whether the link is wifi. Browsers
+  // without the Network Information API (e.g. Safari) expose no type, so they
+  // stay on xs too.
+  const allowSm =
+    !saveData && (connectionType === "wifi" || connectionType === "ethernet");
+  const devicePixelRatio =
+    typeof window !== "undefined"
+      ? Math.min(window.devicePixelRatio || 1, 2)
+      : 1;
+  const targetWidth = Math.round(tileWidth * devicePixelRatio);
+
   const handleSelect = (gif) => {
-    onSelect?.(gif);
+    // The picker ladder is presentation-only; messages keep the existing
+    // url/previewUrl/animatedUrl/animatedPreviewUrl shape.
+    const messageGif = { ...gif };
+    delete messageGif.picker;
+    onSelect?.(messageGif);
     onClose?.();
   };
 
@@ -138,6 +285,7 @@ const GifPickerSheet = ({ open, onClose, onSelect, authenticatedFetch }) => {
 
         {/* Scroll area with sticky search */}
         <div
+          ref={scrollRef}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
           style={{ scrollbarWidth: "thin", scrollbarColor: "rgba(255,255,255,0.06) transparent" }}
         >
@@ -187,24 +335,38 @@ const GifPickerSheet = ({ open, onClose, onSelect, authenticatedFetch }) => {
           )}
 
           {gifs.length > 0 && (
-            <div className="grid grid-cols-2 gap-2 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-              {gifs.map((gif) => (
-                <button
-                  key={gif.id}
-                  type="button"
-                  onClick={() => handleSelect(gif)}
-                  aria-label="Send this GIF"
-                  className="relative aspect-square min-h-[44px] overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.04] cursor-pointer transition-transform duration-150 hover:border-white/[0.14] active:scale-[0.99]"
-                >
-                  <img
-                    src={gif.previewUrl}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover"
-                  />
-                </button>
-              ))}
+            <div
+              ref={gridRef}
+              className="grid grid-cols-2 gap-2 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))]"
+            >
+              {gifs.map((gif) => {
+                const sources = pickPickerSources(gif, targetWidth, {
+                  saveData,
+                  allowSm,
+                });
+                return (
+                  <button
+                    key={gif.id}
+                    type="button"
+                    onClick={() => handleSelect(gif)}
+                    aria-label="Send this GIF"
+                    className="relative aspect-square min-h-[44px] overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.04] cursor-pointer transition-transform duration-150 hover:border-white/[0.14] active:scale-[0.99]"
+                  >
+                    <AnimatedGif
+                      animatedUrl={sources.animatedUrl}
+                      stillUrl={sources.stillUrl}
+                      fallbackUrl={sources.fallbackUrl}
+                      alt=""
+                      interactive={false}
+                      maxConcurrent={PICKER_MAX_CONCURRENT_MEDIA}
+                      fallbackOnAutoplayBlock
+                      intersectionRootRef={scrollRef}
+                      className="h-full w-full"
+                      mediaClassName="h-full w-full object-cover"
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
 

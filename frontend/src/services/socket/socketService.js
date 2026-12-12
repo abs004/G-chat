@@ -1,6 +1,5 @@
 import { io } from "socket.io-client";
 import { API_BASE_URL } from "../../constants/config.js";
-import { setToken } from "../../utils/token.js";
 import { silentRefresh } from "../../context/AuthContext.jsx";
 
 /**
@@ -47,7 +46,14 @@ export const connectSocket = (token) => {
     // Also skip banned errors — SocketContext's 'banned' handler covers those.
     const isBanError = err.message?.toLowerCase().startsWith("banned:");
 
-    if (!isAuthError || isBanError || isRefreshing) return;
+    // Maintenance rejection is expected while an admin has maintenance on.
+    // The MaintenanceContext keeps polling and reconnects once it is off, so
+    // never treat this as an expired session or start a refresh loop.
+    const isMaintenanceError =
+      err.data?.code === "MAINTENANCE" ||
+      err.message?.toLowerCase().includes("maintenance");
+
+    if (isMaintenanceError || !isAuthError || isBanError || isRefreshing) return;
 
     isRefreshing = true;
 

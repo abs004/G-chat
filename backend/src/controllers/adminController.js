@@ -146,6 +146,9 @@ export const handleGetReports = async (req, res, next) => {
           ? {
               url: threadMessage.gif.url,
               previewUrl: threadMessage.gif.previewUrl || null,
+              animatedUrl: threadMessage.gif.animatedUrl || null,
+              animatedPreviewUrl:
+                threadMessage.gif.animatedPreviewUrl || null,
               width: threadMessage.gif.width || null,
               height: threadMessage.gif.height || null,
               provider: threadMessage.gif.provider || null,
@@ -218,6 +221,8 @@ export const handleGetReportMessages = async (req, res, next) => {
         ? {
             url: msg.gif.url,
             previewUrl: msg.gif.previewUrl || null,
+            animatedUrl: msg.gif.animatedUrl || null,
+            animatedPreviewUrl: msg.gif.animatedPreviewUrl || null,
             width: msg.gif.width || null,
             height: msg.gif.height || null,
             provider: msg.gif.provider || null,
@@ -270,6 +275,8 @@ const shapeAdminThreadMessage = (msg) => {
       ? {
           url: msg.gif.url,
           previewUrl: msg.gif.previewUrl || null,
+          animatedUrl: msg.gif.animatedUrl || null,
+          animatedPreviewUrl: msg.gif.animatedPreviewUrl || null,
           width: msg.gif.width || null,
           height: msg.gif.height || null,
           provider: msg.gif.provider || null,

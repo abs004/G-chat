@@ -330,6 +330,8 @@ const toClientGif = (gif) => {
   return {
     url: gif.url,
     previewUrl: gif.previewUrl || null,
+    animatedUrl: gif.animatedUrl || null,
+    animatedPreviewUrl: gif.animatedPreviewUrl || null,
     width: gif.width || null,
     height: gif.height || null,
     provider: gif.provider || null,
@@ -406,6 +408,7 @@ export const toClientThreadMessage = (
     quotedRemoved = false,
     moderatorNickname = null,
     autoHiddenReportCount = null,
+    reportedByMe = false,
     relationship = THREAD_RELATIONSHIP.NONE,
     friendshipId = null,
     relationshipExpiresAt = null,
@@ -462,6 +465,9 @@ export const toClientThreadMessage = (
     reactions: moderated ? [] : toClientReactionSummary(doc.reactions, viewerId),
     createdAt: doc.createdAt,
     mine,
+    // True only when THIS viewer has a pending report on this message. The
+    // server resolves it per viewer; no reporter id, count or list is exposed.
+    reportedByMe: Boolean(reportedByMe),
     // Viewer-relative friend state for the sender profile card. Own messages
     // and moderated placeholders omit it entirely. `friendshipId` is an opaque
     // request id (never an account id) used by Cancel.
@@ -620,6 +626,25 @@ export const getThreadHistory = async (
     }
   }
 
+  // One batched Report query for the whole page. It answers only "does this
+  // viewer have a pending report on this row?"; reporter identities and report
+  // counts never leave the server.
+  const reportedByMeIds = new Set();
+  if (viewerId && page.length > 0) {
+    const viewerReports = await Report.find({
+      reporter: viewerId,
+      threadMessageId: { $in: page.map((row) => row._id) },
+      status: "pending",
+    })
+      .select("threadMessageId")
+      .lean();
+    for (const report of viewerReports) {
+      if (report.threadMessageId) {
+        reportedByMeIds.add(report.threadMessageId.toString());
+      }
+    }
+  }
+
   const quotedRemovedIds = new Set();
   if (quotedIds.length > 0) {
     const quotedRows = await ThreadMessage.find({ _id: { $in: quotedIds } })
@@ -656,6 +681,7 @@ export const getThreadHistory = async (
           autoHiddenReportCount: row.autoHidden
             ? autoHideCounts.get(row._id.toString()) || 0
             : null,
+          reportedByMe: reportedByMeIds.has(row._id.toString()),
         }
       );
     }),

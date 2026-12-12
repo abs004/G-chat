@@ -61,6 +61,10 @@ const threadMessageSchema = new mongoose.Schema(
     gif: {
       url: { type: String },
       previewUrl: { type: String },
+      // Optional additive renditions. Old rows predate these fields and keep
+      // rendering from `url` / `previewUrl`.
+      animatedUrl: { type: String },
+      animatedPreviewUrl: { type: String },
       width: { type: Number },
       height: { type: Number },
       provider: { type: String },

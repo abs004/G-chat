@@ -17,6 +17,7 @@ import {
   handleUpdateNickname,
 } from "../controllers/authController.js";
 import authenticateToken from "../middleware/auth.js";
+import maintenanceGuard from "../middleware/maintenanceGuard.js";
 
 const router = Router();
 
@@ -69,12 +70,12 @@ router.post("/refresh", handleRefresh);
 router.post("/logout", handleLogout);
 router.get("/verify-email", handleVerifyEmail);
 router.post("/resend-verification", handleResendVerification);
-router.post("/report", authenticateToken, reportLimiter, handleReport);
-router.post("/accept-terms", authenticateToken, handleAcceptTerms);
-router.patch("/avatar", authenticateToken, handleUpdateAvatar);
+router.post("/report", authenticateToken, maintenanceGuard, reportLimiter, handleReport);
+router.post("/accept-terms", authenticateToken, maintenanceGuard, handleAcceptTerms);
+router.patch("/avatar", authenticateToken, maintenanceGuard, handleUpdateAvatar);
 router.post("/forgot-password", handleForgotPassword);
 router.post("/reset-password", handleResetPassword);
-router.post("/feedback", authenticateToken, handleSubmitFeedback);
-router.patch("/nickname", authenticateToken, handleUpdateNickname);
+router.post("/feedback", authenticateToken, maintenanceGuard, handleSubmitFeedback);
+router.patch("/nickname", authenticateToken, maintenanceGuard, handleUpdateNickname);
 
 export default router;

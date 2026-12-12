@@ -199,6 +199,8 @@ Copy `.env.example` to `.env` in each folder and fill in your own values. Never 
 | `GOOGLE_CLIENT_ID` | No | Google OAuth client ID. Google Sign-In returns `503` until this is set. |
 | `GOOGLE_REQUIRE_HD` | No | Set to `true` to require the Google hosted-domain claim to match the college domain. Defaults to `false`. |
 | `KLIPY_API_KEY` | No | Klipy API key. GIF search returns `503` until this is set. |
+| `MAINTENANCE_FORCE_ON` | No | Emergency force-on override. When `true`, maintenance is on regardless of the database setting. Admins can still sign in. Leave unset/`false` for normal dashboard control. |
+| `MAINTENANCE_GRACE_MS` | No | Grace period in milliseconds before non-admin sockets are disconnected when maintenance is turned on; defaults to `4000`. |
 | `NO_THERI_API_URL` | No | External Manglish profanity check endpoint. |
 | `NO_THERI_TIMEOUT_MS` | No | Timeout for the external profanity check; defaults to `4000`. |
 | `BOT_ENABLED` | No | Enables the Umesh bot. Defaults to `false`. |
@@ -225,12 +227,37 @@ Copy `.env.example` to `.env` in each folder and fill in your own values. Never 
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `VITE_API_URL` | Yes | Base URL for the backend API and Socket.IO connection |
-| `VITE_VAPID_PUBLIC_KEY` | For push | Public VAPID key used to create the browser push subscription |
-| `VITE_GOOGLE_CLIENT_ID` | No | Google OAuth client ID; the Google button is hidden when empty |
-| `VITE_MAINTENANCE_MODE` | No | Set to `true` to show the maintenance page to non-admin users |
+| `VITE_API_URL` | Yes | Base URL for the backend API and Socket.IO connection. |
+| `VITE_VAPID_PUBLIC_KEY` | Yes for push | Public VAPID key used to create the browser push subscription. |
+| `VITE_GOOGLE_CLIENT_ID` | No | Google OAuth client ID. The Google button is hidden when this is empty. |
+| `VITE_MAINTENANCE_MODE` | No | Build-time emergency force-on. When `true` at build time, the frontend shows the maintenance page to everyone, including admins, on all non-auth routes. Requires a rebuild/redeploy to change. Intended for backend outages only; use the admin dashboard for normal maintenance. |
 
-### VAPID keys
+Use local environment files and do not commit production secrets or credentials.
+
+## Maintenance mode
+
+Maintenance mode is controlled at runtime from **Admin → Overview → Maintenance mode**. The setting is stored in the `appsettings` collection (singleton document with `key: "global"`), so it survives restarts and needs no redeploy.
+
+- While it is on, non-admin API requests return `503` with `code: "MAINTENANCE"`, non-admin socket connections are refused, and new non-admin socket events are dropped and acknowledged with the same code.
+- Login, signup, refresh, Google sign-in, password reset/verification, the public `GET /api/maintenance-status` endpoint, health checks and all admin routes stay reachable.
+- Turning it on broadcasts `maintenance-updated`, clears non-admins from matchmaking, cancels pending friend-chat invites and disconnects non-admin sockets after a short grace period (`MAINTENANCE_GRACE_MS`). Active 1v1 chats are closed by the existing disconnect cleanup, so no conversations are orphaned.
+- The status is cached in memory for only a few seconds and invalidated immediately on a toggle.
+- The frontend polls the public status on load and every ~45 seconds. A single failed check fails open silently; after three consecutive failures it shows a separate **Can't reach the server** screen and keeps retrying automatically until the server answers.
+- If the database read fails, the API **fails open** (maintenance off) and logs `[Maintenance]` errors, so a database outage cannot lock everyone out. Enforcement still applies as soon as a read succeeds.
+
+**Emergency force-on:** setting `VITE_MAINTENANCE_MODE=true` at build time makes the frontend show the maintenance page to everyone, including admins, on all non-auth routes. It requires a rebuild/redeploy and is intended for backend outages only. Keep the auth/recovery routes reachable so the staff-login link still works; pair it with backend `MAINTENANCE_FORCE_ON=true` if server-side enforcement is needed.
+
+**Recovery:** if the setting is stuck on, sign in as an admin and turn it off from the dashboard. If the dashboard is unreachable, clear the flag directly in MongoDB:
+
+```js
+db.appsettings.updateOne({ key: "global" }, { $set: { maintenanceEnabled: false } })
+```
+
+`MAINTENANCE_FORCE_ON=true` is an emergency force-on override: it wins over the database and blocks the dashboard toggle until the variable is removed and the backend is restarted.
+
+## VAPID keys
+
+Generate a key pair with the `web-push` CLI installed in `backend`:
 
 ```bash
 cd backend

@@ -21,6 +21,10 @@ import {
   handleGetFeedback,
 } from "../controllers/adminController.js";
 import { handlePrimeTimeTest } from "../controllers/pushController.js";
+import {
+  handleGetMaintenanceSettings,
+  handleUpdateMaintenanceSettings,
+} from "../controllers/maintenanceController.js";
 
 const router = Router();
 
@@ -35,6 +39,10 @@ router.get("/reports", handleGetReports);
 router.get("/reports/:conversationId/messages", handleGetReportMessages);
 router.get("/reports/thread/:messageId", handleGetThreadReportContext);
 router.patch("/reports/:reportId", handleUpdateReportStatus);
+
+// ── App-wide maintenance mode ────────────────────────────────────────────────
+router.get("/maintenance", handleGetMaintenanceSettings);
+router.patch("/maintenance", handleUpdateMaintenanceSettings);
 
 // ── Campus Thread moderation ─────────────────────────────────────────────────
 router.get("/thread/settings", handleGetThreadSettings);

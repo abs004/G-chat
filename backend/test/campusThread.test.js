@@ -338,6 +338,7 @@ test("posting stores an encrypted message and broadcasts without any user id", a
       "reactions",
       "relationship",
       "replyTo",
+      "reportedByMe",
       "type",
     ].sort()
   );
@@ -796,8 +797,11 @@ test("admins can remove any thread message and users only receive a placeholder"
   const viewer = await createUser("remove-viewer");
 
   const gif = {
-    url: "https://static.klipy.com/ii/secret.gif",
-    previewUrl: "https://static.klipy.com/ii/secret-preview.jpg",
+    url: "https://static.klipy.com/ii/secret/14/af/secret.gif",
+    previewUrl: "https://static.klipy.com/ii/secret/14/af/secret-preview.jpg",
+    animatedUrl: "https://static.klipy.com/ii/secret/14/af/secret.mp4",
+    animatedPreviewUrl:
+      "https://static.klipy.com/ii/secret/14/af/secret-preview.webp",
     width: 200,
     height: 150,
     provider: "klipy",
@@ -891,6 +895,10 @@ test("admins can remove any thread message and users only receive a placeholder"
     !JSON.stringify(viewerBroadcast).includes("highly sensitive text")
   );
   assert.ok(!JSON.stringify(viewerBroadcast).includes(gif.url));
+  assert.ok(!JSON.stringify(viewerBroadcast).includes(gif.animatedUrl));
+  assert.ok(
+    !JSON.stringify(viewerBroadcast).includes(gif.animatedPreviewUrl)
+  );
 
   // Admin sockets still receive the original evidence and removal metadata.
   const adminBroadcast = adminSocket.emitted
@@ -900,6 +908,11 @@ test("admins can remove any thread message and users only receive a placeholder"
   assert.equal(adminBroadcast.adminView, true);
   assert.equal(adminBroadcast.content, "highly sensitive text");
   assert.equal(adminBroadcast.gif.url, gif.url);
+  assert.equal(adminBroadcast.gif.animatedUrl, gif.animatedUrl);
+  assert.equal(
+    adminBroadcast.gif.animatedPreviewUrl,
+    gif.animatedPreviewUrl
+  );
   assert.equal(adminBroadcast.removedBy, admin.nickname);
   assert.equal(adminBroadcast.removedReason, "doxxing");
   assert.ok(adminBroadcast.removedAt);
@@ -920,6 +933,9 @@ test("admins can remove any thread message and users only receive a placeholder"
   assert.equal(replyShaped.replyTo.content, null);
   assert.equal(replyShaped.replyTo.removed, true);
   assert.ok(!JSON.stringify(page).includes("highly sensitive text"));
+  assert.ok(!JSON.stringify(page).includes(gif.url));
+  assert.ok(!JSON.stringify(page).includes(gif.animatedUrl));
+  assert.ok(!JSON.stringify(page).includes(gif.animatedPreviewUrl));
 
   // A reconnect fetches history through the socket and sees the placeholder.
   const reconnectSocket = connect(viewer);
@@ -1199,8 +1215,11 @@ test("thread GIF messages validate the URL and keep the provider server-side", a
   await emitWithAck(bobSocket, "join-thread", {});
 
   const gif = {
-    url: "https://static.klipy.com/path/loop.gif",
-    previewUrl: "https://static.klipy.com/path/loop-preview.jpg",
+    url: "https://static.klipy.com/ii/loop/14/af/loop.gif",
+    previewUrl: "https://static.klipy.com/ii/loop/14/af/loop-preview.jpg",
+    animatedUrl: "https://static.klipy.com/ii/loop/14/af/loop.mp4",
+    animatedPreviewUrl:
+      "https://static.klipy.com/ii/loop/14/af/loop-small.webp",
     width: 320,
     height: 200,
     provider: "evil-provider",
@@ -1216,6 +1235,8 @@ test("thread GIF messages validate the URL and keep the provider server-side", a
   assert.equal(stored.type, "gif");
   assert.equal(stored.gif.provider, "klipy");
   assert.equal(stored.gif.url, gif.url);
+  assert.equal(stored.gif.animatedUrl, gif.animatedUrl);
+  assert.equal(stored.gif.animatedPreviewUrl, gif.animatedPreviewUrl);
   assert.equal(decryptMessage(stored.content), "[GIF]");
 
   const received = bobSocket.emitted.find(
@@ -1223,6 +1244,65 @@ test("thread GIF messages validate the URL and keep the provider server-side", a
   );
   assert.ok(received);
   assert.equal(received.payload.gif.url, gif.url);
+  assert.equal(received.payload.gif.animatedUrl, gif.animatedUrl);
+  assert.equal(
+    received.payload.gif.animatedPreviewUrl,
+    gif.animatedPreviewUrl
+  );
+
+  // A cross-asset animatedUrl is dropped by validation instead of failing the
+  // send: the stored row and the broadcast carry only the validated URLs.
+  const mixedAck = await emitWithAck(socket, "send-thread-message", {
+    type: "gif",
+    gif: {
+      ...gif,
+      animatedUrl: "https://static.klipy.com/ii/other/loop.mp4",
+    },
+  });
+  assert.equal(mixedAck.ok, true);
+
+  const mixedStored = await ThreadMessage.findById(mixedAck.messageId).lean();
+  assert.equal(mixedStored.gif.url, gif.url);
+  assert.equal("animatedUrl" in mixedStored.gif, false);
+  assert.equal(mixedStored.gif.animatedPreviewUrl, gif.animatedPreviewUrl);
+  assert.ok(!JSON.stringify(mixedStored).includes("ii/other/loop.mp4"));
+
+  const mixedBroadcast = bobSocket.emitted
+    .filter(
+      (entry) =>
+        entry.event === "thread-message" &&
+        entry.payload.gif?.url === gif.url
+    )
+    .at(-1)?.payload;
+  assert.ok(mixedBroadcast);
+  assert.equal(mixedBroadcast.gif.animatedUrl, null);
+  assert.equal(
+    mixedBroadcast.gif.animatedPreviewUrl,
+    gif.animatedPreviewUrl
+  );
+  assert.ok(!JSON.stringify(mixedBroadcast).includes("ii/other/loop.mp4"));
+
+  // Quoting a GIF keeps only the placeholder text; no GIF URL (including the
+  // animated renditions) is copied into the reply snapshot.
+  const quoteAck = await emitWithAck(bobSocket, "send-thread-message", {
+    content: "quoting the gif",
+    replyTo: { messageId: String(ack.messageId) },
+  });
+  assert.equal(quoteAck.ok, true);
+  const quotePayload = socket.emitted.find(
+    (entry) =>
+      entry.event === "thread-message" &&
+      String(entry.payload.replyTo?.messageId) === String(ack.messageId)
+  )?.payload;
+  assert.ok(quotePayload);
+  assert.equal(quotePayload.gif, null);
+  assert.equal(quotePayload.replyTo.type, "gif");
+  assert.equal(quotePayload.replyTo.content, "[GIF]");
+  assert.ok(!JSON.stringify(quotePayload).includes(gif.url));
+  assert.ok(!JSON.stringify(quotePayload).includes(gif.animatedUrl));
+  assert.ok(
+    !JSON.stringify(quotePayload).includes(gif.animatedPreviewUrl)
+  );
 
   const rejected = await emitWithAck(socket, "send-thread-message", {
     type: "gif",
@@ -1230,6 +1310,14 @@ test("thread GIF messages validate the URL and keep the provider server-side", a
   });
   assert.equal(rejected.ok, false);
   assert.equal(rejected.code, "THREAD_VALIDATION");
+
+  // An animated rendition is held to the same host allowlist as the main GIF.
+  const rejectedAnimated = await emitWithAck(socket, "send-thread-message", {
+    type: "gif",
+    gif: { ...gif, animatedUrl: "https://evil.example/loop.mp4" },
+  });
+  assert.equal(rejectedAnimated.ok, false);
+  assert.equal(rejectedAnimated.code, "THREAD_VALIDATION");
 });
 
 test("thread replies are resolved server-side and labelled per viewer", async () => {
@@ -2306,8 +2394,13 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   const viewer = await createUser("auto-viewer");
 
   const gif = {
-    url: "https://static.klipy.com/ii/auto-secret.gif",
-    previewUrl: "https://static.klipy.com/ii/auto-secret-preview.jpg",
+    url: "https://static.klipy.com/ii/auto-secret/14/af/auto-secret.gif",
+    previewUrl:
+      "https://static.klipy.com/ii/auto-secret/14/af/auto-secret-preview.jpg",
+    animatedUrl:
+      "https://static.klipy.com/ii/auto-secret/14/af/auto-secret.mp4",
+    animatedPreviewUrl:
+      "https://static.klipy.com/ii/auto-secret/14/af/auto-secret-preview.webp",
     width: 320,
     height: 200,
     provider: "klipy",
@@ -2342,9 +2435,17 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   assert.equal(stored.autoHidden, false);
   assert.equal(stored.autoHiddenAt, null);
 
-  // A repeat report from the same account is rejected and never counts twice.
+  // A repeat report from the same account is an idempotent success and never
+  // counts twice toward the distinct-reporter threshold.
   const duplicate = await postThreadReport(reporterOne, message);
-  assert.equal(duplicate.status, 400);
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.body.reportedByMe, true);
+  assert.equal(duplicate.body.alreadyReported, true);
+  assert.equal(
+    await Report.countDocuments({ threadMessageId: message._id }),
+    2,
+    "the duplicate created no extra report row"
+  );
   stored = await ThreadMessage.findById(message._id).lean();
   assert.equal(stored.autoHidden, false);
 
@@ -2354,6 +2455,28 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   assert.equal(stored.autoHidden, true);
   assert.ok(stored.autoHiddenAt, "the hold timestamp is recorded");
   assert.equal(stored.deletedByAdmin, false);
+
+  // The report itself keeps the exact renditions users saw, including the
+  // animated and poster URLs, not just the original GIF.
+  const gifReport = await Report.findOne({
+    threadMessageId: message._id,
+  }).lean();
+  assert.deepEqual(gifReport.gifUrls, [
+    gif.url,
+    gif.previewUrl,
+    gif.animatedUrl,
+    gif.animatedPreviewUrl,
+  ]);
+  assert.equal(gifReport.gifSnapshots.length, 1);
+  assert.equal(gifReport.gifSnapshots[0].url, gif.url);
+  assert.equal(gifReport.gifSnapshots[0].previewUrl, gif.previewUrl);
+  assert.equal(gifReport.gifSnapshots[0].animatedUrl, gif.animatedUrl);
+  assert.equal(
+    gifReport.gifSnapshots[0].animatedPreviewUrl,
+    gif.animatedPreviewUrl
+  );
+  assert.equal(gifReport.gifSnapshots[0].width, gif.width);
+  assert.equal(gifReport.gifSnapshots[0].height, gif.height);
 
   // Regular viewers receive a content-free placeholder live.
   const viewerAuto = eventsNamed(viewerSocket, "thread-message-moderated").at(-1)
@@ -2375,6 +2498,10 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   );
   assert.ok(!JSON.stringify(viewerAuto).includes("auto hidden secret"));
   assert.ok(!JSON.stringify(viewerAuto).includes(gif.url));
+  assert.ok(!JSON.stringify(viewerAuto).includes(gif.animatedUrl));
+  assert.ok(
+    !JSON.stringify(viewerAuto).includes(gif.animatedPreviewUrl)
+  );
 
   // Admins keep the evidence plus the distinct reporter count.
   const adminAuto = eventsNamed(adminSocket, "thread-message-moderated").at(-1)
@@ -2384,6 +2511,7 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   assert.equal(adminAuto.autoHidden, true);
   assert.equal(adminAuto.content, "auto hidden secret");
   assert.equal(adminAuto.gif.url, gif.url);
+  assert.equal(adminAuto.gif.animatedUrl, gif.animatedUrl);
   assert.equal(adminAuto.autoHiddenReportCount, 3);
   assert.ok(adminAuto.autoHiddenAt);
 
@@ -2408,6 +2536,9 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   assert.equal(viewerReply.replyTo.content, null);
   assert.equal(viewerReply.replyTo.removed, true);
   assert.ok(!JSON.stringify(viewerPage).includes("auto hidden secret"));
+  assert.ok(!JSON.stringify(viewerPage).includes(gif.url));
+  assert.ok(!JSON.stringify(viewerPage).includes(gif.animatedUrl));
+  assert.ok(!JSON.stringify(viewerPage).includes(gif.animatedPreviewUrl));
 
   const adminPage = await getThreadHistory({
     viewerId: admin._id,
@@ -2418,6 +2549,7 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   );
   assert.equal(adminShaped.content, "auto hidden secret");
   assert.equal(adminShaped.gif.url, gif.url);
+  assert.equal(adminShaped.gif.animatedUrl, gif.animatedUrl);
   assert.equal(adminShaped.autoHidden, true);
   assert.equal(adminShaped.autoHiddenReportCount, 3);
 
@@ -2449,6 +2581,127 @@ test("three distinct reports auto-hide a message and strip it for regular users"
   assert.equal(threadCard.threadAutoHidden, true);
   assert.equal(threadCard.threadReportCount, 3);
   assert.equal(threadCard.threadDeletedByAdmin, false);
+});
+
+test("thread history flags only the viewer's own report and keeps reporter data private", async () => {
+  const author = await createUser("own-report-author");
+  const viewer = await createUser("own-report-viewer");
+  const other = await createUser("own-report-other");
+
+  const base = Date.now() - 60 * 1000;
+  const viewerReported = await createThreadMessage(author, "reported by viewer", {
+    createdAt: new Date(base),
+  });
+  const otherReported = await createThreadMessage(author, "reported by other", {
+    createdAt: new Date(base + 1000),
+  });
+  const unreported = await createThreadMessage(author, "not reported", {
+    createdAt: new Date(base + 2000),
+  });
+
+  const viewerReport = await postThreadReport(viewer, viewerReported);
+  assert.equal(viewerReport.status, 201);
+  assert.equal(viewerReport.body.reportedByMe, true);
+  assert.equal((await postThreadReport(other, otherReported)).status, 201);
+
+  // One message per page proves the flag survives older-page loads.
+  const newestPage = await getThreadHistory({
+    viewerId: viewer._id,
+    limit: 1,
+  });
+  assert.equal(newestPage.messages.length, 1);
+  assert.equal(String(newestPage.messages[0]._id), String(unreported._id));
+  assert.equal(newestPage.messages[0].reportedByMe, false);
+
+  const middlePage = await getThreadHistory({
+    viewerId: viewer._id,
+    limit: 1,
+    before: newestPage.nextBefore,
+  });
+  assert.equal(String(middlePage.messages[0]._id), String(otherReported._id));
+  assert.equal(
+    middlePage.messages[0].reportedByMe,
+    false,
+    "another account's report never marks the viewer"
+  );
+
+  const oldestPage = await getThreadHistory({
+    viewerId: viewer._id,
+    limit: 1,
+    before: middlePage.nextBefore,
+  });
+  assert.equal(String(oldestPage.messages[0]._id), String(viewerReported._id));
+  assert.equal(oldestPage.messages[0].reportedByMe, true);
+
+  // A reconnect replays the same per-viewer state through the socket.
+  const reconnectSocket = connect(viewer);
+  const joined = await emitWithAck(reconnectSocket, "join-thread", {});
+  assert.equal(joined.ok, true);
+  const reconnected = await emitWithAck(
+    reconnectSocket,
+    "get-thread-history",
+    {}
+  );
+  assert.equal(reconnected.ok, true);
+  const again = (doc) =>
+    reconnected.messages.find((m) => String(m._id) === String(doc._id));
+  assert.equal(again(viewerReported).reportedByMe, true);
+  assert.equal(again(otherReported).reportedByMe, false);
+  assert.equal(again(unreported).reportedByMe, false);
+
+  // Non-admins never receive reporter identities or report counts.
+  const shaped = again(viewerReported);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(shaped, "autoHiddenReportCount"),
+    false
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(shaped, "reporter"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(shaped, "reportCount"), false);
+  const serialized = JSON.stringify(reconnected);
+  for (const user of [viewer, other, author]) {
+    assert.ok(
+      !serialized.includes(user._id.toString()),
+      "thread history exposes no account id"
+    );
+  }
+});
+
+test("thread history uses one batched report lookup per page", async () => {
+  const author = await createUser("batch-author");
+  const viewer = await createUser("batch-viewer");
+
+  const messages = [];
+  for (let index = 0; index < 4; index += 1) {
+    messages.push(
+      await createThreadMessage(author, `batch report ${index}`, {
+        createdAt: new Date(Date.now() - 10 * 60 * 1000 + index * 1000),
+      })
+    );
+  }
+
+  assert.equal((await postThreadReport(viewer, messages[0])).status, 201);
+  assert.equal((await postThreadReport(viewer, messages[2])).status, 201);
+
+  const originalFind = Report.find;
+  let findCalls = 0;
+  Report.find = function countedFind(...args) {
+    findCalls += 1;
+    return originalFind.apply(this, args);
+  };
+
+  try {
+    const page = await getThreadHistory({ viewerId: viewer._id });
+    const byId = (doc) =>
+      page.messages.find((m) => String(m._id) === String(doc._id));
+    assert.equal(byId(messages[0]).reportedByMe, true);
+    assert.equal(byId(messages[1]).reportedByMe, false);
+    assert.equal(byId(messages[2]).reportedByMe, true);
+    assert.equal(byId(messages[3]).reportedByMe, false);
+  } finally {
+    Report.find = originalFind;
+  }
+
+  assert.equal(findCalls, 1, "one batch lookup for the whole history page");
 });
 
 test("auto-hide respects settings, admin authors, moderator removals and dismissals", async () => {
@@ -2639,7 +2892,20 @@ test("bulk removal skips removed/unsent rows, scrubs quotes and broadcasts once"
   const hour = 60 * 60 * 1000;
   const now = Date.now();
 
-  const recentOne = await createThreadMessage(target, "recent one");
+  const bulkGif = {
+    url: "https://static.klipy.com/ii/bulk/14/af/bulk.gif",
+    previewUrl: "https://static.klipy.com/ii/bulk/14/af/bulk-preview.jpg",
+    animatedUrl: "https://static.klipy.com/ii/bulk/14/af/bulk.mp4",
+    animatedPreviewUrl:
+      "https://static.klipy.com/ii/bulk/14/af/bulk-preview.webp",
+    width: 320,
+    height: 200,
+    provider: "klipy",
+  };
+  const recentOne = await createThreadMessage(target, "recent one", {
+    type: "gif",
+    gif: bulkGif,
+  });
   const recentTwo = await createThreadMessage(target, "recent two", {
     createdAt: new Date(now - 2 * hour),
   });
@@ -2783,9 +3049,17 @@ test("bulk removal skips removed/unsent rows, scrubs quotes and broadcasts once"
     assert.equal(shaped.moderated, true);
     assert.equal(shaped.adminView, false);
     assert.equal(shaped.content, null);
+    assert.equal(shaped.gif, null);
   }
   assert.ok(!JSON.stringify(viewerBatch[0].payload).includes("recent one"));
   assert.ok(!JSON.stringify(viewerBatch[0].payload).includes("recent two"));
+  assert.ok(!JSON.stringify(viewerBatch[0].payload).includes(bulkGif.url));
+  assert.ok(
+    !JSON.stringify(viewerBatch[0].payload).includes(bulkGif.animatedUrl)
+  );
+  assert.ok(
+    !JSON.stringify(viewerBatch[0].payload).includes(bulkGif.animatedPreviewUrl)
+  );
 
   const adminBatch = eventsNamed(adminSocket, "thread-messages-moderated");
   assert.equal(adminBatch.length, 1);
@@ -2793,6 +3067,16 @@ test("bulk removal skips removed/unsent rows, scrubs quotes and broadcasts once"
     .map((shaped) => shaped.content)
     .sort();
   assert.deepEqual(adminBodies, ["recent one", "recent two"]);
+  const adminGifMessage = adminBatch[0].payload.messages.find(
+    (shaped) => shaped.type === "gif"
+  );
+  assert.ok(adminGifMessage, "admins keep the removed GIF evidence");
+  assert.equal(adminGifMessage.gif.url, bulkGif.url);
+  assert.equal(adminGifMessage.gif.animatedUrl, bulkGif.animatedUrl);
+  assert.equal(
+    adminGifMessage.gif.animatedPreviewUrl,
+    bulkGif.animatedPreviewUrl
+  );
 
   // Admins' own messages are never bulk-removed.
   const adminProtected = await requestJson(

@@ -5,6 +5,7 @@ import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
 import { useSocket } from "../context/SocketContext.jsx";
+import AnimatedGif from "../components/common/AnimatedGif.jsx";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -18,6 +19,85 @@ function formatDate(dateStr) {
     day: "2-digit", month: "short", year: "numeric",
     hour: "2-digit", minute: "2-digit",
   });
+}
+
+/** Reserves the stored GIF shape so evidence previews do not shift on load. */
+const gifAspectRatio = (gif) => {
+  const width = Number(gif?.width) > 0 ? Number(gif.width) : 4;
+  const height = Number(gif?.height) > 0 ? Number(gif.height) : 3;
+  return `${width} / ${height}`;
+};
+
+/**
+ * Report-time GIF evidence. `gifSnapshots` is the structured copy captured
+ * with the report; `gifUrls` keeps the older flat list (including reports
+ * filed before snapshots existed) so links are never lost.
+ */
+function ReportGifEvidence({ snapshots, urls, showPreviews = true }) {
+  const allSnapshots = Array.isArray(snapshots)
+    ? snapshots.filter((gif) => gif?.url)
+    : [];
+  const previews = showPreviews ? allSnapshots.slice(0, 6) : [];
+  const links = Array.isArray(urls) ? urls.filter(Boolean) : [];
+
+  if (previews.length === 0 && links.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-[#4B5563] text-[0.65rem] font-semibold uppercase tracking-wide">
+        GIF evidence
+      </p>
+
+      {previews.length > 0 && (
+        <div className="grid grid-cols-2 gap-2">
+          {previews.map((gif) => (
+            <a
+              key={gif.url}
+              href={gif.url}
+              target="_blank"
+              rel="noreferrer"
+              className="block overflow-hidden rounded-lg border border-white/[0.08] bg-black/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+            >
+              <div className="w-full" style={{ aspectRatio: gifAspectRatio(gif) }}>
+                <AnimatedGif
+                  animatedUrl={gif.animatedUrl || gif.url}
+                  stillUrl={gif.previewUrl || gif.url}
+                  fallbackUrl={gif.url}
+                  alt="GIF evidence"
+                  className="h-full w-full"
+                  mediaClassName="h-full w-full object-contain"
+                />
+              </div>
+            </a>
+          ))}
+        </div>
+      )}
+
+      {showPreviews && allSnapshots.length > previews.length && (
+        <p className="text-[0.65rem] text-[#6B7280]">
+          {allSnapshots.length - previews.length} more GIF
+          {allSnapshots.length - previews.length === 1 ? "" : "s"} in the URL
+          list.
+        </p>
+      )}
+
+      {links.length > 0 && (
+        <div className="flex flex-col gap-1">
+          {links.map((url) => (
+            <a
+              key={url}
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-emerald-400 hover:text-emerald-300 text-xs break-all underline underline-offset-2"
+            >
+              {url}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ── Sidebar nav items ─────────────────────────────────────────────────────────
@@ -488,6 +568,290 @@ function ThreadSettingsCard({ authenticatedFetch }) {
   );
 }
 
+// Converts an ISO date to the local value a datetime-local input expects.
+function toLocalDateTimeInput(iso) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate()
+  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+// App-wide maintenance mode. The setting is stored in AppSettings, so turning
+// it on/off needs no redeploy. Activating it disconnects non-admin sockets and
+// warns the admin first.
+function MaintenanceCard({ authenticatedFetch }) {
+  const { socket } = useSocket();
+  const [enabled, setEnabled] = useState(null);
+  const [message, setMessage] = useState("");
+  const [eta, setEta] = useState("");
+  const [updatedByName, setUpdatedByName] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [forceOn, setForceOn] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const applySettings = (data) => {
+    setEnabled(data.enabled === true);
+    setMessage(data.message || "");
+    setEta(toLocalDateTimeInput(data.eta));
+    setUpdatedByName(data.updatedByName || null);
+    setUpdatedAt(data.updatedAt || null);
+    setForceOn(data.forceOn === true);
+  };
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/maintenance`,
+        { headers: authHeaders() }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Failed to load maintenance mode");
+      applySettings(data);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, [authenticatedFetch]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // Keep the card in sync when another admin tab changes the setting.
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onMaintenanceUpdated = () => {
+      setNotice("");
+      load();
+    };
+    socket.on("maintenance-updated", onMaintenanceUpdated);
+    return () => socket.off("maintenance-updated", onMaintenanceUpdated);
+  }, [socket, load]);
+
+  const patchSettings = async (body) => {
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/maintenance`,
+        {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify(body),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Failed to update maintenance mode");
+      applySettings(data);
+      return true;
+    } catch (err) {
+      setError(err.message);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const etaIso = () => {
+    if (!eta) return null;
+    const parsed = new Date(eta);
+    return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
+  };
+
+  const saveDetails = async () => {
+    if (saving || enabled === null) return;
+    const iso = etaIso();
+    if (iso === undefined) {
+      setError("Enter a valid ETA date or leave it blank");
+      return;
+    }
+    const ok = await patchSettings({ message: message.trim(), eta: iso });
+    if (ok) setNotice("Maintenance details saved.");
+  };
+
+  const requestToggle = () => {
+    if (saving || enabled === null || forceOn) return;
+    if (enabled) {
+      setConfirming(false);
+      patchSettings({ enabled: false });
+      return;
+    }
+    setConfirming(true);
+  };
+
+  const confirmEnable = async () => {
+    if (saving) return;
+    const iso = etaIso();
+    if (iso === undefined) {
+      setError("Enter a valid ETA date or leave it blank");
+      return;
+    }
+    const ok = await patchSettings({
+      enabled: true,
+      message: message.trim(),
+      eta: iso,
+    });
+    if (ok) {
+      setConfirming(false);
+      setNotice("Maintenance mode is ON.");
+    }
+  };
+
+  return (
+    <div className="mt-3 bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-orange-500/10 text-orange-400 flex items-center justify-center shrink-0">
+            <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M14.7 6.3a4 4 0 105.0 5.0l-8.4 8.4a2.1 2.1 0 01-3-3l8.4-8.4z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 3l1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2z" />
+            </svg>
+          </div>
+          <div className="min-w-0">
+            <p className="text-white text-sm font-semibold">Maintenance mode</p>
+            <p className="text-[#6B7280] text-xs leading-relaxed mt-0.5">
+              Shows the maintenance page and blocks non-admin API/socket access.
+              Stored in the database, so no redeploy is needed.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled === true}
+          aria-label="Toggle maintenance mode"
+          disabled={saving || enabled === null || forceOn || confirming}
+          onClick={requestToggle}
+          className={`relative w-11 h-6 rounded-full border transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-default ${
+            enabled
+              ? "bg-orange-500 border-orange-400"
+              : "bg-white/[0.08] border-white/[0.12]"
+          }`}
+        >
+          <span
+            className={`absolute top-[3px] left-[3px] w-[18px] h-[18px] rounded-full bg-white transition-transform ${
+              enabled ? "translate-x-[20px]" : "translate-x-0"
+            }`}
+          />
+        </button>
+      </div>
+
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
+        <p className={`text-xs font-semibold ${enabled ? "text-orange-400" : "text-[#9CA3AF]"}`}>
+          {enabled === null
+            ? "Loading…"
+            : forceOn
+              ? "Forced ON by environment override"
+              : enabled
+                ? "On — non-admins are blocked"
+                : "Off — everyone can use the app"}
+        </p>
+        <p className="text-[#6B7280] text-[0.68rem] mt-1">
+          {updatedAt
+            ? updatedByName
+              ? `Last changed by ${updatedByName} · ${formatDate(updatedAt)}`
+              : `Last changed ${formatDate(updatedAt)}`
+            : "No changes recorded yet"}
+        </p>
+      </div>
+
+      {forceOn && (
+        <div className="rounded-xl border border-orange-500/25 bg-orange-500/10 px-3 py-2.5">
+          <p className="text-orange-300 text-xs font-semibold">
+            Environment force-on is active
+          </p>
+          <p className="text-[#D1D5DB] text-[0.68rem] leading-relaxed mt-1">
+            MAINTENANCE_FORCE_ON (or the legacy VITE_MAINTENANCE_MODE) is set.
+            The database toggle cannot turn maintenance off until that variable
+            is removed.
+          </p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[#9CA3AF] text-[0.68rem] font-semibold uppercase tracking-wide">
+            Public message
+          </span>
+          <textarea
+            value={message}
+            onChange={(event) => setMessage(event.target.value.slice(0, 300))}
+            maxLength={300}
+            rows={3}
+            placeholder="Short message shown on the maintenance page"
+            className="w-full resize-none rounded-xl bg-white/[0.03] border border-white/[0.08] text-white text-xs px-3 py-2 outline-none focus:border-orange-500/40 placeholder:text-[#4B5563]"
+          />
+          <span className="text-[#4B5563] text-[0.62rem] text-right">
+            {message.length}/300
+          </span>
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[#9CA3AF] text-[0.68rem] font-semibold uppercase tracking-wide">
+            Expected back (optional)
+          </span>
+          <input
+            type="datetime-local"
+            value={eta}
+            onChange={(event) => setEta(event.target.value)}
+            className="w-full rounded-xl bg-white/[0.03] border border-white/[0.08] text-white text-xs px-3 py-2 outline-none focus:border-orange-500/40 [color-scheme:dark]"
+          />
+          <button
+            type="button"
+            onClick={saveDetails}
+            disabled={saving || enabled === null}
+            className="self-start text-[0.68rem] font-semibold px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer disabled:opacity-50"
+          >
+            {saving ? "Saving…" : "Save details"}
+          </button>
+        </label>
+      </div>
+
+      {confirming && (
+        <div className="rounded-xl border border-orange-500/25 bg-orange-500/10 px-3 py-2.5 flex flex-col gap-2">
+          <p className="text-orange-300 text-xs font-semibold">
+            Turn on maintenance mode?
+          </p>
+          <p className="text-[#D1D5DB] text-[0.68rem] leading-relaxed">
+            All non-admin users will be disconnected and see the maintenance
+            page. Active 1v1 chats will end normally for their partners. Admins
+            keep full access.
+          </p>
+          <div className="flex items-center gap-2 mt-1">
+            <button
+              type="button"
+              onClick={confirmEnable}
+              disabled={saving}
+              className="text-[0.68rem] font-semibold px-3 py-1.5 rounded-lg bg-orange-500 text-black border-none cursor-pointer disabled:opacity-50"
+            >
+              {saving ? "Enabling…" : "Enable maintenance"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(false)}
+              disabled={saving}
+              className="text-[0.68rem] font-semibold px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {notice && <p className="text-emerald-400 text-xs">{notice}</p>}
+      {error && <p className="text-red-400 text-xs">{error}</p>}
+    </div>
+  );
+}
+
 function OverviewTab({ authenticatedFetch }) {
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -604,6 +968,7 @@ function OverviewTab({ authenticatedFetch }) {
       </div>
 
       <ThreadSettingsCard authenticatedFetch={authenticatedFetch} />
+      <MaintenanceCard authenticatedFetch={authenticatedFetch} />
     </div>
   );
 }
@@ -687,12 +1052,19 @@ function ChatModal({ conversationId, onClose, authenticatedFetch }) {
               </div>
               {msg.type === "gif" && msg.gif?.url ? (
                 <div className="flex flex-col gap-1.5">
-                  <img
-                    src={msg.gif.previewUrl || msg.gif.url}
-                    alt="Reported GIF"
-                    loading="lazy"
-                    className="max-h-40 w-auto max-w-full rounded-lg border border-white/[0.08] object-contain"
-                  />
+                  <div
+                    className="w-[min(14rem,65vw)] max-h-40 max-w-full overflow-hidden rounded-lg border border-white/[0.08] bg-black/20"
+                    style={{ aspectRatio: gifAspectRatio(msg.gif) }}
+                  >
+                    <AnimatedGif
+                      animatedUrl={msg.gif.animatedUrl || msg.gif.url}
+                      stillUrl={msg.gif.previewUrl || msg.gif.url}
+                      fallbackUrl={msg.gif.url}
+                      alt="Reported GIF"
+                      className="h-full w-full"
+                      mediaClassName="h-full w-full object-contain"
+                    />
+                  </div>
                   <a
                     href={msg.gif.url}
                     target="_blank"
@@ -926,11 +1298,19 @@ function ThreadReportModal({ messageId, authenticatedFetch, onClose, onRefresh }
 
               {msg.type === "gif" && msg.gif?.url ? (
                 <div className="flex flex-col gap-1.5">
-                  <img
-                    src={msg.gif.previewUrl || msg.gif.url}
-                    alt="GIF evidence"
-                    className="max-h-56 w-auto max-w-full rounded-xl border border-white/[0.08] object-contain"
-                  />
+                  <div
+                    className="w-[min(18rem,70vw)] max-h-56 max-w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black/20"
+                    style={{ aspectRatio: gifAspectRatio(msg.gif) }}
+                  >
+                    <AnimatedGif
+                      animatedUrl={msg.gif.animatedUrl || msg.gif.url}
+                      stillUrl={msg.gif.previewUrl || msg.gif.url}
+                      fallbackUrl={msg.gif.url}
+                      alt="GIF evidence"
+                      className="h-full w-full"
+                      mediaClassName="h-full w-full object-contain"
+                    />
+                  </div>
                   <a
                     href={msg.gif.url}
                     target="_blank"
@@ -1306,11 +1686,23 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
             </div>
             {report.threadGif ? (
               <div className="flex flex-col gap-1">
-                <img
-                  src={report.threadGif.previewUrl || report.threadGif.url}
-                  alt="Reported GIF"
-                  className="max-h-40 w-auto max-w-full rounded-lg border border-white/[0.08] object-contain"
-                />
+                <div
+                  className="w-[min(14rem,65vw)] max-h-40 max-w-full overflow-hidden rounded-lg border border-white/[0.08] bg-black/20"
+                  style={{ aspectRatio: gifAspectRatio(report.threadGif) }}
+                >
+                  <AnimatedGif
+                    animatedUrl={
+                      report.threadGif.animatedUrl || report.threadGif.url
+                    }
+                    stillUrl={
+                      report.threadGif.previewUrl || report.threadGif.url
+                    }
+                    fallbackUrl={report.threadGif.url}
+                    alt="Reported GIF"
+                    className="h-full w-full"
+                    mediaClassName="h-full w-full object-contain"
+                  />
+                </div>
                 <a
                   href={report.threadGif.url}
                   target="_blank"
@@ -1386,22 +1778,11 @@ function ReportCard({ report, onRefresh, authenticatedFetch }) {
           </div>
         )}
 
-        {Array.isArray(report.gifUrls) && report.gifUrls.length > 0 && (
-          <div className="flex flex-col gap-1">
-            <p className="text-[#4B5563] text-[0.65rem] font-semibold uppercase tracking-wide">GIF URLs</p>
-            {report.gifUrls.map((url) => (
-              <a
-                key={url}
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-                className="text-emerald-400 hover:text-emerald-300 text-xs break-all underline underline-offset-2"
-              >
-                {url}
-              </a>
-            ))}
-          </div>
-        )}
+        <ReportGifEvidence
+          snapshots={report.gifSnapshots}
+          urls={report.gifUrls}
+          showPreviews={!report.isThreadReport || !report.threadGif}
+        />
 
         {/* Emails */}
         <div className="grid grid-cols-2 gap-3">

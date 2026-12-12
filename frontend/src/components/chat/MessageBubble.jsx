@@ -3,6 +3,7 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
 import { CornerDownLeft, ShieldAlert, Trash2 } from "lucide-react";
 import { ALLOWED_REACTIONS, reactionLabel } from "../../constants/reactions.js";
+import AnimatedGif from "../common/AnimatedGif.jsx";
 import BotAvatar from "./BotAvatar.jsx";
 
 const SWIPE_THRESHOLD = 60;
@@ -158,12 +159,13 @@ const GifContent = ({ gif }) => {
           GIF couldn&apos;t load
         </div>
       ) : (
-        <img
-          src={gif.url}
+        <AnimatedGif
+          animatedUrl={gif.animatedUrl || gif.url}
+          stillUrl={gif.previewUrl || gif.url}
+          fallbackUrl={gif.url}
           alt="GIF"
-          loading="lazy"
-          decoding="async"
-          className="h-full w-full object-cover"
+          className="h-full w-full"
+          mediaClassName="h-full w-full object-cover"
           onError={() => setFailed(true)}
         />
       )}
@@ -196,6 +198,7 @@ const MessageBubble = ({
   keyboardMenu = false,
   disableTextSelection = false,
   onMenuOpenChange = null,
+  menuCloseSignal = 0,
   unsendLabel = "Delete",
 }) => {
   const { avatarSeed, avatarOptions } = useAuth();
@@ -287,6 +290,7 @@ const MessageBubble = ({
   const [menuPosition, setMenuPosition] = useState(null);
   const pressTimer = useRef(null);
   const menuRef = useRef(null);
+  const lastMenuCloseSignalRef = useRef(menuCloseSignal);
 
   const clearPressTimer = () => {
     if (pressTimer.current) {
@@ -315,6 +319,15 @@ const MessageBubble = ({
     if (!showActionSheet) return undefined;
     return () => onMenuOpenChange?.(false);
   }, [showActionSheet, onMenuOpenChange]);
+
+  // The page can ask every row to drop its menu (for example after a report
+  // succeeds). This also releases the friend-request popup queue pause.
+  useEffect(() => {
+    if (menuCloseSignal === lastMenuCloseSignalRef.current) return;
+    lastMenuCloseSignalRef.current = menuCloseSignal;
+    setShowActionSheet(false);
+    onMenuOpenChange?.(false);
+  }, [menuCloseSignal, onMenuOpenChange]);
 
   const handleTouchStart = (e) => {
     // Swipe-to-reply stays available for normal messages, but not on the

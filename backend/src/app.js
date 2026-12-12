@@ -9,6 +9,7 @@ import adminRoutes from "./routes/admin.js";
 import pushRoutes from "./routes/push.js";
 import friendRoutes from "./routes/friends.js";
 import gifRoutes from "./routes/gifs.js";
+import maintenanceRoutes from "./routes/maintenance.js";
 import errorHandler from "./middleware/errorHandler.js";
 
 /**
@@ -36,6 +37,9 @@ const createApp = () => {
   });
 
   // ── Routes ────────────────────────────────────────────────────────────────
+  // Public maintenance status is deliberately mounted before the guarded
+  // application routes.
+  app.use("/api", maintenanceRoutes);
   app.use("/", authRoutes);
   app.use("/messages", messageRoutes);
   app.use("/profile", profileRoutes);

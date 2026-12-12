@@ -1,6 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import authenticateToken from "../middleware/auth.js";
+import maintenanceGuard from "../middleware/maintenanceGuard.js";
 import {
   handleSaveSubscription,
   handleDeleteSubscription,
@@ -34,13 +35,13 @@ const actionLimiter = rateLimit({
   message: rateLimitMessage,
 });
 
-// All routes require a valid auth token
-router.post("/subscribe", authenticateToken, handleSaveSubscription);
-router.delete("/subscribe", authenticateToken, handleDeleteSubscription);
-router.post("/detach", authenticateToken, actionLimiter, handleDetachSubscription);
+// All routes require a valid auth token, then the maintenance gate.
+router.post("/subscribe", authenticateToken, maintenanceGuard, handleSaveSubscription);
+router.delete("/subscribe", authenticateToken, maintenanceGuard, handleDeleteSubscription);
+router.post("/detach", authenticateToken, maintenanceGuard, actionLimiter, handleDetachSubscription);
 
-router.get("/status", authenticateToken, statusLimiter, handleGetPushStatus);
-router.post("/pause", authenticateToken, actionLimiter, handlePausePush);
-router.post("/resume", authenticateToken, actionLimiter, handleResumePush);
+router.get("/status", authenticateToken, maintenanceGuard, statusLimiter, handleGetPushStatus);
+router.post("/pause", authenticateToken, maintenanceGuard, actionLimiter, handlePausePush);
+router.post("/resume", authenticateToken, maintenanceGuard, actionLimiter, handleResumePush);
 
 export default router;

@@ -102,7 +102,9 @@ self.addEventListener("fetch", (event) => {
   // Never intercept third-party requests (fonts, CDNs, …).
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept API or Socket.IO traffic.
+  // Never intercept API or Socket.IO traffic. This covers the public
+  // maintenance-status polling endpoint and every other API call, so none of
+  // them can ever be served from a service-worker cache.
   if (
     url.pathname === "/api" ||
     url.pathname.startsWith("/api/") ||

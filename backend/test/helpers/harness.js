@@ -57,6 +57,8 @@ export const startTestServer = async (envOverrides = {}) => {
 
   return {
     baseUrl: `http://127.0.0.1:${port}`,
+    app,
+    server,
     mongoose,
     User,
     googleAuth,

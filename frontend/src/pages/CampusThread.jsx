@@ -46,6 +46,10 @@ const REPORT_REASONS = [
   { value: "other", label: "Something else" },
 ];
 
+// A report must never leave the dialog stuck in the submitting state. The
+// request is small, so anything beyond this is treated as a retryable timeout.
+const REPORT_TIMEOUT_MS = 12000;
+
 const threadErrorText = (code, message) => {
   switch (code) {
     case "THREAD_RATE_LIMITED":
@@ -285,6 +289,7 @@ export default function CampusThread() {
   const [reportTarget, setReportTarget] = useState(null);
   const [reportReason, setReportReason] = useState("harassment");
   const [reportDescription, setReportDescription] = useState("");
+  const [reportError, setReportError] = useState("");
   const [reporting, setReporting] = useState(false);
   const [requestingId, setRequestingId] = useState(null);
   const [cancellingId, setCancellingId] = useState(null);
@@ -297,6 +302,7 @@ export default function CampusThread() {
   const [threadRequestQueue, setThreadRequestQueue] = useState([]);
   const [respondingRequestId, setRespondingRequestId] = useState(null);
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [menuCloseSignal, setMenuCloseSignal] = useState(0);
 
   // A non-admin is locked out of posting only while the admin-only switch is
   // on; mute/ban state stays in `canPost`, exactly as before.
@@ -309,6 +315,8 @@ export default function CampusThread() {
   const loadingOlderRef = useRef(false);
   const requestTimerRef = useRef(null);
   const responseTimerRef = useRef(null);
+  // Synchronous guard: two taps can land before React re-renders `reporting`.
+  const reportingRef = useRef(false);
   // A ref mirror of `messages` so socket callbacks can read the rows the user
   // currently holds without re-subscribing on every message change.
   const messagesRef = useRef([]);
@@ -611,7 +619,13 @@ export default function CampusThread() {
       // immediately, without waiting for a refresh.
       setMessages((prev) =>
         prev.map((existing) => {
-          if (String(existing._id) === moderatedId) return message;
+          if (String(existing._id) === moderatedId) {
+            // Keep the viewer's own report flag: a moderation broadcast has no
+            // per-viewer report lookup and must not make Report reappear.
+            return existing.reportedByMe
+              ? { ...message, reportedByMe: true }
+              : message;
+          }
           if (
             existing.replyTo?.messageId &&
             String(existing.replyTo.messageId) === moderatedId
@@ -645,7 +659,11 @@ export default function CampusThread() {
       setMessages((prev) =>
         prev.map((existing) => {
           const replacement = byId.get(String(existing._id));
-          if (replacement) return replacement;
+          if (replacement) {
+            return existing.reportedByMe
+              ? { ...replacement, reportedByMe: true }
+              : replacement;
+          }
           if (
             existing.replyTo?.messageId &&
             byId.has(String(existing.replyTo.messageId))
@@ -672,7 +690,11 @@ export default function CampusThread() {
       const restoredId = String(message._id);
       setMessages((prev) =>
         prev.map((existing) =>
-          String(existing._id) === restoredId ? message : existing
+          String(existing._id) === restoredId
+            ? existing.reportedByMe
+              ? { ...message, reportedByMe: true }
+              : message
+            : existing
         )
       );
     };
@@ -993,9 +1015,23 @@ export default function CampusThread() {
     });
   };
 
+  const closeReportDialog = useCallback(() => {
+    setReportTarget(null);
+    setReportReason("harassment");
+    setReportDescription("");
+    setReportError("");
+  }, []);
+
   const submitReport = async () => {
-    if (!reportTarget || reporting) return;
+    if (!reportTarget || reportingRef.current) return;
+
+    const messageId = String(reportTarget._id);
+    reportingRef.current = true;
     setReporting(true);
+    setReportError("");
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REPORT_TIMEOUT_MS);
 
     try {
       const res = await authenticatedFetch(`${API_BASE_URL}/report`, {
@@ -1005,20 +1041,40 @@ export default function CampusThread() {
           Authorization: `Bearer ${getToken()}`,
         },
         body: JSON.stringify({
-          threadMessageId: String(reportTarget._id),
+          threadMessageId: messageId,
           reason: reportReason,
           description: reportDescription.trim() || undefined,
         }),
+        signal: controller.signal,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "Failed to submit report");
 
-      setReportTarget(null);
-      setReportDescription("");
-      showNotice("Report submitted. We will review it shortly.", "success");
+      // A fresh report and an "already reported" no-op are both success. Flag
+      // the row locally right away so Report disappears before the next refresh;
+      // history/reconnect will carry the same flag from the server.
+      setMessages((prev) =>
+        prev.map((message) =>
+          String(message._id) === messageId
+            ? { ...message, reportedByMe: true }
+            : message
+        )
+      );
+      closeReportDialog();
+      setActionMenuOpen(false);
+      // Closes any row menu that might still be mounted behind the dialog, and
+      // lets the friend-request queue resume immediately.
+      setMenuCloseSignal((value) => value + 1);
+      showNotice("Report sent. We will review it shortly.", "success");
     } catch (err) {
-      showNotice(err.message || "Failed to submit report", "error");
+      setReportError(
+        err?.name === "AbortError"
+          ? "Report timed out. Please try again."
+          : err?.message || "Failed to submit report"
+      );
     } finally {
+      clearTimeout(timeout);
+      reportingRef.current = false;
       setReporting(false);
     }
   };
@@ -1101,7 +1157,10 @@ export default function CampusThread() {
   // counter. While the profile card or a message action menu is open, keep the
   // queue paused so the popup cannot cover those surfaces.
   const activeThreadRequest =
-    !profileCard && !actionMenuOpen && threadRequestQueue.length > 0
+    !profileCard &&
+    !actionMenuOpen &&
+    !reportTarget &&
+    threadRequestQueue.length > 0
       ? threadRequestQueue[0]
       : null;
 
@@ -1132,8 +1191,12 @@ export default function CampusThread() {
   const getThreadMenuActions = (message, { isOwn } = {}) => {
     if (isOwn || message.moderated) return [];
 
-    const actions = [
-      {
+    const actions = [];
+
+    // Once this viewer has a pending report on the row, the option is removed.
+    // Someone else's report never hides it: `reportedByMe` is viewer-specific.
+    if (!message.reportedByMe) {
+      actions.push({
         key: "report",
         label: "Report",
         icon: <Flag size={16} />,
@@ -1141,9 +1204,10 @@ export default function CampusThread() {
           setReportTarget(message);
           setReportReason("harassment");
           setReportDescription("");
+          setReportError("");
         },
-      },
-    ];
+      });
+    }
 
     if (canModerate) {
       actions.push({
@@ -1345,6 +1409,7 @@ export default function CampusThread() {
                 onOpenProfile={openProfileCard}
                 getMessageMenuActions={getThreadMenuActions}
                 onMenuOpenChange={setActionMenuOpen}
+                menuCloseSignal={menuCloseSignal}
                 replyDisabled={postingBlockedByAdminOnly}
                 onReply={(target) => {
                   if (postingBlockedByAdminOnly) return;
@@ -1527,7 +1592,7 @@ export default function CampusThread() {
                 </p>
               </div>
               <button
-                onClick={() => !reporting && setReportTarget(null)}
+                onClick={() => !reporting && closeReportDialog()}
                 aria-label="Close report dialog"
                 className="text-[#6B7280] hover:text-white bg-transparent border-none cursor-pointer p-1"
               >
@@ -1574,9 +1639,15 @@ export default function CampusThread() {
               className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-xs text-white placeholder-[#4B5563] outline-none focus:border-emerald-500/40 resize-none"
             />
 
+            {reportError && (
+              <p role="alert" className="text-[0.7rem] leading-relaxed text-red-400">
+                {reportError}
+              </p>
+            )}
+
             <div className="flex items-center justify-end gap-2">
               <button
-                onClick={() => setReportTarget(null)}
+                onClick={closeReportDialog}
                 disabled={reporting}
                 className="text-xs font-semibold px-3.5 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer transition-colors disabled:opacity-50"
               >
