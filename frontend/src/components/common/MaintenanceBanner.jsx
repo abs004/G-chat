@@ -21,7 +21,7 @@ export default function MaintenanceBanner() {
           Maintenance mode is ON
         </span>
         <Link
-          to="/admin"
+          to="/admin?tab=controls"
           className="text-[0.68rem] font-semibold text-black bg-amber-400 hover:bg-amber-300 rounded-full px-2.5 py-1 no-underline transition-colors"
         >
           Manage

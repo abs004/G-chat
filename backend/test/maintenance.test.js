@@ -155,7 +155,7 @@ test("missing settings document means maintenance is off and status is uncached"
 });
 
 test("status endpoint returns the stored message and ETA", async () => {
-  const eta = new Date("2026-12-20T10:00:00.000Z");
+  const eta = new Date(Date.now() + 24 * 60 * 60 * 1000);
   await setStoredSettings({
     maintenanceEnabled: true,
     maintenanceMessage: "Back at noon",
@@ -247,7 +247,7 @@ test("toggling is admin-only, validated, audited and persists across cache reset
   });
   assert.equal(tooLong.status, 400);
 
-  const eta = new Date("2026-12-21T08:30:00.000Z");
+  const eta = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const enabled = await requestJson(ctx.baseUrl, "/admin/maintenance", {
     method: "PATCH",
     headers: authHeaders(adminToken),
@@ -287,6 +287,96 @@ test("toggling is admin-only, validated, audited and persists across cache reset
 
   const off = await requestJson(ctx.baseUrl, "/api/maintenance-status");
   assert.equal(off.body.enabled, false);
+});
+
+test("turning maintenance off clears the saved ETA but keeps the public message", async () => {
+  const { token: adminToken } = await createUser({ admin: true });
+  const eta = new Date(Date.now() + 60 * 60 * 1000);
+
+  const on = await requestJson(ctx.baseUrl, "/admin/maintenance", {
+    method: "PATCH",
+    headers: authHeaders(adminToken),
+    body: { enabled: true, message: "Back soon", eta: eta.toISOString() },
+  });
+  assert.equal(on.status, 200);
+  assert.equal(on.body.eta, eta.toISOString());
+  assert.equal(on.body.message, "Back soon");
+
+  const off = await requestJson(ctx.baseUrl, "/admin/maintenance", {
+    method: "PATCH",
+    headers: authHeaders(adminToken),
+    body: { enabled: false },
+  });
+  assert.equal(off.status, 200);
+  assert.equal(off.body.enabled, false);
+  assert.equal(off.body.eta, null);
+  assert.equal(off.body.message, "Back soon");
+
+  const stored = await AppSettings.findOne({ key: "global" }).lean();
+  assert.equal(stored.maintenanceEnabled, false);
+  assert.equal(stored.maintenanceEta, null);
+  assert.equal(stored.maintenanceMessage, "Back soon");
+
+  const adminView = await requestJson(ctx.baseUrl, "/admin/maintenance", {
+    headers: authHeaders(adminToken),
+  });
+  assert.equal(adminView.status, 200);
+  assert.equal(adminView.body.eta, null);
+  assert.equal(adminView.body.message, "Back soon");
+
+  const publicView = await requestJson(ctx.baseUrl, "/api/maintenance-status");
+  assert.deepEqual(publicView.body, {
+    enabled: false,
+    message: "Back soon",
+    eta: null,
+  });
+});
+
+test("a past ETA is omitted from the public status and live event while maintenance is on", async () => {
+  const { token: adminToken } = await createUser({ admin: true });
+  const adminSocket = await connect(adminToken);
+  const pastEta = new Date(Date.now() - 60 * 60 * 1000);
+
+  const liveEvent = waitForEvent(adminSocket, "maintenance-updated");
+  const on = await requestJson(ctx.baseUrl, "/admin/maintenance", {
+    method: "PATCH",
+    headers: authHeaders(adminToken),
+    body: {
+      enabled: true,
+      message: "Still working on it",
+      eta: pastEta.toISOString(),
+    },
+  });
+  assert.equal(on.status, 200);
+  assert.equal(on.body.enabled, true);
+  assert.equal(on.body.message, "Still working on it");
+
+  const status = await requestJson(ctx.baseUrl, "/api/maintenance-status");
+  assert.deepEqual(status.body, {
+    enabled: true,
+    message: "Still working on it",
+    eta: null,
+  });
+
+  const live = await liveEvent;
+  assert.equal(live.enabled, true);
+  assert.equal(live.message, "Still working on it");
+  assert.equal(live.eta, null);
+
+  // A future ETA is still published and survives a details-only save.
+  const futureEta = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  const details = await requestJson(ctx.baseUrl, "/admin/maintenance", {
+    method: "PATCH",
+    headers: authHeaders(adminToken),
+    body: { eta: futureEta.toISOString() },
+  });
+  assert.equal(details.status, 200);
+  const withFuture = await requestJson(ctx.baseUrl, "/api/maintenance-status");
+  assert.deepEqual(withFuture.body, {
+    enabled: true,
+    message: "Still working on it",
+    eta: futureEta.toISOString(),
+  });
 });
 
 test("a settings read failure fails open and logs", async () => {

@@ -157,17 +157,39 @@ const joinThreadRoom = async (socket) => {
 
 /**
  * Broadcasts the current slow-mode/admin-only switches to everyone currently
- * in the thread room, so non-admin composers lock/unlock without a refresh.
+ * in the thread room, plus every connected admin socket (admins on the Admin
+ * Dashboard are not in the thread room). Each socket receives the event once,
+ * even when it is both an admin and a thread-room member. The payload carries
+ * no user ids.
  */
 export const broadcastThreadSettings = (io, settings = {}) => {
-  if (!io || typeof io.to !== "function") return;
+  if (!io) return;
 
-  io.to(THREAD_ROOM).emit("thread-settings-updated", {
+  const payload = {
     slowMode: settings.slowMode === true,
     adminOnly: settings.adminOnly === true,
     autoHideEnabled: settings.autoHideEnabled !== false,
     slowModeSeconds: Math.round(THREAD_SLOW_MODE_INTERVAL_MS / 1000),
-  });
+  };
+
+  // Enumerate connected sockets once so an admin who is also in the thread
+  // room cannot be notified twice. `socket.isAdmin` is the same
+  // database-verified flag used by the admin-user-count broadcasts.
+  const sockets = io.sockets?.sockets;
+  if (sockets && typeof sockets[Symbol.iterator] === "function") {
+    for (const [, socket] of sockets) {
+      if (!socket || typeof socket.emit !== "function") continue;
+      const inThreadRoom = socket.rooms?.has?.(THREAD_ROOM) === true;
+      if (inThreadRoom || socket.isAdmin === true) {
+        socket.emit("thread-settings-updated", payload);
+      }
+    }
+    return;
+  }
+
+  if (typeof io.to === "function") {
+    io.to(THREAD_ROOM).emit("thread-settings-updated", payload);
+  }
 };
 
 /**

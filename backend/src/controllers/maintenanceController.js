@@ -3,6 +3,7 @@ import {
   getMaintenanceSettings,
   getMaintenanceStatus,
   setMaintenanceSettings,
+  toPublicMaintenanceStatus,
 } from "../services/maintenanceService.js";
 import { getIo } from "../sockets/socketRegistry.js";
 import { applyMaintenanceChange } from "../sockets/maintenanceRuntime.js";
@@ -112,9 +113,10 @@ export const handleUpdateMaintenanceSettings = async (req, res, next) => {
     });
 
     // Best effort: the setting is already durable, so a missing socket server
-    // must not turn a successful toggle into a 500.
+    // must not turn a successful toggle into a 500. Broadcast the public shape
+    // so a past ETA is omitted from the live event too.
     try {
-      applyMaintenanceChange(getIo(), settings);
+      applyMaintenanceChange(getIo(), toPublicMaintenanceStatus(settings));
     } catch (err) {
       console.error(
         "[Maintenance] Live update failed:",
