@@ -31,36 +31,36 @@ const ENGLISH_CONFIG = {
 };
 
 // ── NO THERI external Manglish profanity API ─────────────────────────────────
-const DEFAULT_NO_THERI_URL = "https://profanity.abhix.me/check";
+// Third-party, community-run service. No permission, endorsement, affiliation,
+// or uptime guarantee is documented in this repository; confirm the operator
+// permits your use before relying on it.
+// Hardcoded deliberately: the old NO_THERI_API_URL and NO_THERI_TIMEOUT_MS
+// environment variables are ignored. See README "Third-party services" before
+// replacing or disabling this check.
+const NO_THERI_URL = "https://profanity.abhix.me/check";
 // Short timeout (3-5s) so a dead/unmaintained service can never block the
 // nickname UI for long. Kept well under typical client/proxy timeouts.
-const DEFAULT_NO_THERI_TIMEOUT_MS = 4000;
+const NO_THERI_TIMEOUT_MS = 4000;
 
 /**
- * Reads the API configuration at call time (not import time) so tests can
- * point at a mock without module-cache tricks.
+ * Returns the fixed third-party API configuration. Kept as a function so the
+ * call site remains unchanged; no environment variables are read.
  */
 function getNoTheriConfig() {
-  const url = process.env.NO_THERI_API_URL || DEFAULT_NO_THERI_URL;
-  const parsed = Number.parseInt(process.env.NO_THERI_TIMEOUT_MS, 10);
-  const timeoutMs =
-    Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_NO_THERI_TIMEOUT_MS;
-  return { url, timeoutMs };
+  return { url: NO_THERI_URL, timeoutMs: NO_THERI_TIMEOUT_MS };
 }
 
 function logServiceFailure(reason) {
   // Never log the nickname or any matched words — only the failure category.
-  if (process.env.NODE_ENV === "test") return;
-  console.error(
-    `[Profanity] NO THERI check failed (${reason}); applying fail-closed policy.`
+  console.warn(
+    `[Profanity] NO THERI check failed (${reason}); falling back to local check result.`
   );
 }
 
 /**
  * Error raised when the external NO THERI service cannot be used (timeout,
  * network failure, non-success status, invalid JSON or an unexpected shape).
- * Callers use this to apply the documented fail-closed policy instead of
- * silently letting a nickname through.
+ * `isProfane` catches it, logs the reason, and falls back to the local result.
  */
 export class ProfanityServiceError extends Error {
   constructor(reason) {
@@ -264,13 +264,12 @@ async function checkNoTheri(nickname, { url, timeoutMs }) {
  *   3. The external NO THERI Manglish API.
  *
  * Layers 1-2 run first and short-circuit: a locally-detected term never
- * triggers an external request. If the NO THERI call fails in any way this
- * function throws a {@link ProfanityServiceError} — it never silently reports a
- * failed request as clean.
+ * triggers an external request. If the NO THERI call fails in any way, this
+ * function logs the failure reason and falls back to the local result (clean,
+ * because the local check already passed before the external call).
  *
  * @param {string} nickname
  * @returns {Promise<boolean>} true if profane
- * @throws {ProfanityServiceError} when the external service cannot be used
  */
 export async function isProfane(nickname) {
   if (!nickname || typeof nickname !== "string") return false;
@@ -278,12 +277,14 @@ export async function isProfane(nickname) {
   // Local layers — always available, never depend on the network.
   if (hasLocalProfanity(nickname)) return true;
 
-  // External layer.
+  // External layer. The local check above already passed, so a service failure
+  // falls back to accepting the local result rather than blocking validation.
   try {
     return await checkNoTheri(nickname, getNoTheriConfig());
   } catch (err) {
     if (err instanceof ProfanityServiceError) {
       logServiceFailure(err.reason);
+      return false;
     }
     throw err;
   }

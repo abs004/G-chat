@@ -92,9 +92,15 @@ const setNow = (iso) => {
   return instant;
 };
 
+const VALID_P256DH = Buffer.concat([
+  Buffer.from([0x04]),
+  Buffer.alloc(64, 1),
+]).toString("base64url");
+const VALID_AUTH = Buffer.alloc(16, 2).toString("base64url");
+
 const fakeSubscription = (label) => ({
-  endpoint: `https://push.example/${label}`,
-  keys: { p256dh: "test-p256dh", auth: "test-auth" },
+  endpoint: `https://fcm.googleapis.com/fcm/send/${label}`,
+  keys: { p256dh: VALID_P256DH, auth: VALID_AUTH },
 });
 
 const createUser = (suffix, overrides = {}) =>
@@ -153,7 +159,11 @@ test("does not send before 20:00 IST and sends at 20:00", async () => {
     icon: "/favicon-96x96.png",
     badge: "/favicon-96x96.png",
   });
-  assert.deepEqual(sentPushes[0].options, { TTL: 3600, urgency: "normal" });
+  assert.deepEqual(sentPushes[0].options, {
+    TTL: 3600,
+    urgency: "normal",
+    timeout: 10000,
+  });
 });
 
 test("two ticks produce exactly one run", async () => {
@@ -530,5 +540,5 @@ test("a run logs one summary line without endpoints", async () => {
   assert.match(summaries[0], /candidates=1/);
   assert.match(summaries[0], /sent=1/);
   assert.match(summaries[0], /failed=0/);
-  assert.ok(!summaries[0].includes("https://push.example"));
+  assert.ok(!summaries[0].includes("fcm.googleapis.com"));
 });

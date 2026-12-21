@@ -1,4 +1,5 @@
 ﻿import User from "../models/User.js";
+import { sendServiceUnavailable } from "../utils/serviceUnavailable.js";
 
 /**
  * Middleware that enforces a set nickname before accessing chat features.
@@ -18,7 +19,10 @@ const requireNickname = async (req, res, next) => {
 
     next();
   } catch (err) {
-    next(err);
+    // Nickname eligibility is fail-closed on database errors.
+    return sendServiceUnavailable(res, "requireNickname", err, {
+      userId: req.user?.userId,
+    });
   }
 };
 

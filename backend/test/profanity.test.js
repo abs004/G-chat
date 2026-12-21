@@ -168,6 +168,92 @@ test("validateNickname rejects profanity locally with the friendly message", asy
   assert.equal(PROFANITY_MESSAGE, "That name isn't allowed, please choose another");
 });
 
+const CLEAN_NICKNAME = "Student2004";
+
+const runExternalFailureCase = async ({ failure, expectedReason }) => {
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  const warnings = [];
+  let fetchCalls = 0;
+
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    if (failure === "timeout") {
+      const err = new Error("timed out");
+      err.name = "TimeoutError";
+      throw err;
+    }
+    if (failure === "network") {
+      throw new TypeError("network unavailable");
+    }
+    if (failure === "non-2xx") {
+      return { ok: false, status: 503 };
+    }
+    if (failure === "bad-json") {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          throw new SyntaxError("bad JSON");
+        },
+      };
+    }
+    throw new Error(`unknown failure mode: ${failure}`);
+  };
+  console.warn = (...args) => {
+    warnings.push(args.join(" "));
+  };
+
+  try {
+    const accepted = await validateNickname(CLEAN_NICKNAME);
+    assert.deepEqual(accepted, { valid: true });
+    assert.equal(fetchCalls, 1);
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0].includes("[Profanity]"));
+    assert.ok(warnings[0].includes(expectedReason));
+    assert.equal(warnings[0].includes(CLEAN_NICKNAME), false);
+
+    fetchCalls = 0;
+    warnings.length = 0;
+    const rejected = await validateNickname("thayoli");
+    assert.deepEqual(rejected, {
+      valid: false,
+      message: PROFANITY_MESSAGE,
+      code: "PROFANITY",
+    });
+    assert.equal(fetchCalls, 0);
+    assert.equal(warnings.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
+};
+
+test("external profanity timeout accepts clean nickname and rejects local profanity", async () => {
+  await runExternalFailureCase({ failure: "timeout", expectedReason: "timeout" });
+});
+
+test("external profanity network error accepts clean nickname and rejects local profanity", async () => {
+  await runExternalFailureCase({
+    failure: "network",
+    expectedReason: "network error",
+  });
+});
+
+test("external profanity non-2xx accepts clean nickname and rejects local profanity", async () => {
+  await runExternalFailureCase({
+    failure: "non-2xx",
+    expectedReason: "non-success status 503",
+  });
+});
+
+test("external profanity bad JSON accepts clean nickname and rejects local profanity", async () => {
+  await runExternalFailureCase({
+    failure: "bad-json",
+    expectedReason: "invalid JSON response",
+  });
+});
+
 test("chat masking output is unchanged (pre-refactor snapshot)", () => {
   const samples = {
     "hello world": "hello world",

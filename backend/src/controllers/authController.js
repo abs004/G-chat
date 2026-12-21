@@ -16,6 +16,11 @@ import { validateNickname } from "../utils/nicknameValidation.js";
 import { buildAvatarUpdate } from "../utils/avatarOptions.js";
 import { isCollegeEmail } from "../utils/email.js";
 import { maybeAutoHideThreadMessage } from "../services/threadAutoHideService.js";
+import {
+  assertConversationParticipant,
+  ConversationAccessError,
+  CONVERSATION_NOT_FOUND_MESSAGE,
+} from "../services/conversationAccessService.js";
 
 /**
  * Copies the exact GIF renditions a user saw into a report. Only the fields
@@ -391,17 +396,22 @@ export const handleReport = async (req, res, next) => {
       return res.status(400).json({ message: "You cannot report yourself" });
     }
 
-    const conversation = await Conversation.findById(conversationId);
-    if (!conversation) {
-      return res.status(403).json({ message: "Conversation not found" });
+    try {
+      await assertConversationParticipant(reporterId, conversationId, {
+        requireActive: false,
+      });
+    } catch (err) {
+      if (err instanceof ConversationAccessError) {
+        // Missing and non-participant conversations get the same 404 body so
+        // conversation ids cannot be probed through this endpoint.
+        return res
+          .status(404)
+          .json({ message: CONVERSATION_NOT_FOUND_MESSAGE });
+      }
+      throw err;
     }
 
-    // Verify reporter is a participant
-    if (!conversation.participants.some((p) => p.toString() === reporterId)) {
-      return res.status(403).json({ message: "You are not a participant of this conversation" });
-    }
-
-    if (conversation.reported) {
+    if (await Conversation.exists({ _id: conversationId, reported: true })) {
       return res.status(400).json({ message: "This conversation has already been reported" });
     }
 
@@ -440,9 +450,10 @@ export const handleReport = async (req, res, next) => {
     await report.save();
 
     // Mark conversation as reported
-    conversation.reported = true;
-    conversation.reportedAt = new Date();
-    await conversation.save();
+    await Conversation.findByIdAndUpdate(conversationId, {
+      reported: true,
+      reportedAt: new Date(),
+    });
 
     // Preserve messages for admin review
     markConversationReported(conversationId);
@@ -590,12 +601,9 @@ export const handleUpdateNickname = async (req, res, next) => {
     // `validateNickname` is async because the profanity check may call an
     // external service. Await it so validation always completes BEFORE the
     // uniqueness check and BEFORE anything is persisted.
-    const { valid, message, code } = await validateNickname(nickname);
+    const { valid, message } = await validateNickname(nickname);
     if (!valid) {
-      // Fail-closed: if the external filter is unavailable we report 503 so the
-      // client can offer a retry, instead of letting the nickname through.
-      const status = code === "SERVICE_UNAVAILABLE" ? 503 : 400;
-      return res.status(status).json({ message });
+      return res.status(400).json({ message });
     }
 
     // ── Uniqueness check (case-insensitive, exclude current user) ────────────

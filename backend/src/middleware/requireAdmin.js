@@ -1,4 +1,5 @@
 import User from "../models/User.js";
+import { sendServiceUnavailable } from "../utils/serviceUnavailable.js";
 
 /**
  * Middleware that runs AFTER authenticateToken.
@@ -13,7 +14,10 @@ const requireAdmin = async (req, res, next) => {
     }
     next();
   } catch (err) {
-    next(err);
+    // Role verification is fail-closed on database errors.
+    return sendServiceUnavailable(res, "requireAdmin", err, {
+      userId: req.user?.userId,
+    });
   }
 };
 

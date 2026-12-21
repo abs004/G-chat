@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import Message from "../models/Message.js";
-import Conversation from "../models/Conversation.js";
 import { encryptMessage } from "../utils/crypto.js";
 import { maskProfanity } from "../utils/profanity.js";
 import { validatePlaintextContent } from "../utils/messageValidation.js";
@@ -12,6 +11,21 @@ import {
 } from "../config/reactions.js";
 import { buildReactionPipeline } from "../utils/reactionPipeline.js";
 import { emitToUser } from "./presence.js";
+import {
+  assertConversationParticipant,
+  ConversationAccessError,
+  CONVERSATION_NOT_FOUND_MESSAGE,
+} from "../services/conversationAccessService.js";
+import {
+  logServiceUnavailable,
+  socketServiceUnavailablePayload,
+} from "../utils/serviceUnavailable.js";
+
+// Access denials are logged with only the user id and event name (never
+// conversation ids, message ids, or contents) so logs never leak data.
+const warnAccessDenied = (socket, event) => {
+  console.warn(`[Socket] ${event} denied for user ${socket.userId}`);
+};
 
 // Shared send-message rate limit (applies to text and gif messages alike).
 // In-memory and best-effort: it resets on restart, which is fine for a spam
@@ -72,14 +86,51 @@ const rejectReaction = (socket, message = REACTION_ERROR_MESSAGE) => {
  * @param {import('socket.io').Server} io
  */
 const registerMessageHandlers = (socket, io) => {
-  socket.on("typing", ({ conversationId } = {}) => {
+  const emitTypingToOtherParticipants = async (conversation, eventName) => {
+    const senderId = socket.userId?.toString();
+    for (const participant of conversation.participants) {
+      const participantId = participant.toString();
+      if (participantId === senderId) continue;
+      emitToUser(participantId, eventName);
+    }
+  };
+
+  socket.on("typing", async ({ conversationId } = {}) => {
     if (!conversationId) return;
-    socket.to(conversationId).emit("typing");
+    try {
+      const conversation = await assertConversationParticipant(
+        socket.userId,
+        conversationId,
+        { requireActive: true }
+      );
+      await emitTypingToOtherParticipants(conversation, "typing");
+    } catch (err) {
+      if (err instanceof ConversationAccessError) {
+        warnAccessDenied(socket, "typing");
+        return;
+      }
+      logServiceUnavailable("socket typing", err, { userId: socket.userId });
+    }
   });
 
-  socket.on("stop-typing", ({ conversationId } = {}) => {
+  socket.on("stop-typing", async ({ conversationId } = {}) => {
     if (!conversationId) return;
-    socket.to(conversationId).emit("stop-typing");
+    try {
+      const conversation = await assertConversationParticipant(
+        socket.userId,
+        conversationId,
+        { requireActive: true }
+      );
+      await emitTypingToOtherParticipants(conversation, "stop-typing");
+    } catch (err) {
+      if (err instanceof ConversationAccessError) {
+        warnAccessDenied(socket, "stop-typing");
+        return;
+      }
+      logServiceUnavailable("socket stop-typing", err, {
+        userId: socket.userId,
+      });
+    }
   });
 
   socket.on("send-message", async ({ conversationId, content, replyTo, type, gif } = {}) => {
@@ -89,6 +140,29 @@ const registerMessageHandlers = (socket, io) => {
     // database work so GIF spam cannot bypass it.
     if (!consumeMessageQuota(socket.userId)) {
       socket.emit("message-error", { message: "You're sending messages too fast" });
+      return;
+    }
+
+    // Only a participant of an active conversation may send. Missing,
+    // inactive, and unauthorized conversations produce the same generic error.
+    try {
+      await assertConversationParticipant(socket.userId, conversationId, {
+        requireActive: true,
+      });
+    } catch (err) {
+      if (err instanceof ConversationAccessError) {
+        warnAccessDenied(socket, "send-message");
+        socket.emit("message-error", {
+          message: CONVERSATION_NOT_FOUND_MESSAGE,
+        });
+        return;
+      }
+      // Participant lookup itself failed (database outage): fail closed with
+      // a retryable service error instead of a generic validation failure.
+      logServiceUnavailable("socket send-message participant check", err, {
+        userId: socket.userId,
+      });
+      socket.emit("message-error", socketServiceUnavailablePayload());
       return;
     }
 
@@ -159,9 +233,11 @@ const registerMessageHandlers = (socket, io) => {
       // Broadcast the saved message (with _id, createdAt, and replyTo) to the entire room
       io.to(conversationId).emit("receive-message", broadcastMsg);
     } catch (err) {
-      console.error("[Socket] send-message error:", err.message);
-      // Notify sender of the failure so the UI can display an error state
-      socket.emit("message-error", { message: "Failed to send message" });
+      logServiceUnavailable("socket send-message save", err, {
+        userId: socket.userId,
+      });
+      // Notify sender of the failure so the UI can display a retryable state.
+      socket.emit("message-error", socketServiceUnavailablePayload());
     }
   });
 
@@ -205,22 +281,25 @@ const registerMessageHandlers = (socket, io) => {
         return rejectReaction(socket);
       }
 
-      const conversation = await Conversation.findById(message.conversation)
-        .select("participants isActive")
-        .lean();
-
-      if (!conversation || !conversation.isActive) {
-        return rejectReaction(socket);
+      let conversation;
+      try {
+        conversation = await assertConversationParticipant(
+          socket.userId,
+          message.conversation,
+          { requireActive: true }
+        );
+      } catch (err) {
+        if (err instanceof ConversationAccessError) {
+          warnAccessDenied(socket, "react-message");
+          return rejectReaction(socket);
+        }
+        throw err;
       }
 
       const senderId = socket.userId?.toString();
       const participantIds = conversation.participants.map((id) =>
         id.toString()
       );
-
-      if (!senderId || !participantIds.includes(senderId)) {
-        return rejectReaction(socket);
-      }
 
       // The message must belong to the conversation this socket is currently
       // in, not just any conversation the sender happens to be part of.
@@ -254,8 +333,10 @@ const registerMessageHandlers = (socket, io) => {
         });
       }
     } catch (err) {
-      console.error("[Socket] react-message error:", err.message);
-      socket.emit("message-error", { message: "Failed to update reaction" });
+      logServiceUnavailable("socket react-message", err, {
+        userId: socket.userId,
+      });
+      socket.emit("message-error", socketServiceUnavailablePayload());
     }
   });
 
@@ -263,11 +344,17 @@ const registerMessageHandlers = (socket, io) => {
     if (!messageId || !conversationId) return;
 
     try {
+      // A participant may unsend after the conversation ends, but a
+      // non-participant or unknown conversation is always rejected.
+      await assertConversationParticipant(socket.userId, conversationId, {
+        requireActive: false,
+      });
+
       const message = await Message.findById(messageId);
       if (!message) return;
 
       if (message.sender.toString() !== socket.userId) return;
-      if (message.conversation.toString() !== conversationId) return;
+      if (message.conversation.toString() !== conversationId.toString()) return;
 
       // Soft delete: keep the row for admin moderation, but hide it from users.
       // Repeating the sender/conversation checks in the filter keeps this safe
@@ -289,7 +376,14 @@ const registerMessageHandlers = (socket, io) => {
       );
       io.to(conversationId).emit("message-unsent", { messageId });
     } catch (err) {
-      console.error("[Socket] unsend-message error:", err.message);
+      if (err instanceof ConversationAccessError) {
+        warnAccessDenied(socket, "unsend-message");
+        return;
+      }
+      logServiceUnavailable("socket unsend-message", err, {
+        userId: socket.userId,
+      });
+      socket.emit("message-error", socketServiceUnavailablePayload());
     }
   });
 };

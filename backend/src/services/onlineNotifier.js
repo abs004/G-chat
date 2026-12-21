@@ -235,6 +235,7 @@ const findEligibleRecipients = async (subjectId, at) => {
           { $match: { $expr: { $eq: ["$userId", "$$recipientId"] } } },
           {
             $project: {
+              userId: 1,
               subscription: 1,
               detached: 1,
               pausedUntil: 1,

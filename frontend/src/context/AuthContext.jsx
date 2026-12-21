@@ -9,6 +9,10 @@ import {
   getStoredUserId,
   isTokenExpired,
 } from "../utils/token.js";
+import {
+  refreshError,
+  isTemporaryRefreshError,
+} from "../utils/refreshError.js";
 
 /** Reads avatar options from localStorage, tolerating missing/corrupt values. */
 const readStoredAvatarOptions = () => {
@@ -36,6 +40,20 @@ const readStoredAvatarOptions = () => {
  */
 const AuthContext = createContext(null);
 
+/** Generic retryable response used when a refresh is temporarily unavailable. */
+const serviceUnavailableResponse = () =>
+  new Response(
+    JSON.stringify({
+      success: false,
+      code: "SERVICE_UNAVAILABLE",
+      message: "The service is temporarily unavailable. Please try again shortly.",
+    }),
+    {
+      status: 503,
+      headers: { "Content-Type": "application/json", "Retry-After": "60" },
+    }
+  );
+
 /**
  * Performs a silent token refresh using the stored refreshToken.
  * Returns the new access token on success, or throws on failure.
@@ -43,7 +61,7 @@ const AuthContext = createContext(null);
  */
 export const silentRefresh = async () => {
   const storedRefreshToken = localStorage.getItem("refreshToken");
-  if (!storedRefreshToken) throw new Error("No refresh token stored");
+  if (!storedRefreshToken) throw refreshError("No refresh token stored");
 
   const refreshRes = await fetch(`${API_BASE_URL}/refresh`, {
     method: "POST",
@@ -51,7 +69,7 @@ export const silentRefresh = async () => {
     body: JSON.stringify({ refreshToken: storedRefreshToken }),
   });
 
-  if (!refreshRes.ok) throw new Error("Refresh failed");
+  if (!refreshRes.ok) throw refreshError("Refresh failed", refreshRes.status);
 
   const data = await refreshRes.json();
   const payload = data?.data ?? data;
@@ -206,6 +224,9 @@ export const AuthProvider = ({ children }) => {
   // Only sets authReady=true after this process resolves, preventing protected
   // routes from rendering with stale/expired credentials.
   useEffect(() => {
+    let cancelled = false;
+    let retryTimer = null;
+
     const initialize = async () => {
       const storedToken = getToken();
 
@@ -229,6 +250,7 @@ export const AuthProvider = ({ children }) => {
 
       try {
         const payload = await silentRefresh();
+        if (cancelled) return;
         setTokenState(payload.token);
         setUserId(getStoredUserId());
         
@@ -246,16 +268,34 @@ export const AuthProvider = ({ children }) => {
           setAvatarOptions(nextOptions);
           localStorage.setItem("avatarOptions", JSON.stringify(nextOptions));
         }
-      } catch {
-        // Silent refresh failed (refresh token expired or server error).
+      } catch (err) {
+        if (cancelled) return;
+
+        if (isTemporaryRefreshError(err)) {
+          // Temporary outage: never clear tokens or log out. If an access
+          // token exists (even expired), render the app and let authFetch
+          // retry the refresh on demand instead of redirecting to /login.
+          if (getToken()) {
+            setAuthReady(true);
+          } else {
+            // No access token yet: retry without sending the user to /login.
+            retryTimer = setTimeout(initialize, 5000);
+          }
+          return;
+        }
+
+        // Definitive failure (invalid/expired refresh token or banned).
         logoutRef.current?.();
-      } finally {
-        setAuthReady(true);
       }
+
+      if (!cancelled) setAuthReady(true);
     };
 
     initialize();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, []); // Intentionally runs only once on mount
 
   /**
@@ -309,8 +349,13 @@ export const AuthProvider = ({ children }) => {
         };
 
         return fetch(input, retryInit);
-      } catch {
-        // Refresh failed — force logout
+      } catch (err) {
+        if (isTemporaryRefreshError(err)) {
+          // Temporary server/network outage: keep the session and return a
+          // retryable 503 so callers show an error instead of logging out.
+          return serviceUnavailableResponse();
+        }
+        // Refresh definitively failed (expired/invalid refresh token) — force logout
         logoutRef.current?.();
       }
     }

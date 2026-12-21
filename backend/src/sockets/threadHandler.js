@@ -24,6 +24,11 @@ import {
   THREAD_RELATIONSHIP,
   toClientThreadMessage,
 } from "../services/threadService.js";
+import {
+  SERVICE_UNAVAILABLE_CODE,
+  SERVICE_UNAVAILABLE_MESSAGE,
+  logServiceUnavailable,
+} from "../utils/serviceUnavailable.js";
 
 export const THREAD_ROOM = "thread";
 
@@ -116,6 +121,11 @@ const rejectAdminOnly = (socket, ack) =>
 
 const rejectRateLimited = (socket, ack, message = "You're sending messages too fast") =>
   reject(socket, ack, message, "THREAD_RATE_LIMITED");
+
+// Unexpected failures in thread handlers are database/eligibility lookup
+// errors: fail closed with the retryable service code.
+const rejectUnavailable = (socket, ack) =>
+  reject(socket, ack, SERVICE_UNAVAILABLE_MESSAGE, SERVICE_UNAVAILABLE_CODE);
 
 /**
  * Delivers an event to every socket currently in the thread room, shaping the
@@ -397,8 +407,10 @@ const registerThreadHandlers = (socket, io) => {
         isAdmin: state.isAdmin === true,
       });
     } catch (err) {
-      console.error("[Thread] join-thread error:", err?.message || err);
-      reject(socket, ack, "Couldn't open Campus Thread. Please try again.", "THREAD_ERROR");
+      logServiceUnavailable("socket join-thread", err, {
+        userId: socket.userId,
+      });
+      rejectUnavailable(socket, ack);
     }
   });
 
@@ -433,8 +445,10 @@ const registerThreadHandlers = (socket, io) => {
         autoHideEnabled: settings.autoHideEnabled !== false,
       });
     } catch (err) {
-      console.error("[Thread] get-thread-history error:", err?.message || err);
-      reject(socket, ack, "Couldn't load thread history.", "THREAD_ERROR");
+      logServiceUnavailable("socket get-thread-history", err, {
+        userId: socket.userId,
+      });
+      rejectUnavailable(socket, ack);
     }
   });
 
@@ -502,11 +516,14 @@ const registerThreadHandlers = (socket, io) => {
 
       respond({ ok: true, relationships: result });
     } catch (err) {
-      console.error(
-        "[Thread] get-thread-relationships error:",
-        err?.message || err
-      );
-      respond({ ok: false, code: "THREAD_ERROR" });
+      logServiceUnavailable("socket get-thread-relationships", err, {
+        userId: socket.userId,
+      });
+      respond({
+        ok: false,
+        code: SERVICE_UNAVAILABLE_CODE,
+        message: SERVICE_UNAVAILABLE_MESSAGE,
+      });
     }
   });
 
@@ -626,8 +643,10 @@ const registerThreadHandlers = (socket, io) => {
 
         ack?.({ ok: true, messageId: message._id, createdAt: message.createdAt });
       } catch (err) {
-        console.error("[Thread] send-thread-message error:", err?.message || err);
-        reject(socket, ack, "Failed to send message.", "THREAD_ERROR");
+        logServiceUnavailable("socket send-thread-message", err, {
+          userId: socket.userId,
+        });
+        rejectUnavailable(socket, ack);
       }
     }
   );
@@ -714,8 +733,10 @@ const registerThreadHandlers = (socket, io) => {
 
       respond({ ok: true });
     } catch (err) {
-      console.error("[Thread] react-thread-message error:", err?.message || err);
-      rejectReaction("Failed to update reaction");
+      logServiceUnavailable("socket react-thread-message", err, {
+        userId: socket.userId,
+      });
+      rejectReaction(SERVICE_UNAVAILABLE_MESSAGE, SERVICE_UNAVAILABLE_CODE);
     }
   });
 
@@ -757,8 +778,10 @@ const registerThreadHandlers = (socket, io) => {
 
       ack?.({ ok: true });
     } catch (err) {
-      console.error("[Thread] unsend-thread-message error:", err?.message || err);
-      reject(socket, ack, "Failed to unsend message.", "THREAD_ERROR");
+      logServiceUnavailable("socket unsend-thread-message", err, {
+        userId: socket.userId,
+      });
+      rejectUnavailable(socket, ack);
     }
   });
 };

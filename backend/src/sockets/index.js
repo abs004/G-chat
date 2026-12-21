@@ -22,6 +22,10 @@ import {
   handleUserConnected,
   handleUserDisconnected,
 } from "../services/onlineNotifier.js";
+import {
+  logServiceUnavailable,
+  socketServiceUnavailablePayload,
+} from "../utils/serviceUnavailable.js";
 
 /**
  * Initializes Socket.IO on the given HTTP server.
@@ -92,15 +96,28 @@ const initSocket = (httpServer) => {
     // They are independent.
     const [banResult, userResult, maintenanceResult] = await Promise.allSettled([
       checkBanStatus(decoded.userId),
-      User.findById(decoded.userId).select("isAdmin").lean(),
+      // Wrap the lookup so even a synchronous throw becomes a rejection that
+      // allSettled can classify (and the middleware always calls next).
+      Promise.resolve().then(() =>
+        User.findById(decoded.userId).select("isAdmin").lean()
+      ),
       getMaintenanceStatus(),
     ]);
 
+    // Ban checks must fail CLOSED: if the ban lookup itself fails, refuse the
+    // connection with a retryable SERVICE_UNAVAILABLE code instead of letting
+    // an unverified session in.
+    if (banResult.status === "rejected") {
+      logServiceUnavailable("socket connect ban check", banResult.reason, {
+        userId: decoded.userId,
+      });
+      const err = new Error("service unavailable");
+      err.data = socketServiceUnavailablePayload();
+      return next(err);
+    }
     if (banResult.status === "fulfilled" && banResult.value.banned) {
       return next(new Error(`Banned: ${banResult.value.message}`));
     }
-    // A rejected ban check means the DB is unreachable — fail open, exactly as
-    // before, so a temporary outage cannot stop people connecting.
 
     socket.userId = decoded.userId;
 
@@ -109,12 +126,23 @@ const initSocket = (httpServer) => {
     // claim, so !!decoded.isAdmin is always false. This mirrors the pattern
     // used by the requireAdmin HTTP middleware which calls User.findById as well.
     // On DB failure we default to non-admin so we fail closed on privilege.
+    const adminLookupFailed = userResult.status === "rejected";
+    if (adminLookupFailed) {
+      logServiceUnavailable("socket connect admin lookup", userResult.reason, {
+        userId: decoded.userId,
+      });
+    }
     socket.isAdmin =
-      userResult.status === "fulfilled" && !!(userResult.value?.isAdmin);
+      !adminLookupFailed &&
+      userResult.status === "fulfilled" &&
+      !!(userResult.value?.isAdmin);
 
-    // While maintenance is on, only admins may open a socket. A failed status
-    // read fails open (getMaintenanceStatus already handles that), so a
-    // database hiccup cannot lock everyone out.
+    // While maintenance is on, only admins may open a socket. The maintenance
+    // settings read itself stays fail-open (getMaintenanceStatus already
+    // handles errors), so an unreadable status is treated as maintenance off.
+    // If the admin lookup failed while maintenance is ON, the documented
+    // exception applies: treat the caller as a non-admin and deny/block with
+    // MAINTENANCE rather than letting them through.
     const maintenance =
       maintenanceResult.status === "fulfilled" ? maintenanceResult.value : null;
     if (maintenance?.enabled && !socket.isAdmin) {
@@ -126,6 +154,15 @@ const initSocket = (httpServer) => {
           "The app is temporarily unavailable for scheduled maintenance.",
         eta: maintenance.eta || null,
       };
+      return next(err);
+    }
+
+    // Maintenance is off (or the maintenance read failed open), so an admin
+    // lookup failure means the service is not able to verify roles: fail closed
+    // with a retryable error.
+    if (adminLookupFailed) {
+      const err = new Error("service unavailable");
+      err.data = socketServiceUnavailablePayload();
       return next(err);
     }
 
@@ -229,6 +266,8 @@ const initSocket = (httpServer) => {
           });
           // Deliberately do not call next(): the event is dropped.
         })
+        // Maintenance settings-read exception: getMaintenanceStatus itself
+        // already fails open, so an unexpected rejection here stays fail-open.
         .catch(() => next());
     });
 
@@ -236,7 +275,15 @@ const initSocket = (httpServer) => {
     // Friend handlers are registered after the match handlers, which own the
     // connection-time nickname guard (socket.nickname). Because that guard is
     // async, friendHandler re-checks the nickname per event as well.
-    registerMatchHandlers(socket, io);
+    Promise.resolve(registerMatchHandlers(socket, io)).catch((err) => {
+      // The nickname guard itself catches lookup errors; this is a defensive
+      // safety net so a rejected registration never becomes an unhandled
+      // rejection or silently leaves the socket without match handlers.
+      logServiceUnavailable("socket match handler setup", err, {
+        userId: socket.userId,
+      });
+      socket.emit("error", socketServiceUnavailablePayload());
+    });
     registerMessageHandlers(socket, io);
     registerFriendHandlers(socket, io);
     registerGameHandlers(socket, io);

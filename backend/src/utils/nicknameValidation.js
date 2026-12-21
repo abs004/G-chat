@@ -1,21 +1,10 @@
-﻿import { isProfane, ProfanityServiceError } from "./profanity.js";
+﻿import { isProfane } from "./profanity.js";
 
 const NICKNAME_REGEX = /^[a-zA-Z0-9_]+$/;
 const MIN_LENGTH = 3;
 const MAX_LENGTH = 20;
 
 export const PROFANITY_MESSAGE = "That name isn't allowed, please choose another";
-
-/**
- * Shown when the external NO THERI service cannot be reached. We apply a
- * fail-CLOSED policy: rather than risk letting a profane nickname through when
- * the remote filter is unavailable, the submission is rejected with a clear,
- * retryable message. Local English/Manglish checks still run first, so obvious
- * profanity is rejected with the normal profanity message even while the
- * service is down.
- */
-export const SERVICE_UNAVAILABLE_MESSAGE =
-  "Nickname validation is temporarily unavailable. Please try again.";
 
 /**
  * Validates a proposed nickname.
@@ -64,20 +53,10 @@ export async function validateNickname(nickname) {
   }
 
   // Profanity check (local layers + external API). Awaited so the caller never
-  // persists a nickname before the check has completed.
-  try {
-    if (await isProfane(trimmed)) {
-      return { valid: false, message: PROFANITY_MESSAGE, code: "PROFANITY" };
-    }
-  } catch (err) {
-    if (err instanceof ProfanityServiceError) {
-      return {
-        valid: false,
-        message: SERVICE_UNAVAILABLE_MESSAGE,
-        code: "SERVICE_UNAVAILABLE",
-      };
-    }
-    throw err;
+  // persists a nickname before the check has completed. If the external API
+  // fails, isProfane warns and falls back to the local check result.
+  if (await isProfane(trimmed)) {
+    return { valid: false, message: PROFANITY_MESSAGE, code: "PROFANITY" };
   }
 
   return { valid: true };

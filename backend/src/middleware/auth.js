@@ -2,6 +2,7 @@
 import { verifyToken } from "../utils/token.js";
 import { sendError } from "../utils/response.js";
 import { checkBanStatus } from "../utils/banCheck.js";
+import { sendServiceUnavailable } from "../utils/serviceUnavailable.js";
 
 /**
  * HTTP authentication middleware.
@@ -24,12 +25,15 @@ const authenticateToken = async (req, res, next) => {
     return sendError(res, "Invalid or expired token", 401);
   }
 
-  // Re-check ban status on every request.
+  // Re-check ban status on every request. A failed lookup must fail CLOSED:
+  // an unavailable database must not let requests through unverified.
   try {
     const { banned, message } = await checkBanStatus(decoded.userId);
     if (banned) return sendError(res, message, 403);
-  } catch {
-    // If the DB is unreachable, don't block legitimate traffic.
+  } catch (err) {
+    return sendServiceUnavailable(res, "auth ban check", err, {
+      userId: decoded.userId,
+    });
   }
 
   req.user = decoded;

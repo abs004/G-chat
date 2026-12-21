@@ -1,6 +1,7 @@
 import { io } from "socket.io-client";
 import { API_BASE_URL } from "../../constants/config.js";
 import { silentRefresh } from "../../context/AuthContext.jsx";
+import { isTemporaryRefreshError } from "../../utils/refreshError.js";
 
 /**
  * Singleton Socket.IO service.
@@ -43,7 +44,8 @@ export const connectSocket = (token) => {
       err.message?.toLowerCase().includes("auth") ||
       err.message?.toLowerCase().includes("token");
 
-    // Also skip banned errors — SocketContext's 'banned' handler covers those.
+    // Ban / maintenance / service-unavailable rejections are handled by their
+    // own UI or by retrying later; never treat them as an expired session.
     const isBanError = err.message?.toLowerCase().startsWith("banned:");
 
     // Maintenance rejection is expected while an admin has maintenance on.
@@ -53,7 +55,21 @@ export const connectSocket = (token) => {
       err.data?.code === "MAINTENANCE" ||
       err.message?.toLowerCase().includes("maintenance");
 
-    if (isMaintenanceError || !isAuthError || isBanError || isRefreshing) return;
+    // Backend fail-closed answer when a lookup failed: retryable and not an
+    // authentication failure.
+    const isServiceUnavailableError =
+      err.data?.code === "SERVICE_UNAVAILABLE" ||
+      err.message?.toLowerCase().includes("service unavailable");
+
+    if (
+      isServiceUnavailableError ||
+      isMaintenanceError ||
+      !isAuthError ||
+      isBanError ||
+      isRefreshing
+    ) {
+      return;
+    }
 
     isRefreshing = true;
 
@@ -67,10 +83,17 @@ export const connectSocket = (token) => {
 
       // Manually reconnect now that the token is updated.
       socket.connect();
-    } catch {
-      // Refresh failed — the session is truly expired.
-      // Tear down the socket and call the logout registered by AuthContext
-      // so the full auth state cleanup runs in one place.
+    } catch (err) {
+      if (isTemporaryRefreshError(err)) {
+        // Temporary outage (e.g. /refresh 503 or network): keep tokens and
+        // session in place; let Socket.IO reconnect/retry later.
+        console.warn("[Socket] Token refresh temporarily unavailable; will retry later.");
+        return;
+      }
+
+      // Refresh definitively failed (invalid/expired refresh token) — the
+      // session is truly expired. Tear down the socket and call the logout
+      // registered by AuthContext so the full auth state cleanup runs here.
       console.warn("[Socket] Token refresh failed. Logging out.");
       disconnectSocket();
       // Trigger the AuthContext logout via the window bridge set by SocketContext.

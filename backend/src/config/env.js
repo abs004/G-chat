@@ -1,3 +1,5 @@
+import net from "node:net";
+
 /**
  * Centralized environment configuration.
  * All env variables are read and validated here so the rest of the app
@@ -14,6 +16,24 @@ const required = (key) => {
 
 const truthy = (value) =>
   ["true", "1", "yes", "on"].includes(String(value || "").trim().toLowerCase());
+
+/**
+ * Parse comma-separated host suffixes an operator adds through
+ * PUSH_ALLOWED_ENDPOINT_HOSTS. Entries are lowercased, stripped of a leading
+ * dot, and rejected unless they look like a DNS hostname with at least one dot
+ * (no scheme, port, path, whitespace, IP literals, or localhost).
+ */
+const parseHostSuffixList = (raw) =>
+  String(raw || "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase().replace(/^\.+/, ""))
+    .filter(
+      (value) =>
+        net.isIP(value) === 0 &&
+        /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(
+          value
+        )
+    );
 
 const env = {
   PORT: parseInt(process.env.PORT || "3000", 10),
@@ -38,6 +58,26 @@ const env = {
   VAPID_PUBLIC_KEY: required("VAPID_PUBLIC_KEY"),
   VAPID_PRIVATE_KEY: required("VAPID_PRIVATE_KEY"),
   VAPID_EMAIL: required("VAPID_EMAIL"),
+
+  // ── Web Push endpoint allowlist ──────────────────────────────────────────
+  // Allowed endpoint host suffixes. A hostname must match an entry exactly or
+  // be a subdomain of it (`host === suffix || host.endsWith("." + suffix)`).
+  // These cover the push services browsers emit for Web Push subscriptions:
+  //   - Chrome / Chromium / Edge (Chromium) / Android: fcm.googleapis.com
+  //   - Firefox / Mozilla autopush: *.push.services.mozilla.com
+  //     (includes updates.push.services.mozilla.com and autopush subdomains)
+  //   - Safari / iOS / macOS web apps: *.push.apple.com (web.push.apple.com)
+  //   - Edge / Windows Push Notification Services: *.notify.windows.com
+  // The optional PUSH_ALLOWED_ENDPOINT_HOSTS env variable is a comma-separated
+  // list of extra host suffixes (for example a self-hosted push gateway) that
+  // is appended to this constant without code changes.
+  PUSH_ALLOWED_ENDPOINT_HOSTS: Object.freeze([
+    "fcm.googleapis.com",
+    "push.services.mozilla.com",
+    "push.apple.com",
+    "notify.windows.com",
+    ...parseHostSuffixList(process.env.PUSH_ALLOWED_ENDPOINT_HOSTS),
+  ]),
 
   // ── Google Sign-In ───────────────────────────────────────────────────────
   // Deliberately OPTIONAL: a missing client id must never crash the server.

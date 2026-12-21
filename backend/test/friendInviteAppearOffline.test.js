@@ -105,12 +105,18 @@ const makeFriendship = async (one, two) => {
   });
 };
 
+const VALID_P256DH = Buffer.concat([
+  Buffer.from([0x04]),
+  Buffer.alloc(64, 1),
+]).toString("base64url");
+const VALID_AUTH = Buffer.alloc(16, 2).toString("base64url");
+
 const subscribe = (user) =>
   PushSubscription.create({
     userId: user._id,
     subscription: {
-      endpoint: `https://push.example/${user._id}`,
-      keys: { p256dh: "test-p256dh", auth: "test-auth" },
+      endpoint: `https://fcm.googleapis.com/fcm/send/${user._id}`,
+      keys: { p256dh: VALID_P256DH, auth: VALID_AUTH },
     },
     detached: false,
   });

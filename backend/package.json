@@ -10,9 +10,13 @@
     "migrate:friend-notify": "node scripts/enableFriendOnlineNotify.js"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "description": "",
+  "author": "Abhishek S.",
+  "license": "AGPL-3.0-only",
+  "description": "Backend API and Socket.IO server for G-Chat, a one-on-one campus chat application.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/abs004/chat-app.git"
+  },
   "dependencies": {
     "@getbrevo/brevo": "^6.0.3",
     "bcrypt": "^6.0.0",
@@ -30,7 +34,7 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
-    "mongodb-memory-server": "^11.3.0",
+    "mongodb-memory-server": "^12.1.0",
     "socket.io-client": "^4.8.4"
   }
 }

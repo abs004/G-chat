@@ -199,8 +199,6 @@ npm run dev
 | `KLIPY_API_KEY` | No | Klipy API key. GIF search returns `503` until this is set. |
 | `MAINTENANCE_FORCE_ON` | No | Emergency force-on override. When `true`, maintenance is on regardless of the database setting. Admins can still sign in. Leave unset/`false` for normal dashboard control. |
 | `MAINTENANCE_GRACE_MS` | No | Grace period in milliseconds before non-admin sockets are disconnected when maintenance is turned on; defaults to `4000`. |
-| `NO_THERI_API_URL` | No | External Manglish profanity check endpoint. |
-| `NO_THERI_TIMEOUT_MS` | No | Timeout for the external profanity check; defaults to `4000`. |
 | `BOT_ENABLED` | No | Enables the Umesh bot. Defaults to `false`. |
 | `BOT_PROVIDER` | No | Primary bot AI provider, `gemini` or `groq`; defaults to `gemini`. |
 | `GEMINI_API_KEY` | No | Gemini API key. Leave empty to keep a Gemini-primary bot disabled. |
@@ -220,6 +218,8 @@ npm run dev
 | `BOT_MAX_OUTPUT_TOKENS` | No | Maximum tokens per reply, including thinking tokens on Gemini 3/4 models; defaults to `1024`. |
 | `BOT_THINKING_LEVEL` | No | Thinking level for Gemini 3/4 models: `minimal`, `low`, `medium`, `high` or `xhigh`; defaults to `minimal`. Gemini 2.5 models keep using `thinkingBudget`. |
 | `BOT_SESSION_TTL_MINUTES` | No | In-memory bot session inactivity timeout; defaults to `30`. |
+
+`NO_THERI_API_URL` and `NO_THERI_TIMEOUT_MS` are no longer read. The NO THERI endpoint and timeout are hardcoded; if the old variables are still set in an existing deployment they are ignored. See [Third-party services](#third-party-services).
 
 ### Frontend (`frontend/.env`)
 
@@ -295,10 +295,22 @@ npm run build
 - Passwords are hashed with bcrypt using 10 salt rounds.
 - Access tokens are JWTs with a default 15-minute lifetime; refresh tokens are JWTs with a 7-day lifetime.
 - Message text is validated, profanity-filtered, and encrypted with AES-256-GCM before it is stored. The database stores ciphertext.
-- Nicknames are checked for length, allowed characters, and profanity. If the external profanity service is unavailable, nickname validation fails closed.
+- Nicknames are checked for length, allowed characters, and profanity. If the external profanity service is unavailable, nickname validation logs a warning and falls back to the local check result.
 - Admin routes require authentication and the admin middleware. Banned accounts are rejected at login.
 - Rate limits are applied to authentication, push settings, friend routes, GIF routes, messages, and reactions.
 - Reported conversations are retained for review; other conversations are scheduled for deletion after they end.
+
+## Third-party services
+
+### NO THERI Manglish profanity API
+
+Nickname validation calls the community-run NO THERI service at `https://profanity.abhix.me/check`. The endpoint is hardcoded in `backend/src/utils/profanity.js` (`NO_THERI_URL`). This is an independent third-party service: G-Chat does not control it, and the service may be unmaintained, changed, rate-limited, or shut down at any time. No uptime guarantee, service-level agreement, endorsement, affiliation, or explicit permission from the operator is documented in this repository; verify that your use is permitted before deploying. No privacy policy for the service is included here, so consult the operator or the service's site for how it handles requests.
+
+- **Data sent:** one HTTP `POST` with `Content-Type: application/json` and body `{"text":"<nickname>"}`. The only application data sent is the candidate nickname; no user ID, email address, or other account field is included. As with any network request, the service can also see standard connection metadata such as the source IP address.
+- **When it is called:** only after the local English and custom Manglish checks pass during nickname validation (`PATCH /api/auth/nickname`). A locally detected term never triggers an external request. 1v1 message masking, thread message masking, GIF search checks, and bot input/output safety checks use the local filters only and never call this service.
+- **Timeout and failure behavior:** the request has a fixed `4000` ms timeout. A timeout, network error, non-2xx status, invalid JSON, or a response without a boolean `contains_profanity` field logs a server-side warning with the failure reason only (never the nickname) and falls back to the local check result. Because local checks already passed before the external call, the nickname is accepted when those checks passed; a locally detected term still returns the normal `400` profanity message and never triggers an external request. When the API answers normally, `contains_profanity: true` rejects with that same `400` profanity message and `false` accepts.
+- **Replacing or disabling:** edit `NO_THERI_URL` and `NO_THERI_TIMEOUT_MS` in `backend/src/utils/profanity.js`. A replacement endpoint must accept the same `{"text": ...}` POST body and return JSON with a boolean `contains_profanity` field. To disable the external layer, change `isProfane` so it returns after the local checks without calling `checkNoTheri`; the local English/Manglish filters keep working, but the external Manglish check is no longer performed.
+- **Environment:** no environment variable controls this service. Production environment settings are not included in this repository and are unknown; `NO_THERI_API_URL` and `NO_THERI_TIMEOUT_MS` are ignored if they are still set.
 
 ## Contributing
 
@@ -306,7 +318,11 @@ Issues and pull requests are welcome. Keep changes focused, follow the existing 
 
 ## License
 
-G-Chat is licensed under the GNU Affero General Public License v3.0. See [LICENSE](LICENSE).
+Copyright (C) 2026 Abhishek S.
+
+G-Chat is licensed under the GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text.
+
+The AGPL is a network copyleft license: if you run a modified version of G-Chat and let users interact with it over a network, you must offer those users the corresponding source code for your modified version. The full terms, including the source-offer requirements, are in [LICENSE](LICENSE).
 
 ## Author
 

@@ -5,10 +5,19 @@ import Friendship from "../models/Friendship.js";
 import ThreadMessage from "../models/ThreadMessage.js";
 import User from "../models/User.js";
 import { checkBanStatus } from "../utils/banCheck.js";
+import {
+  logServiceUnavailable,
+  socketServiceUnavailablePayload,
+} from "../utils/serviceUnavailable.js";
 import { emitToUser, getUserSockets, isOnline } from "./presence.js";
 import { removeUserFromQueue } from "./matchHandler.js";
 import { sendFriendInvitePush } from "../controllers/pushController.js";
 import { getThreadPreview } from "../services/threadService.js";
+import {
+  assertConversationParticipant,
+  ConversationAccessError,
+  CONVERSATION_NOT_FOUND_MESSAGE,
+} from "../services/conversationAccessService.js";
 import {
   THREAD_FRIEND_REQUEST_TTL_MS,
   THREAD_PENDING_REQUEST_LIMIT,
@@ -257,11 +266,10 @@ const failUnreachable = (socket) => {
 };
 
 const emitInternalError = (socket, event, err) => {
-  console.error(`[Socket] ${event} error:`, err?.message || "Unknown error");
-  socket.emit("friend-error", {
-    message: "Something went wrong. Please try again.",
-    code: "GENERIC",
-  });
+  // Unexpected errors here are database/eligibility lookup failures: fail
+  // closed with the retryable service code instead of a generic rejection.
+  logServiceUnavailable(`socket ${event}`, err, { userId: socket.userId });
+  socket.emit("friend-error", socketServiceUnavailablePayload());
 };
 
 /** Emits an event to every connected socket belonging to a user (all tabs). */
@@ -370,23 +378,24 @@ const registerFriendHandlers = (socket, io) => {
 
       if (!(await ensureNickname(socket))) return;
 
-      if (!mongoose.isValidObjectId(conversationId)) {
-        return fail(socket, "Invalid conversation");
-      }
-
-      const conversation = await Conversation.findById(conversationId).select(
-        "participants isActive"
-      );
-      if (!conversation) return fail(socket, "Conversation not found");
-      if (!conversation.isActive) {
-        return fail(socket, "This chat is no longer active");
+      let conversation;
+      try {
+        conversation = await assertConversationParticipant(
+          me,
+          conversationId,
+          { requireActive: true }
+        );
+      } catch (err) {
+        if (err instanceof ConversationAccessError) {
+          console.warn(
+            `[Socket] send-friend-request denied for user ${socket.userId}`
+          );
+          return fail(socket, CONVERSATION_NOT_FOUND_MESSAGE);
+        }
+        throw err;
       }
 
       const participants = conversation.participants.map((p) => p.toString());
-      if (!participants.includes(me)) {
-        return fail(socket, "You are not a participant in this conversation");
-      }
-
       const others = participants.filter((p) => p !== me);
       if (others.length !== 1) return fail(socket, "Conversation not found");
       const partnerId = others[0];
@@ -702,7 +711,7 @@ const registerFriendHandlers = (socket, io) => {
         return failThread("Request already sent", "REQUEST_ALREADY_SENT");
       }
       emitInternalError(socket, "send-friend-request-from-thread", err);
-      respond({ ok: false, code: "GENERIC" });
+      respond({ ok: false, code: "SERVICE_UNAVAILABLE" });
     }
   });
 
@@ -884,7 +893,7 @@ const registerFriendHandlers = (socket, io) => {
       respond({ ok: true });
     } catch (err) {
       emitInternalError(socket, "cancel-friend-request", err);
-      respond({ ok: false, code: "GENERIC" });
+      respond({ ok: false, code: "SERVICE_UNAVAILABLE" });
     }
   });
 

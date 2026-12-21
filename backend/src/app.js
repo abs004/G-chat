@@ -21,6 +21,22 @@ const createApp = () => {
   const app = express();
   app.set("trust proxy", 1);
   // ── Middleware ────────────────────────────────────────────────────────────
+  // A push subscription body is at most a 2 KB endpoint plus two small keys;
+  // cap it before the global JSON parser so oversized payloads are rejected
+  // early with a generic JSON error (never echoing the submitted endpoint).
+  app.use(
+    "/push/subscribe",
+    express.json({ limit: "4kb" }),
+    (err, _req, res, next) => {
+      if (err?.type === "entity.too.large") {
+        return res.status(413).json({ message: "Request body too large" });
+      }
+      if (err?.status === 400 || err?.type === "entity.parse.failed") {
+        return res.status(400).json({ message: "Invalid push subscription" });
+      }
+      return next(err);
+    }
+  );
   app.use(express.json());
   app.use(cookieParser());
   app.use(

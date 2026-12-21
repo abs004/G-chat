@@ -48,6 +48,45 @@ test("PATCH /nickname rejects profanity variants and never persists them", async
   assert.equal(stored.nicknameNormalized, null);
 });
 
+test("PATCH /nickname falls back to local checks when the external profanity API fails", async () => {
+  const user = await createVerifiedUser("nickname-fallback@gecskp.ac.in");
+  const token = signToken({ userId: user._id, email: user.email });
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  const warnings = [];
+
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes("profanity.abhix.me/check")) {
+      const err = new Error("timed out");
+      err.name = "TimeoutError";
+      throw err;
+    }
+    return originalFetch(url, options);
+  };
+  console.warn = (...args) => warnings.push(args.join(" "));
+
+  try {
+    const res = await requestJson(ctx.baseUrl, "/nickname", {
+      method: "PATCH",
+      body: { nickname: "Student2004" },
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.message, "Nickname updated");
+    assert.equal(res.body.nickname, "Student2004");
+
+    const stored = await ctx.User.findById(user._id);
+    assert.equal(stored.nickname, "Student2004");
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0].includes("timeout"));
+    assert.equal(warnings[0].includes("Student2004"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
+});
+
 test("an existing invalid nickname is reported as needing a change at login", async () => {
   const email = "nickname-legacy@gecskp.ac.in";
   const user = await createVerifiedUser(email);

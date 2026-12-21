@@ -5,6 +5,10 @@ import User from "../models/User.js";
 import Conversation from "../models/Conversation.js";
 import JobRun from "../models/JobRun.js";
 import { activeSubscriptionFilter, isAttached, isPaused, now as sharedNow } from "../services/pushPause.js";
+import {
+  ensureStoredSubscriptionEndpointValid,
+  PUSH_REQUEST_TIMEOUT_MS,
+} from "../services/pushSubscriptionValidation.js";
 import { isOnline } from "../sockets/presence.js";
 
 /**
@@ -31,6 +35,7 @@ export const PRIME_TIME_SEND_BATCH_SIZE = 20;
 export const PRIME_TIME_SEND_OPTIONS = Object.freeze({
   TTL: 3600,
   urgency: "normal",
+  timeout: PUSH_REQUEST_TIMEOUT_MS,
 });
 
 /** All user-facing copy lives here. No ids, emails or online claims. */
@@ -221,12 +226,17 @@ const loadActiveChatUserIds = async () => {
 };
 
 const sendOne = async (subscriptionDoc, payload) => {
+  if (!(await ensureStoredSubscriptionEndpointValid(subscriptionDoc))) {
+    return false;
+  }
+
   try {
     await webpush.sendNotification(
       subscriptionDoc.subscription,
       payload,
       PRIME_TIME_SEND_OPTIONS
     );
+    return true;
   } catch (err) {
     if (err?.statusCode === 410 || err?.statusCode === 404) {
       try {
@@ -300,8 +310,11 @@ const deliverPrimeTime = async (at, dateKey) => {
     );
 
     for (const result of results) {
-      if (result.status === "fulfilled") sent += 1;
-      else failed += 1;
+      if (result.status === "fulfilled") {
+        if (result.value === true) sent += 1;
+      } else {
+        failed += 1;
+      }
     }
   }
 
@@ -377,6 +390,10 @@ export const sendPrimeTimeToUser = async (
 
     if (isPaused(subscriptionDoc, instant)) {
       return { sent: false, reason: "paused" };
+    }
+
+    if (!(await ensureStoredSubscriptionEndpointValid(subscriptionDoc))) {
+      return { sent: false, reason: "invalid-endpoint" };
     }
 
     try {

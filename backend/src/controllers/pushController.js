@@ -14,6 +14,12 @@ import {
   now,
   TIMED_PAUSE_DURATIONS_MS,
 } from "../services/pushPause.js";
+import {
+  ensureStoredSubscriptionEndpointValid,
+  INVALID_PUSH_SUBSCRIPTION_MESSAGE,
+  normalizePushSubscription,
+  PUSH_REQUEST_TIMEOUT_MS,
+} from "../services/pushSubscriptionValidation.js";
 import { sendPrimeTimeToUser } from "../jobs/primeTimeNotifier.js";
 
 // ── VAPID configuration ───────────────────────────────────────────────────────
@@ -31,24 +37,52 @@ webpush.setVapidDetails(
  */
 export const handleSaveSubscription = async (req, res) => {
   try {
-    const { subscription } = req.body;
+    const { subscription } = req.body ?? {};
     console.log(`[Push] POST /push/subscribe reached | userId=${req.user?.userId} | hasSubscription=${!!subscription}`);
 
-    if (!subscription) {
-      return res.status(400).json({ message: "subscription is required" });
+    const normalized = normalizePushSubscription(subscription);
+    if (!normalized) {
+      return res
+        .status(400)
+        .json({ message: INVALID_PUSH_SUBSCRIPTION_MESSAGE });
     }
 
-    // A browser endpoint identifies one browser, not one account. If the same
-    // endpoint is still stored under another user (shared lab PC, account
-    // switch), detach that stale document instead of deleting it so the other
-    // user's pause settings survive. Only the subscription field is replaced
-    // below, so this user's pause is preserved too.
-    const endpoint = subscription?.endpoint;
-    if (endpoint) {
+    const endpoint = normalized.endpoint;
+
+    // A browser endpoint identifies one browser, not one account. Re-saving the
+    // SAME subscription (identical endpoint AND keys) under another account on
+    // a shared device or account switch detaches the stale document so the
+    // other user's pause settings survive. A different account presenting the
+    // same endpoint with different keys cannot prove it holds that browser
+    // subscription, so it is rejected (generic error) and the existing owner is
+    // never detached, overwritten, or exposed. The schema keeps one document
+    // per user (unique userId), so re-subscribing replaces that user's own
+    // single row rather than growing an unbounded list.
+    const otherOwners = await PushSubscription.find({
+      "subscription.endpoint": endpoint,
+      userId: { $ne: req.user.userId },
+    })
+      .select("subscription.keys")
+      .lean();
+
+    const matchesEveryOtherOwner = otherOwners.every(
+      (doc) =>
+        doc.subscription?.keys?.p256dh === normalized.keys.p256dh &&
+        doc.subscription?.keys?.auth === normalized.keys.auth
+    );
+    if (!matchesEveryOtherOwner) {
+      return res
+        .status(400)
+        .json({ message: INVALID_PUSH_SUBSCRIPTION_MESSAGE });
+    }
+
+    if (otherOwners.length > 0) {
       await PushSubscription.updateMany(
         {
           "subscription.endpoint": endpoint,
           userId: { $ne: req.user.userId },
+          "subscription.keys.p256dh": normalized.keys.p256dh,
+          "subscription.keys.auth": normalized.keys.auth,
         },
         { $set: { detached: true } }
       );
@@ -60,7 +94,7 @@ export const handleSaveSubscription = async (req, res) => {
     // because the replacement gets a new _id that conflicts with the stored one.
     const saved = await PushSubscription.findOneAndUpdate(
       { userId: req.user.userId },
-      { $set: { subscription, detached: false } },
+      { $set: { subscription: normalized, detached: false } },
       { upsert: true, new: true }
     );
 
@@ -286,6 +320,16 @@ export const sendMatchNotification = async (excludeUserId) => {
     console.log(`[PUSH-DBG] Eligible after active-user exclusion: ${eligible.length}`);
     if (eligible.length === 0) return;
 
+    // Re-check every stored endpoint before calling web-push so rows saved
+    // before validation existed cannot turn the server into an SSRF probe.
+    const validEligible = [];
+    for (const sub of eligible) {
+      if (await ensureStoredSubscriptionEndpointValid(sub)) {
+        validEligible.push(sub);
+      }
+    }
+    if (validEligible.length === 0) return;
+
     const payload = JSON.stringify({
       title: "Someone is looking to chat! 💬",
       body: "Open G-Chat and connect with them",
@@ -298,9 +342,11 @@ export const sendMatchNotification = async (excludeUserId) => {
     const successfulIds = [];
 
     const results = await Promise.allSettled(
-      eligible.map(async (sub) => {
+      validEligible.map(async (sub) => {
         try {
-          await webpush.sendNotification(sub.subscription, payload);
+          await webpush.sendNotification(sub.subscription, payload, {
+            timeout: PUSH_REQUEST_TIMEOUT_MS,
+          });
           successfulIds.push(sub._id);
           console.log(`[PUSH-DBG] Push sent OK to user ${sub.userId}`);
         } catch (err) {
@@ -390,6 +436,13 @@ export const sendFriendInvitePush = async (
       return false;
     }
 
+    // Re-validate the stored endpoint before every send; invalid legacy rows
+    // are detached and skipped before reserving an invite slot.
+    if (!(await ensureStoredSubscriptionEndpointValid(subscriptionDoc))) {
+      warnUnreachable("INVALID_ENDPOINT", senderId, recipientId);
+      return false;
+    }
+
     // Reserve before sending so concurrent invites cannot exceed the hourly
     // recipient cap. Release it if the push service rejects the send.
     const reservation = reserveInvitePush(recipientId);
@@ -411,6 +464,7 @@ export const sendFriendInvitePush = async (
       await webpush.sendNotification(subscriptionDoc.subscription, payload, {
         TTL: 120,
         urgency: "high",
+        timeout: PUSH_REQUEST_TIMEOUT_MS,
       });
     } catch (err) {
       releaseInvitePush(recipientId, reservation);
@@ -479,6 +533,9 @@ export const sendFriendOnlinePush = async (
       (await PushSubscription.findOne({ userId: recipientId }).lean());
     if (!isAttached(subscriptionDoc)) return false;
     if (isPaused(subscriptionDoc, now())) return false;
+    if (!(await ensureStoredSubscriptionEndpointValid(subscriptionDoc))) {
+      return false;
+    }
 
     const payload = JSON.stringify({
       title: "G-Chat",
@@ -496,6 +553,7 @@ export const sendFriendOnlinePush = async (
         // and mark it high priority so the push service delivers it promptly.
         TTL: 60,
         urgency: "high",
+        timeout: PUSH_REQUEST_TIMEOUT_MS,
       });
     } catch (err) {
       if (err.statusCode === 410 || err.statusCode === 404) {

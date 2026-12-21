@@ -4,6 +4,14 @@ import { scheduleMessageDeletion } from "../utils/messageCleanup.js";
 import { sendMatchNotification } from "../controllers/pushController.js";
 import { closeRoomGames } from "../games/index.js";
 import botService from "../bot/botService.js";
+import {
+  assertConversationParticipant,
+  ConversationAccessError,
+} from "../services/conversationAccessService.js";
+import {
+  logServiceUnavailable,
+  socketServiceUnavailablePayload,
+} from "../utils/serviceUnavailable.js";
 
 /**
  * In-memory queue of users waiting to be matched.
@@ -94,7 +102,19 @@ const registerMatchHandlers = async (socket, io) => {
   // ── Nickname guard ────────────────────────────────────────────────────────
   // Fetch once on connection. If the user has no nickname yet, reject all
   // match activity immediately so they cannot enter the chat flow.
-  const guardUser = await User.findById(socket.userId).select("nickname");
+  // Eligibility checks fail CLOSED: if the lookup itself errors, report a
+  // retryable SERVICE_UNAVAILABLE instead of letting the guard throw and
+  // leaving the socket unverified.
+  let guardUser;
+  try {
+    guardUser = await User.findById(socket.userId).select("nickname");
+  } catch (err) {
+    logServiceUnavailable("socket match nickname guard", err, {
+      userId: socket.userId,
+    });
+    socket.emit("error", socketServiceUnavailablePayload());
+    return;
+  }
   if (!guardUser?.nickname) {
     socket.emit("error", { message: "Please set a nickname before chatting" });
     return;
@@ -105,6 +125,7 @@ const registerMatchHandlers = async (socket, io) => {
   socket.recentPartners = [];
   // ── match-me ──────────────────────────────────────────────────────────────
   socket.on("match-me", async () => {
+    try {
     // Increment epoch to invalidate any pending matches that are awaiting DB saves
     socket.matchEpoch = (socket.matchEpoch || 0) + 1;
     const currentEpoch = socket.matchEpoch;
@@ -374,38 +395,70 @@ const registerMatchHandlers = async (socket, io) => {
       socket.notifyTimer = notifyTimer;
       console.log(`[PUSH-DBG] notifyTimer scheduled (empty-queue branch) for ${userId}`);
     }
+    } catch (err) {
+      // Any database lookup/write failure during matchmaking fails closed with
+      // a retryable service error instead of an unhandled rejection.
+      logServiceUnavailable("socket match-me", err, { userId: socket.userId });
+      socket.emit("error", socketServiceUnavailablePayload());
+    }
   });
 
   // ── leave-chat ────────────────────────────────────────────────────────────
   socket.on("leave-chat", async ({ conversationId } = {}) => {
+    try {
     socket.matchEpoch = (socket.matchEpoch || 0) + 1;
     
     if (conversationId) {
-      // In-chat games are ephemeral and must die with the room.
-      closeRoomGames(conversationId, {
-        reason: "partner-left",
-        message: "Your partner left",
-        excludeUserId: socket.userId,
-      });
-
-      const conv = await Conversation.findByIdAndUpdate(conversationId, { isActive: false }, { returnDocument: 'after' });
-      socket.to(conversationId).emit("partner-disconnected");
-
-      // Update recentPartners for both sides before leaving the room
-      if (conv) {
-        const roomId = conv._id.toString();
-        const roomSockets = await io.in(roomId).fetchSockets();
-        const partnerSocket = roomSockets.find((s) => s.userId !== socket.userId);
-        const partnerIdFromConv = conv.participants
-          .find((p) => p.toString() !== socket.userId)?.toString();
-
-        if (partnerIdFromConv) addRecentPartner(socket, partnerIdFromConv);
-        if (partnerSocket) addRecentPartner(partnerSocket, socket.userId);
+      let conversation = null;
+      try {
+        conversation = await assertConversationParticipant(
+          socket.userId,
+          conversationId,
+          { requireActive: false }
+        );
+      } catch (err) {
+        if (err instanceof ConversationAccessError) {
+          console.warn(`[Socket] leave-chat denied for user ${socket.userId}`);
+        } else {
+          console.error("[Socket] leave-chat error:", err.message);
+        }
+        // Unauthorized/unknown conversations must not be ended, broadcast to,
+        // or scheduled for deletion.
+        conversation = null;
       }
 
-      socket.leave(conversationId);
-      // Schedule deletion after the grace period so messages are preserved if a report is filed
-      scheduleMessageDeletion(conversationId);
+      if (conversation) {
+        const roomId = conversation._id.toString();
+
+        // In-chat games are ephemeral and must die with the room.
+        closeRoomGames(roomId, {
+          reason: "partner-left",
+          message: "Your partner left",
+          excludeUserId: socket.userId,
+        });
+
+        const conv = await Conversation.findByIdAndUpdate(
+          conversation._id,
+          { isActive: false },
+          { returnDocument: "after" }
+        );
+        socket.to(roomId).emit("partner-disconnected");
+
+        // Update recentPartners for both sides before leaving the room
+        if (conv) {
+          const roomSockets = await io.in(roomId).fetchSockets();
+          const partnerSocket = roomSockets.find((s) => s.userId !== socket.userId);
+          const partnerIdFromConv = conv.participants
+            .find((p) => p.toString() !== socket.userId)?.toString();
+
+          if (partnerIdFromConv) addRecentPartner(socket, partnerIdFromConv);
+          if (partnerSocket) addRecentPartner(partnerSocket, socket.userId);
+        }
+
+        socket.leave(roomId);
+        // Schedule deletion after the grace period so messages are preserved if a report is filed
+        scheduleMessageDeletion(roomId);
+      }
     }
     // Remove by socket.id (not userId) so a user with two open tabs
     // only loses the tab that actually left, not both queue entries.
@@ -418,6 +471,12 @@ const registerMatchHandlers = async (socket, io) => {
       clearTimeout(socket.notifyTimer);
       socket.notifyTimer = null;
       console.log(`[PUSH-DBG] Cancelled notifyTimer on leave-chat for ${socket.userId}`);
+    }
+    } catch (err) {
+      logServiceUnavailable("socket leave-chat", err, {
+        userId: socket.userId,
+      });
+      socket.emit("error", socketServiceUnavailablePayload());
     }
   });
 

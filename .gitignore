@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+build
 *.local
 
 # Editor directories and files
@@ -17,6 +18,7 @@ dist-ssr
 !.vscode/extensions.json
 .idea
 .DS_Store
+Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
@@ -25,3 +27,10 @@ dist-ssr
 
 # Environment variables
 frontend/.env
+.env
+.env.*
+!.env.example
+
+# Local temporary and tooling files
+tmp/
+mongo-mem-*/
