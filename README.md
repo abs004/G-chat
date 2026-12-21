@@ -4,7 +4,7 @@
 
 # G-Chat
 
-A one-on-one chat application for students of Government Engineering College Palakkad.
+Anonymous one-on-one chat for students of Government Engineering College Palakkad.
 
 [Live app](https://gec-chat.vercel.app)
 
@@ -14,9 +14,11 @@ A one-on-one chat application for students of Government Engineering College Pal
 
 ## Overview
 
-G-Chat is a web chat application for `@gecskp.ac.in` accounts. Students sign in, choose a nickname and an avatar, then join a random one-on-one chat or start a private chat with a friend. Other users see only the chosen nickname and avatar; real names and email addresses are not shown in chat.
+G-Chat is a web chat app for `@gecskp.ac.in` accounts. Students sign in, pick a nickname and an avatar, and either get matched with a random student or start a private chat with a friend. Other users see only your nickname and avatar. Real names and email addresses are never shown in chat.
 
-Registration is limited to `@gecskp.ac.in` addresses on the backend. The application includes the chat client, the API, Socket.IO real-time transport, push notifications, moderation tools, and an admin dashboard.
+The project includes the React client, an Express API, Socket.IO real-time transport, push notifications, moderation tools, and an admin dashboard.
+
+**Contents:** [Features](#features) · [Tech stack](#tech-stack) · [Project structure](#project-structure) · [Getting started](#getting-started) · [Environment variables](#environment-variables) · [Testing](#testing) · [Deployment](#deployment) · [Security](#security-notes) · [Contributing](#contributing) · [License](#license)
 
 ## Features
 
@@ -41,56 +43,52 @@ Registration is limited to `@gecskp.ac.in` addresses on the backend. The applica
 
 ### Friends
 
-- Friend requests can be sent from an active chat and accepted or declined by the other participant.
-- Friends list with online status, per-friend online notification settings, and friend removal.
-- Private chat invites for friends: an invite to an online friend expires after 30 seconds; an invite to an offline friend is delivered by push notification and expires after 2 minutes.
-- Up to 50 friends per account, with server-side rate limits on requests and invites.
+- Send a friend request from an active chat; the other person can accept or decline
+- Friends list with online status, per-friend online notification settings, and friend removal
+- Private chat invites: an invite to an online friend expires after 30 seconds, and an invite to an offline friend is delivered by push notification and expires after 2 minutes
+- Up to 50 friends per account, with server-side rate limits on requests and invites
 
 ### Question game
 
-- Two-player question game started from an active chat.
-- The inviter chooses a topic or uses the "Surprise me" option, and can allow deep questions.
-- Ten topics are included, including College Life, Campus & Hostel, Tech & Career, Food & Drinks, and Movies & Music.
-- Questions are asked one at a time and alternate between the two players. Either player can move to the next question, pass, or end the game.
+- A two-player game started from an active chat
+- The inviter picks a topic or chooses "Surprise me", and can allow deep questions
+- Ten topics, including College Life, Campus & Hostel, Tech & Career, Food & Drinks, and Movies & Music
+- Questions alternate between the two players, and either player can move to the next question, pass, or end the game
 
-### Authentication and profile
+### Accounts and profile
 
-- Signup with an `@gecskp.ac.in` email address and password, followed by email verification.
-- Password login and Google Sign-In. Google ID tokens are verified on the backend, and the Google account must use the college domain.
-- Forgot-password and reset-password flow.
-- JWT access tokens and 7-day refresh tokens.
-- Terms of use acceptance.
-- Unique, case-insensitive nicknames with format and profanity checks.
-- Avatar editor with hair, face, eyes, mouth, and extras categories, plus randomize and reset controls.
+- Signup with an `@gecskp.ac.in` email and password, followed by email verification
+- Password login and Google Sign-In (Google ID tokens are verified on the backend and must belong to the college domain)
+- Forgot-password and reset-password flow
+- JWT access tokens and 7-day refresh tokens
+- Unique, case-insensitive nicknames with format and profanity checks
+- Avatar editor with hair, face, eyes, mouth, and extras categories, plus randomize and reset
 
 ### Notifications
 
-- Web Push notifications using VAPID.
-- Push notifications for match availability, a friend coming online, and friend chat invites.
-- A daily prime-time notification at 20:00 IST.
-- Pause notifications for 1 day, 1 week, or forever, with a resume control.
-- A master friend-online notification switch and an "Appear offline" privacy setting.
-- The landing page shows the current number of unique users online.
+- Web Push notifications using VAPID: match availability, a friend coming online, and friend chat invites
+- A daily prime-time notification at 20:00 IST
+- Pause notifications for 1 day, 1 week, or forever, with a resume control
+- A master friend-online notification switch and an "Appear offline" privacy setting
+- The landing page shows the number of unique users currently online
 
 ### Moderation and admin
 
-- Admin dashboard with platform statistics, report review, user lookup, ban and unban actions, and user feedback.
-- Admin access is enforced by backend middleware, not only by the frontend route guard.
-- Banned accounts are blocked during login.
-- The live online count counts unique authenticated users rather than raw socket connections.
+- Admin dashboard with platform statistics, report review, user lookup, ban and unban actions, and user feedback
+- Admin access is enforced by backend middleware, not only by the frontend route guard
+- Banned accounts are blocked at login
+- The online count is based on unique authenticated users, not raw socket connections, so multiple tabs count once
 
 ## Tech stack
 
 | Layer | Technology |
 |---|---|
 | Frontend | React 19, Vite 7, React Router 7, Tailwind CSS 4, Socket.IO client 4, emoji-mart, lucide-react |
-| Backend | Node.js with ES modules, Express 5, Socket.IO 4, Mongoose 9, JWT, bcrypt, web-push 3, google-auth-library, express-rate-limit, glin-profanity |
+| Backend | Node.js (ES modules), Express 5, Socket.IO 4, Mongoose 9, JWT, bcrypt, web-push 3, google-auth-library, express-rate-limit, glin-profanity |
 | Database | MongoDB |
 | Email | Brevo HTTP API |
 | GIF search | Klipy API |
-| Frontend deployment | Vercel, with the SPA rewrite in `frontend/vercel.json` |
-
-Neither `package.json` declares a Node.js version; use a current Node.js LTS release.
+| Frontend hosting | Vercel (SPA rewrite in `frontend/vercel.json`) |
 
 ## Project structure
 
@@ -129,51 +127,55 @@ chat-app/
 
 ### Prerequisites
 
-- Node.js LTS. The repository does not declare an `engines` range.
-- A MongoDB database and its connection string.
-- A VAPID key pair for Web Push.
-- A Brevo API key for verification and password-reset email.
-- Optional: a Google OAuth web client ID for Google Sign-In.
-- Optional: a Klipy API key for GIF search.
+- A current Node.js LTS release (the repository does not pin a version)
+- A MongoDB database and its connection string
+- A VAPID key pair for Web Push (see [VAPID keys](#vapid-keys))
+- A Brevo API key for verification and password-reset email
+- Optional: a Google OAuth web client ID for Google Sign-In
+- Optional: a Klipy API key for GIF search
 
-### Clone
+### 1. Clone
 
 ```bash
 git clone https://github.com/abs004/chat-app.git
 cd chat-app
 ```
 
-### Backend
+### 2. Backend
 
 ```bash
 cd backend
 npm install
+cp .env.example .env
 ```
 
-Create `backend/.env` with the backend variables listed below, then start the development server:
+Fill in `backend/.env` (see [Environment variables](#environment-variables)), then start the server:
 
 ```bash
 npm run dev
 ```
 
-`npm run dev` runs `node --watch src/server.js`. The server reads `PORT` or defaults to `3000`.
+The server reads `PORT` and defaults to `3000`.
 
 The repository includes `backend/.env.example`, but the real environment files must be created manually.
 
-### Frontend
+In a second terminal:
 
 ```bash
 cd frontend
 npm install
+cp .env.example .env
 ```
 
-Create `frontend/.env` with the frontend variables listed below, then start Vite:
+Set `VITE_API_URL` to your backend URL in `frontend/.env`, then start Vite:
 
 ```bash
 npm run dev
 ```
 
 ## Environment variables
+
+Copy `.env.example` to `.env` in each folder and fill in your own values. Never commit a real `.env` file.
 
 ### Backend (`backend/.env`)
 
@@ -262,31 +264,36 @@ cd backend
 npx web-push generate-vapid-keys
 ```
 
-Put the public and private keys in `backend/.env` as `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, set `VAPID_EMAIL`, and put the same public key in `frontend/.env` as `VITE_VAPID_PUBLIC_KEY`.
+Put the keys in `backend/.env` as `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, set `VAPID_EMAIL`, and put the same public key in `frontend/.env` as `VITE_VAPID_PUBLIC_KEY`.
+
+## Scripts
+
+| Folder | Command | What it does |
+|---|---|---|
+| `backend` | `npm run dev` | Starts the server with `node --watch src/server.js` |
+| `backend` | `npm start` | Starts the server with `node src/server.js` |
+| `backend` | `npm test` | Runs the backend tests |
+| `frontend` | `npm run dev` | Starts the Vite dev server |
+| `frontend` | `npm run build` | Builds the production bundle |
+| `frontend` | `npm run lint` | Runs ESLint |
 
 ## Testing
 
-Backend tests use the Node.js test runner and `mongodb-memory-server`:
+Backend tests use the Node.js test runner and `mongodb-memory-server`, so no database setup is needed:
 
 ```bash
 cd backend
 npm test
 ```
 
-The frontend has no test script. The available checks are ESLint and a production build:
-
-```bash
-cd frontend
-npm run lint
-npm run build
-```
+The frontend has no test script. Use `npm run lint` and `npm run build` in `frontend` to check it.
 
 ## Deployment
 
-- Frontend: deploy `frontend` to Vercel. `frontend/vercel.json` rewrites all paths to `index.html` so the React router can handle client-side routes. Build with `npm run build`.
-- Backend: run `npm start`, which executes `node src/server.js`. No backend deployment configuration is committed to this repository; set the backend environment variables on the hosting platform.
-- Database: point `MONGO_URI` at the MongoDB deployment used by the backend.
-- The prime-time notifier runs inside the backend process and sends once per IST day at or after 20:00, within a catch-up window. The backend must be running at that time for the notification to be sent.
+- **Frontend:** deploy `frontend` to Vercel. `frontend/vercel.json` rewrites all paths to `index.html` so client-side routes work.
+- **Backend:** run `npm start` and set the backend environment variables on your host. No backend deployment config is committed to this repository.
+- **Database:** point `MONGO_URI` at your MongoDB deployment.
+- **Scheduled job:** the prime-time notifier runs inside the backend process. It sends at most once per IST day, at or after 20:00 within a catch-up window, so the backend needs to be running around that time.
 
 ## Security notes
 
@@ -314,7 +321,7 @@ Nickname validation calls the community-run NO THERI service at `https://profani
 
 ## Contributing
 
-Issues and pull requests are welcome. Keep changes focused, follow the existing structure, and add or update backend tests when changing backend behavior. Do not include secrets, real user data, or production credentials in issues, screenshots, or commits.
+Issues and pull requests are welcome. Keep changes focused, follow the existing structure, and add or update backend tests when you change backend behavior. Do not include secrets, real user data, or production credentials in issues, screenshots, or commits.
 
 ## License
 

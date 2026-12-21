@@ -24,14 +24,34 @@ const etaToIso = (eta) => {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
-const toPublicStatus = (doc) => ({
+/**
+ * Shapes a maintenance status for public consumption. When maintenance is off,
+ * or when the ETA is already in the past, the ETA is omitted so the maintenance
+ * page shows only the message.
+ */
+export const toPublicMaintenanceStatus = ({ enabled, message, eta } = {}) => {
+  const isOn = enabled === true;
+  const etaIso = isOn ? etaToIso(eta) : null;
+  const futureEta =
+    etaIso && new Date(etaIso).getTime() > Date.now() ? etaIso : null;
+  return {
+    enabled: isOn,
+    message: message || "",
+    eta: futureEta,
+  };
+};
+
+const toPublicStatus = (doc) =>
+  toPublicMaintenanceStatus({
+    enabled: env.MAINTENANCE_FORCE_ON || doc?.maintenanceEnabled === true,
+    message: doc?.maintenanceMessage || "",
+    eta: doc?.maintenanceEta,
+  });
+
+const toAdminSettings = (doc) => ({
   enabled: env.MAINTENANCE_FORCE_ON || doc?.maintenanceEnabled === true,
   message: doc?.maintenanceMessage || "",
   eta: etaToIso(doc?.maintenanceEta),
-});
-
-const toAdminSettings = (doc) => ({
-  ...toPublicStatus(doc),
   updatedAt: doc?.updatedAt || null,
   updatedBy: doc?.updatedBy ? doc.updatedBy.toString() : null,
   updatedByName: doc?.updatedByName || null,
@@ -96,6 +116,9 @@ export const setMaintenanceSettings = async ({
   if (typeof enabled === "boolean") update.maintenanceEnabled = enabled;
   if (typeof message === "string") update.maintenanceMessage = message;
   if (eta !== undefined) update.maintenanceEta = eta;
+  // Turning maintenance off clears the stale "Expected back" value while the
+  // saved public message is kept as is.
+  if (enabled === false) update.maintenanceEta = null;
 
   if (Object.keys(update).length > 0) {
     update.updatedBy = updatedBy;

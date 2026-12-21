@@ -13,6 +13,9 @@ import InstallBanner from "../components/install/InstallBanner.jsx";
 import InstallInstructionsSheet from "../components/install/InstallInstructionsSheet.jsx";
 import StandaloneNotifyNotice from "../components/install/StandaloneNotifyNotice.jsx";
 
+// Mirrors RSVP_PUSH_MIN_COUNT in the backend session config.
+const RSVP_JOINING_MIN_COUNT = 3;
+
 function AmbientDots() {
 
   const dots = [

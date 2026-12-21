@@ -79,6 +79,7 @@ export const initializeGoogleIdentity = async (onCredential) => {
   if (initializedClientId !== GOOGLE_CLIENT_ID) {
     google.accounts.id.initialize({
       client_id: GOOGLE_CLIENT_ID,
+      hd: "gecskp.ac.in",
       auto_select: false,
       callback: (response) => {
         credentialHandler?.(response);

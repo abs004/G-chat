@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { API_BASE_URL } from "../constants/config.js";
 import { getToken } from "../utils/token.js";
 import { getAvatarUrl } from "../utils/avatarUtils.js";
 import { useSocket } from "../context/SocketContext.jsx";
+import { useMaintenance } from "../context/maintenanceContext.js";
 import AnimatedGif from "../components/common/AnimatedGif.jsx";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -139,6 +140,16 @@ const NAV_ITEMS = [
       <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4 shrink-0">
         <path strokeLinecap="round" strokeLinejoin="round"
           d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-3 3-3-3z" />
+      </svg>
+    ),
+  },
+  {
+    id: "controls",
+    label: "Controls",
+    icon: (
+      <svg fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" className="w-4 h-4 shrink-0">
+        <path strokeLinecap="round" strokeLinejoin="round"
+          d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
       </svg>
     ),
   },
@@ -292,7 +303,7 @@ function StatCardSkeleton() {
 // Global Campus Thread switches. Slow mode forces one message every 10 seconds
 // per user; admin-only mode blocks text/GIF/reply posting for everyone except
 // admins. Both live in the singleton ThreadSettings document.
-function ThreadSettingsCard({ authenticatedFetch }) {
+function ThreadSettingsCard({ authenticatedFetch, onSettingsChange }) {
   const [slowMode, setSlowMode] = useState(null);
   const [adminOnly, setAdminOnly] = useState(null);
   const [autoHideEnabled, setAutoHideEnabled] = useState(null);
@@ -302,13 +313,16 @@ function ThreadSettingsCard({ authenticatedFetch }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const applySettings = (data) => {
+  const applySettings = useCallback((data) => {
     setSlowMode(data.slowMode === true);
     setAdminOnly(data.adminOnly === true);
     setAutoHideEnabled(data.autoHideEnabled !== false);
     setUpdatedByName(data.updatedByName || null);
     setUpdatedAt(data.updatedAt || null);
-  };
+    // Lets the dashboard keep the Controls nav "ON" indicator in sync without
+    // refetching or moving any of this card's state out of the card.
+    onSettingsChange?.(data);
+  }, [onSettingsChange]);
 
   const load = useCallback(async () => {
     setError("");
@@ -323,7 +337,7 @@ function ThreadSettingsCard({ authenticatedFetch }) {
     } catch (err) {
       setError(err.message);
     }
-  }, [authenticatedFetch]);
+  }, [authenticatedFetch, applySettings]);
 
   useEffect(() => {
     load();
@@ -381,7 +395,7 @@ function ThreadSettingsCard({ authenticatedFetch }) {
   };
 
   return (
-    <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
       <div className="bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
@@ -705,7 +719,7 @@ function MaintenanceCard({ authenticatedFetch }) {
   };
 
   return (
-    <div className="mt-3 bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
+    <div className="bg-[#111418] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-3">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-start gap-3 min-w-0">
           <div className="w-9 h-9 rounded-xl bg-orange-500/10 text-orange-400 flex items-center justify-center shrink-0">
@@ -804,16 +818,17 @@ function MaintenanceCard({ authenticatedFetch }) {
             onChange={(event) => setEta(event.target.value)}
             className="w-full rounded-xl bg-white/[0.03] border border-white/[0.08] text-white text-xs px-3 py-2 outline-none focus:border-orange-500/40 [color-scheme:dark]"
           />
-          <button
-            type="button"
-            onClick={saveDetails}
-            disabled={saving || enabled === null}
-            className="self-start text-[0.68rem] font-semibold px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer disabled:opacity-50"
-          >
-            {saving ? "Saving…" : "Save details"}
-          </button>
         </label>
       </div>
+
+      <button
+        type="button"
+        onClick={saveDetails}
+        disabled={saving || enabled === null}
+        className="self-start text-[0.68rem] font-semibold px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[#D1D5DB] hover:bg-white/[0.08] cursor-pointer disabled:opacity-50"
+      >
+        {saving ? "Saving…" : "Save details"}
+      </button>
 
       {confirming && (
         <div className="rounded-xl border border-orange-500/25 bg-orange-500/10 px-3 py-2.5 flex flex-col gap-2">
@@ -848,6 +863,35 @@ function MaintenanceCard({ authenticatedFetch }) {
 
       {notice && <p className="text-emerald-400 text-xs">{notice}</p>}
       {error && <p className="text-red-400 text-xs">{error}</p>}
+    </div>
+  );
+}
+
+// ── Controls tab ──────────────────────────────────────────────────────────────
+
+function ControlsTab({ authenticatedFetch, onSettingsChange }) {
+  return (
+    <div className="p-6 md:p-8">
+      <p className="text-[#6B7280] text-sm mb-6">
+        App-wide switches for the Campus Thread and maintenance mode.
+      </p>
+
+      <section>
+        <h2 className="text-[#9CA3AF] text-[0.68rem] font-semibold uppercase tracking-widest mb-3">
+          Campus Thread
+        </h2>
+        <ThreadSettingsCard
+          authenticatedFetch={authenticatedFetch}
+          onSettingsChange={onSettingsChange}
+        />
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-[#9CA3AF] text-[0.68rem] font-semibold uppercase tracking-widest mb-3">
+          App
+        </h2>
+        <MaintenanceCard authenticatedFetch={authenticatedFetch} />
+      </section>
     </div>
   );
 }
@@ -966,9 +1010,6 @@ function OverviewTab({ authenticatedFetch }) {
               />
             ))}
       </div>
-
-      <ThreadSettingsCard authenticatedFetch={authenticatedFetch} />
-      <MaintenanceCard authenticatedFetch={authenticatedFetch} />
     </div>
   );
 }
@@ -3285,7 +3326,7 @@ function FeedbackTab({ authenticatedFetch }) {
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 
-function AdminSidebar({ activeTab, setActiveTab, onBackToApp }) {
+function AdminSidebar({ activeTab, setActiveTab, onBackToApp, controlsOn, controlsOnTitle }) {
   return (
     <aside
       className="hidden md:flex w-[220px] min-w-[220px] bg-[#111418] border-r border-white/[0.06] flex-col p-5 gap-4"
@@ -3309,13 +3350,21 @@ function AdminSidebar({ activeTab, setActiveTab, onBackToApp }) {
       <nav className="flex flex-col gap-0.5">
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
+          const showOn = item.id === "controls" && controlsOn;
           return (
             <button key={item.id} onClick={() => setActiveTab(item.id)}
+              title={showOn ? controlsOnTitle : undefined}
               className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium cursor-pointer text-left w-full border-none transition-all duration-200 ${
                 active ? "bg-emerald-500/10 text-emerald-400 font-semibold" : "bg-transparent text-[#6B7280] hover:bg-white/[0.04] hover:text-white"
               }`}>
               {item.icon}
               {item.label}
+              {showOn && (
+                <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[0.58rem] font-bold tracking-wide text-amber-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                  ON
+                </span>
+              )}
             </button>
           );
         })}
@@ -3336,18 +3385,26 @@ function AdminSidebar({ activeTab, setActiveTab, onBackToApp }) {
 
 // ── Mobile tab bar ────────────────────────────────────────────────────────────
 
-function MobileTabBar({ activeTab, setActiveTab }) {
+function MobileTabBar({ activeTab, setActiveTab, controlsOn, controlsOnTitle }) {
   return (
     <div className="flex md:hidden bg-[#111418] border-b border-white/[0.06]">
       {NAV_ITEMS.map((item) => {
         const active = activeTab === item.id;
+        const showOn = item.id === "controls" && controlsOn;
         return (
           <button key={item.id} onClick={() => setActiveTab(item.id)}
+            title={showOn ? controlsOnTitle : undefined}
+            aria-label={showOn ? `${item.label}, on` : undefined}
             className={`flex-1 flex flex-col items-center gap-1 py-3 text-[0.65rem] font-semibold border-none cursor-pointer transition-all duration-200 ${
               active ? "text-emerald-400 border-b-2 border-emerald-500 bg-emerald-500/5" : "text-[#6B7280] bg-transparent hover:text-white"
             }`}>
             {item.icon}
-            {item.label}
+            <span className="flex items-center gap-1">
+              {item.label}
+              {showOn && (
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+              )}
+            </span>
           </button>
         );
       })}
@@ -3358,9 +3415,141 @@ function MobileTabBar({ activeTab, setActiveTab }) {
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function Admin() {
-  const [activeTab, setActiveTab] = useState("overview");
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { logout, authenticatedFetch } = useAuth();
+  const { socket } = useSocket();
+  const { enabled: maintenanceOn } = useMaintenance();
+
+  // ── Controls nav "ON" indicator ────────────────────────────────────────────
+  // Maintenance comes from the shared MaintenanceContext, which already stays
+  // live via the global `maintenance-updated` socket event and its poll. The
+  // Campus Thread flags are fetched once here so admins on any dashboard tab
+  // can see admin-only posting; the cards themselves still mount only on the
+  // Controls tab.
+  const [adminOnlyOn, setAdminOnlyOn] = useState(false);
+  const controlsChannelRef = useRef(null);
+  const threadStatusInFlightRef = useRef(false);
+  const threadSettingsVersionRef = useRef(0);
+
+  const refreshThreadAdminOnly = useCallback(async () => {
+    if (threadStatusInFlightRef.current) return;
+    threadStatusInFlightRef.current = true;
+    const version = threadSettingsVersionRef.current;
+    try {
+      const res = await authenticatedFetch(
+        `${API_BASE_URL}/admin/thread/settings`,
+        { headers: authHeaders() }
+      );
+      const data = await res.json();
+      if (!res.ok) return;
+      // A newer live update landed while this GET was in flight; don't let the
+      // older snapshot win.
+      if (threadSettingsVersionRef.current !== version) return;
+      setAdminOnlyOn(data.adminOnly === true);
+    } catch {
+      // Indicator only: keep the last known value if this refresh fails.
+    } finally {
+      threadStatusInFlightRef.current = false;
+    }
+  }, [authenticatedFetch]);
+
+  // Seed on dashboard load, and refresh when the admin returns to this tab or
+  // the socket reconnects (it may have missed a change while offline).
+  useEffect(() => {
+    refreshThreadAdminOnly();
+    const onFocus = () => refreshThreadAdminOnly();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshThreadAdminOnly();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [refreshThreadAdminOnly]);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onSettingsUpdated = (payload) => {
+      if (typeof payload?.adminOnly === "boolean") {
+        threadSettingsVersionRef.current += 1;
+        setAdminOnlyOn(payload.adminOnly);
+      }
+    };
+    // Skip the initial connect (mount already fetched); only refetch after a
+    // reconnect, which may have missed broadcasts while disconnected.
+    let connectedOnce = socket.connected;
+    const onConnect = () => {
+      if (connectedOnce) refreshThreadAdminOnly();
+      connectedOnce = true;
+    };
+    socket.on("thread-settings-updated", onSettingsUpdated);
+    socket.on("connect", onConnect);
+    return () => {
+      socket.off("thread-settings-updated", onSettingsUpdated);
+      socket.off("connect", onConnect);
+    };
+  }, [socket, refreshThreadAdminOnly]);
+
+  // Mirror admin-only changes between dashboard tabs of the same browser with
+  // no extra requests. (No polling; nothing leaves the browser.)
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return undefined;
+    const channel = new BroadcastChannel("gchat-admin-controls");
+    channel.onmessage = (event) => {
+      const data = event.data;
+      if (
+        data?.type === "thread-settings" &&
+        typeof data.adminOnly === "boolean"
+      ) {
+        threadSettingsVersionRef.current += 1;
+        setAdminOnlyOn(data.adminOnly);
+      }
+    };
+    controlsChannelRef.current = channel;
+    return () => {
+      controlsChannelRef.current = null;
+      channel.close();
+    };
+  }, []);
+
+  const handleThreadSettingsChange = useCallback((data) => {
+    const next = data?.adminOnly === true;
+    threadSettingsVersionRef.current += 1;
+    setAdminOnlyOn(next);
+    try {
+      controlsChannelRef.current?.postMessage({
+        type: "thread-settings",
+        adminOnly: next,
+      });
+    } catch {
+      // Cross-tab sync is best-effort.
+    }
+  }, []);
+
+  const controlsOn = maintenanceOn || adminOnlyOn;
+  const controlsOnTitle = [
+    maintenanceOn ? "Maintenance mode is ON" : null,
+    adminOnlyOn ? "Admin-only posting is ON" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  // The selected tab is mirrored in the URL (?tab=controls) so a refresh or a
+  // deep link, such as the maintenance banner's "Manage" button, opens the same
+  // tab — including when the link is clicked while the dashboard is already
+  // mounted. Updates use replace so the browser back button still leaves the
+  // dashboard, exactly as it did when the tab was local state only.
+  const requestedTab = searchParams.get("tab");
+  const activeTab = NAV_ITEMS.some((item) => item.id === requestedTab)
+    ? requestedTab
+    : "overview";
+
+  const selectTab = (tabId) => {
+    setSearchParams(tabId === "overview" ? {} : { tab: tabId }, { replace: true });
+  };
 
   const handleBackToApp = () => navigate("/chat-landing");
   const handleLogout = () => { logout(); navigate("/login"); };
@@ -3371,16 +3560,33 @@ export default function Admin() {
       case "reports":   return <ReportsTab  authenticatedFetch={authenticatedFetch} />;
       case "users":     return <UsersTab    authenticatedFetch={authenticatedFetch} />;
       case "feedback":  return <FeedbackTab authenticatedFetch={authenticatedFetch} />;
+      case "controls":  return (
+        <ControlsTab
+          authenticatedFetch={authenticatedFetch}
+          onSettingsChange={handleThreadSettingsChange}
+        />
+      );
       default:          return null;
     }
   };
 
   return (
     <div className="flex h-screen bg-[#0D0F12] text-white overflow-hidden" style={{ fontFamily: "'Sora', sans-serif" }}>
-      <AdminSidebar activeTab={activeTab} setActiveTab={setActiveTab} onBackToApp={handleBackToApp} />
+      <AdminSidebar
+        activeTab={activeTab}
+        setActiveTab={selectTab}
+        onBackToApp={handleBackToApp}
+        controlsOn={controlsOn}
+        controlsOnTitle={controlsOnTitle}
+      />
 
       <div className="flex-1 flex flex-col overflow-hidden">
-        <MobileTabBar activeTab={activeTab} setActiveTab={setActiveTab} />
+        <MobileTabBar
+          activeTab={activeTab}
+          setActiveTab={selectTab}
+          controlsOn={controlsOn}
+          controlsOnTitle={controlsOnTitle}
+        />
 
         <header className="hidden md:flex items-center justify-between px-8 py-4 border-b border-white/[0.06] bg-[#0D0F12] shrink-0">
           <div>

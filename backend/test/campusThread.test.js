@@ -2261,6 +2261,65 @@ test("admin settings endpoint validates, audits, and broadcasts admin-only state
   assert.equal(slowOnly.body.updatedByName, admin.nickname);
 });
 
+test("thread settings broadcast reaches admins outside the thread room once and skips non-admins", async () => {
+  const admin = await createUser("dash-admin", { isAdmin: true });
+  const roomAdmin = await createUser("room-admin", { isAdmin: true });
+  const member = await createUser("dash-member");
+  const roomMember = await createUser("room-member");
+
+  const adminSocket = connect(admin);
+  const roomAdminSocket = connect(roomAdmin);
+  const memberSocket = connect(member);
+  const roomMemberSocket = connect(roomMember);
+  await joinThread(roomAdminSocket);
+  await joinThread(roomMemberSocket);
+
+  const response = createMockResponse();
+  await handleUpdateThreadSettings(
+    {
+      body: { adminOnly: true },
+      user: { userId: admin._id.toString() },
+    },
+    response.res,
+    (err) => {
+      throw err;
+    }
+  );
+  assert.equal(response.statusCode, 200);
+
+  const expectedPayload = {
+    slowMode: false,
+    adminOnly: true,
+    autoHideEnabled: true,
+    slowModeSeconds: 10,
+  };
+
+  const adminEvents = eventsNamed(adminSocket, "thread-settings-updated");
+  assert.equal(adminEvents.length, 1, "admin outside the room gets one event");
+  assert.deepEqual(adminEvents[0].payload, expectedPayload);
+  assert.ok(
+    !JSON.stringify(adminEvents[0].payload).includes(admin._id.toString()),
+    "no user id is included in the settings payload"
+  );
+
+  assert.equal(
+    eventsNamed(memberSocket, "thread-settings-updated").length,
+    0,
+    "non-admin outside the room is not notified"
+  );
+
+  assert.equal(
+    eventsNamed(roomMemberSocket, "thread-settings-updated").length,
+    1,
+    "thread-room member still gets the event"
+  );
+  assert.equal(
+    eventsNamed(roomAdminSocket, "thread-settings-updated").length,
+    1,
+    "admin in the thread room is not notified twice"
+  );
+});
+
 test("admin-only mode blocks non-admin text, GIF and replies but keeps read actions", async () => {
   const admin = await createUser("lock-admin", { isAdmin: true });
   const member = await createUser("lock-member");

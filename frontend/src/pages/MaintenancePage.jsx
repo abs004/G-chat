@@ -89,13 +89,15 @@ export default function MaintenancePage({
           {displayMessage}
         </p>
 
-        {/* Status */}
-        <div className="flex items-center gap-2 bg-white/[0.04] border border-white/[0.08] rounded-xl px-5 py-3">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block shrink-0" />
-          <span className="text-[#9CA3AF] text-sm">
-            {etaText ? `Expected back: ${etaText}` : "Expected downtime: a few hours"}
-          </span>
-        </div>
+        {/* Status — only shown for a future ETA; otherwise show only the message */}
+        {etaText && (
+          <div className="flex items-center gap-2 bg-white/[0.04] border border-white/[0.08] rounded-xl px-5 py-3">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block shrink-0" />
+            <span className="text-[#9CA3AF] text-sm">
+              Expected back: {etaText}
+            </span>
+          </div>
+        )}
 
         {showStaffLogin && (
           <Link
