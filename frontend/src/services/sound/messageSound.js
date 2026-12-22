@@ -11,8 +11,7 @@ import { getMessageSoundsEnabled } from "./soundSettings.js";
  */
 
 const SOURCES = [
-  { src: "/sounds/message-in.mp3", type: "audio/mpeg" },
-  { src: "/sounds/message-in.ogg", type: "audio/ogg; codecs=vorbis" },
+  { src: "/sounds/message-in.wav", type: "audio/wav" },
 ];
 
 const VOLUME = 0.5;
@@ -25,7 +24,7 @@ let lastPlayedAt = 0;
 let unlockInstalled = false;
 let removeUnlockListeners = null;
 
-/** Prefers the mp3, falling back to ogg only when mp3 cannot be played. */
+/** Returns the audio source the browser reports it can play. */
 const pickSource = () => {
   if (typeof document === "undefined") return SOURCES[0].src;
 

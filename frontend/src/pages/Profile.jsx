@@ -297,6 +297,26 @@ export default function Profile() {
               </button>
             }
           />
+          <p className="text-[11px] leading-relaxed text-[#6B7280]">
+            Avatars: 'Adventurer' by Lisa Wischofsky, licensed under{" "}
+            <a
+              href="https://creativecommons.org/licenses/by/4.0/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-[#9CA3AF]"
+            >
+              CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+            </a>
+            {", rendered with "}
+            <a
+              href="https://www.dicebear.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-[#9CA3AF]"
+            >
+              DiceBear (https://www.dicebear.com)
+            </a>
+          </p>
         </section>
       </main>
 

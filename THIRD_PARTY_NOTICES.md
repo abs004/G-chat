@@ -1,6 +1,6 @@
 # Third-party notices
 
-G-Chat itself is licensed under `AGPL-3.0-only` (see [LICENSE](LICENSE)). The project also depends on third-party npm packages, which remain under their own licenses. This file summarizes the license-relevant dependencies and metadata gaps found in the checked-in `backend/package-lock.json` and `frontend/package-lock.json` lockfiles (lockfile version 3). It is a notice, not legal advice; review the upstream package metadata and license texts before redistributing.
+G-Chat itself is licensed under `AGPL-3.0-only` (see [LICENSE](LICENSE)). The project also depends on third-party npm packages, which remain under their own licenses. This file summarizes the license-relevant dependencies and project assets/data, and the metadata gaps found in the checked-in `backend/package-lock.json` and `frontend/package-lock.json` lockfiles (lockfile version 3). It is a notice, not legal advice; review the upstream package metadata and license texts before redistributing.
 
 ## Notice-relevant dependencies
 
@@ -39,6 +39,18 @@ The following installed packages declare a permissive license in package metadat
 
 Many platform-specific optional packages (for example non-Windows native binaries) were not installed on the audit host and were not locally inspected. Check their package metadata and shipped license files on your target platform if you distribute them.
 
-## Project assets and data
+## Assets and data
 
-This notice covers npm dependencies only. Project-owned non-code assets and data files (such as images, audio, manifests, prompt and question data, fixtures, and configuration files) are not listed here and their provenance is not assessed by this notice.
+| Asset or data | Source and license |
+|---|---|
+| Logo, favicon, and icon files under `frontend/public` | Project branding; not licensed for reuse. See [BRANDING.md](BRANDING.md). |
+| Avatars | DiceBear `adventurer` style by Lisa Wischofsky; licensed under CC BY 4.0 (see attribution below). |
+| Notification sound | Mixkit "Modern technology select", used under the Mixkit Sound Effects Free License (https://mixkit.co/license/). |
+| Fonts: Sora and Inter | Google Fonts; SIL Open Font License 1.1 (`OFL-1.1`). Sora: Copyright 2019 The Sora Project Authors. Inter: Copyright 2020 The Inter Project Authors. |
+| Emoji picker: `@emoji-mart/data` 1.2.1 and `@emoji-mart/react` 1.1.1 | MIT (from installed package metadata; `missive/emoji-mart`). |
+| Icon library: `lucide-react` 1.21.0 | ISC (from installed package metadata; `lucide-icons/lucide`). |
+| Word lists and bot data files (`backend/src/data/manglish-profanity.json`, `backend/src/data/botBlockedPhrases.json`, `backend/src/data/botClosingReplies.json`, `backend/src/data/botCrisisTerms.json`, `backend/src/data/botFallbackReplies.json`) | Written for this project, covered by the project license (AGPL-3.0). |
+| Question game questions (`backend/src/data/questions.json`) | Written for this project, covered by the project license (AGPL-3.0). |
+| Bot system prompt (`backend/src/bot/umeshSystemPrompt.txt`) | Written for this project, covered by the project license (AGPL-3.0). |
+
+Avatars: 'Adventurer' by Lisa Wischofsky, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), rendered with DiceBear (https://www.dicebear.com)

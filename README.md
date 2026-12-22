@@ -16,7 +16,7 @@ G-Chat is a web chat app for `@gecskp.ac.in` accounts. Students sign in, pick a 
 
 The project includes the React client, an Express API, Socket.IO real-time transport, push notifications, moderation tools, and an admin dashboard.
 
-**Contents:** [Features](#features) · [Tech stack](#tech-stack) · [Project structure](#project-structure) · [Local development](#local-development) · [Environment variables](#environment-variables) · [Maintenance mode](#maintenance-mode) · [Admin accounts](#admin-accounts) · [VAPID keys](#vapid-keys) · [Testing](#testing) · [Deploying](#deploying) · [Security notes](#security-notes) · [Third-party services](#third-party-services) · [Data and privacy](#data-and-privacy) · [Contributing](#contributing) · [License](#license)
+**Contents:** [Features](#features) · [Tech stack](#tech-stack) · [Project structure](#project-structure) · [Local development](#local-development) · [Environment variables](#environment-variables) · [Maintenance mode](#maintenance-mode) · [Admin accounts](#admin-accounts) · [VAPID keys](#vapid-keys) · [Testing](#testing) · [Deploying](#deploying) · [Security notes](#security-notes) · [Third-party services](#third-party-services) · [Data and privacy](#data-and-privacy) · [Contributing](#contributing) · [License](#license) · [Credits](#credits)
 
 ## Features
 
@@ -38,6 +38,7 @@ The project includes the React client, an Express API, Socket.IO real-time trans
 - Bot chats are not stored in MongoDB; only a short in-memory history is kept and it expires after inactivity.
 - Umesh is an AI bot. G-Chat does not save your messages with it, but they are sent to third-party AI services (Google Gemini, or Groq if Gemini is unavailable), which may process them under their own terms. Please do not share personal details. When the Groq variables are not set, the disclosure mentions only Google Gemini.
 - The bot is never a user: it does not appear in the online count, friends, reports, push notifications, or the question game.
+- The bot system prompt (`backend/src/bot/umeshSystemPrompt.txt`) and bot data lists, including the blocked-phrase lists, are public in this repository; deployers must not rely on their secrecy.
 
 ### Friends
 
@@ -324,7 +325,7 @@ The frontend has no test script. Use `npm run lint` and `npm run build` in `fron
 - **Backend:** install dependencies and run `npm start` with production environment variables set: `NODE_ENV=production`, database and JWT secrets, `MESSAGE_ENCRYPTION_KEY`, `CLIENT_ORIGIN` (your frontend origin), `APP_URL` (your frontend URL), Brevo, VAPID, and any optional services you enable. No backend deployment config is committed to this repository. Serve the backend over HTTPS so browser Web Push works in production.
 - **Database:** point `MONGO_URI` at your MongoDB deployment and restrict network access appropriately. Keep `MESSAGE_ENCRYPTION_KEY` safe and unchanged; changing it makes previously stored message ciphertext unreadable.
 - **Scheduled job:** the prime-time notifier runs inside the backend process. It sends at most once per IST day, at or after `PRIME_TIME_HOUR_IST` (default `20:00` IST) within `PRIME_TIME_CATCHUP_MINUTES` (default `60`), so the backend needs to be running around that time. Set `PRIME_TIME_ENABLED=false` to disable it.
-- **Social metadata:** review static URLs and metadata in `frontend/index.html` (including social preview image tags) before deploying your own instance so they point to your deployment rather than another site.
+- **Social metadata:** before deploying your own instance, update the `og:image` and `twitter:image` tags in `frontend/index.html` so they point to your own deployment URL and preview image file name (they currently use a hard-coded production URL for `/web-app-manifest-512x512.png`). Review the other static metadata in that file as well.
 
 ## Security notes
 
@@ -408,6 +409,12 @@ Copyright (C) 2026 Abhishek S.
 G-Chat is licensed under the GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text.
 
 The AGPL is a network copyleft license: if you run a modified version of G-Chat and let users interact with it over a network, you must offer those users the corresponding source code for your modified version. The full terms, including the source-offer requirements, are in [LICENSE](LICENSE).
+
+The AGPL-3.0 license covers the source code. The project name, logo, and branding assets (the logo, favicon, and icon files under `frontend/public`) are not licensed for reuse; forks and deployments should use their own name and logo. See [BRANDING.md](BRANDING.md).
+
+## Credits
+
+Avatars: 'Adventurer' by Lisa Wischofsky, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), rendered with DiceBear (https://www.dicebear.com)
 
 ## Author
 
