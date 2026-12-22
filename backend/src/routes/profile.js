@@ -25,7 +25,7 @@ router.get("/", authenticateToken, maintenanceGuard, async (req, res, next) => {
   try {
     const user = await User.findById(req.user.userId)
       .select(
-        "appearOffline friendOnlineNotifications threadFriendRequestsOptOut"
+        "appearOffline friendOnlineNotifications threadNotifications threadFriendRequestsOptOut"
       )
       .lean();
 
@@ -34,6 +34,8 @@ router.get("/", authenticateToken, maintenanceGuard, async (req, res, next) => {
       appearOffline: user?.appearOffline === true,
       // Older documents do not have this field; treat them as opted in.
       friendOnlineNotifications: user?.friendOnlineNotifications !== false,
+      // Missing/legacy documents are treated as enabled.
+      threadNotifications: user?.threadNotifications !== false,
       threadFriendRequestsOptOut:
         user?.threadFriendRequestsOptOut === true,
     });
@@ -44,19 +46,22 @@ router.get("/", authenticateToken, maintenanceGuard, async (req, res, next) => {
 
 /**
  * PATCH /profile
- * Body: { appearOffline?: boolean, friendOnlineNotifications?: boolean }
+ * Body: { appearOffline?: boolean, friendOnlineNotifications?: boolean,
+ *         threadNotifications?: boolean, threadFriendRequestsOptOut?: boolean }
  *
  * "Appear offline" hides the user from friends' online indicators and
  * suppresses "friend is online" pushes about them.
  *
  * "Friend online notifications" is the master switch for pushes this user
- * receives about any friend. At least one recognised setting must be present.
+ * receives about any friend. "Campus Thread notifications" opts out of pushes
+ * for new thread messages. At least one recognised setting must be present.
  */
 router.patch("/", authenticateToken, maintenanceGuard, settingsLimiter, async (req, res, next) => {
   try {
     const {
       appearOffline,
       friendOnlineNotifications,
+      threadNotifications,
       threadFriendRequestsOptOut,
     } = req.body ?? {};
     const update = {};
@@ -77,6 +82,17 @@ router.patch("/", authenticateToken, maintenanceGuard, settingsLimiter, async (r
         );
       }
       update.friendOnlineNotifications = friendOnlineNotifications;
+    }
+
+    if (threadNotifications !== undefined) {
+      if (typeof threadNotifications !== "boolean") {
+        return sendError(
+          res,
+          "threadNotifications must be true or false",
+          400
+        );
+      }
+      update.threadNotifications = threadNotifications;
     }
 
     if (threadFriendRequestsOptOut !== undefined) {
@@ -103,7 +119,7 @@ router.patch("/", authenticateToken, maintenanceGuard, settingsLimiter, async (r
       { $set: update },
       { returnDocument: "after" }
     ).select(
-      "appearOffline friendOnlineNotifications threadFriendRequestsOptOut"
+      "appearOffline friendOnlineNotifications threadNotifications threadFriendRequestsOptOut"
     );
 
     if (!user) {
@@ -114,6 +130,7 @@ router.patch("/", authenticateToken, maintenanceGuard, settingsLimiter, async (r
       appearOffline: user.appearOffline === true,
       friendOnlineNotifications:
         user.friendOnlineNotifications !== false,
+      threadNotifications: user.threadNotifications !== false,
       threadFriendRequestsOptOut:
         user.threadFriendRequestsOptOut === true,
     });

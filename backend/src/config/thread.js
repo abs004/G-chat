@@ -4,6 +4,20 @@
  * Kept in one place so the model's pending-expiry hook, the socket handlers
  * and the cleanup jobs cannot drift apart.
  */
+
+// Throttle normal Campus Thread message pushes. Stored durably per recipient
+// subscription as `lastThreadPushAt` so restarts cannot double-send.
+export const THREAD_PUSH_COOLDOWN = 30 * 60 * 1000;
+
+// Admin-only announcements bypass the normal cooldown but keep their own
+// shorter one (stored as `lastThreadAnnouncementPushAt`).
+export const THREAD_PUSH_ANNOUNCEMENT_COOLDOWN = 5 * 60 * 1000;
+
+// Quiet hours in IST, formatted HH:MM. Equal start/end disables them. Messages
+// sent during quiet hours are skipped, never deferred.
+export const THREAD_PUSH_QUIET_START = "23:00";
+export const THREAD_PUSH_QUIET_END = "07:00";
+
 export const THREAD_RETENTION_MS = 72 * 60 * 60 * 1000;
 
 // Thread-originated friend requests stay pending for the same 72-hour window
@@ -29,6 +43,10 @@ export const THREAD_DECLINE_BLOCK_MS = 5 * 24 * 60 * 60 * 1000;
 export const THREAD_DECLINE_STRIKE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 export default {
+  THREAD_PUSH_COOLDOWN,
+  THREAD_PUSH_ANNOUNCEMENT_COOLDOWN,
+  THREAD_PUSH_QUIET_START,
+  THREAD_PUSH_QUIET_END,
   THREAD_RETENTION_MS,
   THREAD_FRIEND_REQUEST_TTL_MS,
   THREAD_REQUEST_DAILY_LIMIT,

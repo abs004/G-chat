@@ -87,6 +87,12 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Recipient opt-out for Campus Thread message pushes. Missing/legacy
+    // documents are treated as enabled (anything other than explicit false).
+    threadNotifications: {
+      type: Boolean,
+      default: true,
+    },
     // Recipient opt-out for friend requests that originate from a thread
     // message. Existing 1v1-chat requests are unaffected.
     threadFriendRequestsOptOut: {

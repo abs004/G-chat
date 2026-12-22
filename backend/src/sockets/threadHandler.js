@@ -29,6 +29,7 @@ import {
   SERVICE_UNAVAILABLE_MESSAGE,
   logServiceUnavailable,
 } from "../utils/serviceUnavailable.js";
+import { queueThreadMessagePush } from "../services/threadPushNotifier.js";
 
 export const THREAD_ROOM = "thread";
 
@@ -662,6 +663,11 @@ const registerThreadHandlers = (socket, io) => {
               ),
           }
         );
+
+        // Best-effort push work runs off the socket path after creation and
+        // broadcast. It is deliberately not awaited and never rejects into
+        // this handler, so push failures cannot delay or roll back the message.
+        queueThreadMessagePush(message._id, { io });
 
         ack?.({ ok: true, messageId: message._id, createdAt: message.createdAt });
       } catch (err) {

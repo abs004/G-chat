@@ -28,6 +28,18 @@ const pushSubscriptionSchema = new mongoose.Schema({
     type: Date,
     default: null,
   },
+  // Durable per-recipient cooldown for Campus Thread message pushes. Stored on
+  // the subscription row so concurrent sends and restarts cannot double-send.
+  lastThreadPushAt: {
+    type: Date,
+    default: null,
+  },
+  // Separate durable cooldown for admin-only announcements (postedInAdminOnly),
+  // which bypass the normal cooldown but keep their own shorter window.
+  lastThreadAnnouncementPushAt: {
+    type: Date,
+    default: null,
+  },
   // ── Notification pause ────────────────────────────────────────────────────
   // A user is paused when pausedForever is true OR pausedUntil is in the
   // future. Existing documents that predate these fields have neither value

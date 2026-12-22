@@ -13,6 +13,13 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
   const [appearOfflineLoading, setAppearOfflineLoading] = useState(true);
   const [appearOfflineSaving, setAppearOfflineSaving] = useState(false);
 
+  // ── Notifications: Campus Thread messages ──────────────────────────────────
+  const [threadNotifications, setThreadNotifications] = useState(true);
+  const [threadNotificationsLoading, setThreadNotificationsLoading] =
+    useState(true);
+  const [threadNotificationsSaving, setThreadNotificationsSaving] =
+    useState(false);
+
   // ── Notifications: friend-online master switch ─────────────────────────────
   const [friendOnlineNotifications, setFriendOnlineNotifications] =
     useState(true);
@@ -43,10 +50,15 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
         const threadOptOut =
           data?.data?.threadFriendRequestsOptOut ??
           data?.threadFriendRequestsOptOut;
+        const threadPush =
+          data?.data?.threadNotifications ?? data?.threadNotifications;
         if (active && res.ok) {
           if (typeof value === "boolean") setAppearOffline(value);
           if (typeof friendValue === "boolean") {
             setFriendOnlineNotifications(friendValue);
+          }
+          if (typeof threadPush === "boolean") {
+            setThreadNotifications(threadPush);
           }
           if (typeof threadOptOut === "boolean") {
             setThreadFriendRequestsOptOut(threadOptOut);
@@ -58,6 +70,7 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
         if (active) {
           setAppearOfflineLoading(false);
           setFriendOnlineLoading(false);
+          setThreadNotificationsLoading(false);
           setThreadRequestsLoading(false);
         }
       }
@@ -148,6 +161,48 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
     }
   };
 
+  const handleToggleThreadNotifications = async () => {
+    if (threadNotificationsSaving || threadNotificationsLoading) return;
+
+    const next = !threadNotifications;
+    setThreadNotificationsSaving(true);
+    setThreadNotifications(next);
+
+    try {
+      const res = await authenticatedFetch(`${API_BASE_URL}/profile`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ threadNotifications: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          data.message || "Failed to update notification setting"
+        );
+      }
+
+      const saved =
+        data?.data?.threadNotifications ?? data?.threadNotifications ?? next;
+      setThreadNotifications(saved !== false);
+      onNotify?.(
+        saved
+          ? "Campus Thread notifications on."
+          : "Campus Thread notifications off."
+      );
+    } catch (err) {
+      setThreadNotifications(!next);
+      onNotify?.(
+        err.message || "Failed to update notification setting",
+        "error"
+      );
+    } finally {
+      setThreadNotificationsSaving(false);
+    }
+  };
+
   const handleToggleThreadFriendRequests = async () => {
     if (threadRequestsSaving || threadRequestsLoading) return;
 
@@ -200,11 +255,15 @@ export default function usePrivacySettings({ authenticatedFetch, onNotify }) {
     friendOnlineNotifications,
     friendOnlineLoading,
     friendOnlineSaving,
+    threadNotifications,
+    threadNotificationsLoading,
+    threadNotificationsSaving,
     threadFriendRequestsOptOut,
     threadRequestsLoading,
     threadRequestsSaving,
     handleToggleAppearOffline,
     handleToggleFriendOnlineNotifications,
+    handleToggleThreadNotifications,
     handleToggleThreadFriendRequests,
   };
 }

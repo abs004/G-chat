@@ -69,11 +69,15 @@ export function PrivacyToggles({ authenticatedFetch, onNotify }) {
     friendOnlineNotifications,
     friendOnlineLoading,
     friendOnlineSaving,
+    threadNotifications,
+    threadNotificationsLoading,
+    threadNotificationsSaving,
     threadFriendRequestsOptOut,
     threadRequestsLoading,
     threadRequestsSaving,
     handleToggleAppearOffline,
     handleToggleFriendOnlineNotifications,
+    handleToggleThreadNotifications,
     handleToggleThreadFriendRequests,
   } = usePrivacySettings({ authenticatedFetch, onNotify });
 
@@ -93,6 +97,16 @@ export function PrivacyToggles({ authenticatedFetch, onNotify }) {
         checked={friendOnlineNotifications}
         disabled={friendOnlineLoading || friendOnlineSaving}
         onClick={handleToggleFriendOnlineNotifications}
+      />
+
+      <ToggleRow
+        label="Campus Thread notifications"
+        description="Get a push notification when someone posts in Campus Thread while you're not viewing it. Requires browser notifications to be enabled."
+        checked={threadNotifications}
+        disabled={
+          threadNotificationsLoading || threadNotificationsSaving
+        }
+        onClick={handleToggleThreadNotifications}
       />
 
       <ToggleRow
