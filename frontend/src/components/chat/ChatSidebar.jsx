@@ -1,6 +1,9 @@
 import { UserPlus, Check, X, Globe } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { getAvatarUrl } from "../../utils/avatarUtils.js";
+import useThreadUnread from "../../hooks/useThreadUnread.js";
+import ThreadUnreadDot from "../common/ThreadUnreadDot.jsx";
 
 /**
  * Sidebar for the 1v1 chat and the public Campus Thread.
@@ -23,6 +26,8 @@ const ChatSidebar = ({
   variant = "chat",
 }) => {
   const { avatarSeed, avatarOptions } = useAuth();
+  const navigate = useNavigate();
+  const threadUnread = useThreadUnread();
   const isThread = variant === "thread";
 
   return (
@@ -59,6 +64,7 @@ const ChatSidebar = ({
     {/* Nav */}
     <nav className="flex flex-col gap-0.5">
       <button
+        type="button"
         aria-current={isThread ? "page" : undefined}
         className="flex items-center gap-2.5 bg-emerald-500/10 border-none rounded-xl px-3 py-2.5 text-emerald-400 font-semibold text-sm cursor-default text-left w-full transition-all duration-200"
       >
@@ -71,6 +77,20 @@ const ChatSidebar = ({
         )}
         {isThread ? "Campus Thread" : "1v1 Chat"}
       </button>
+      {!isThread && (
+        <button
+          type="button"
+          onClick={() => navigate("/campus-thread")}
+          className="relative flex items-center gap-2.5 bg-transparent border-none rounded-xl px-3 py-2.5 text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] font-semibold text-sm cursor-pointer text-left w-full transition-all duration-200"
+        >
+          <Globe size={16} className="shrink-0" />
+          Campus Thread
+          <ThreadUnreadDot
+            show={threadUnread}
+            className="absolute right-3 top-1/2 -translate-y-1/2"
+          />
+        </button>
+      )}
     </nav>
 
     {/* Spacer */}

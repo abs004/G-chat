@@ -18,6 +18,7 @@ import {
   PUSH_REQUEST_TIMEOUT_MS,
 } from "./pushSubscriptionValidation.js";
 import { getIo } from "../sockets/socketRegistry.js";
+import { isOnline } from "../sockets/presence.js";
 
 /**
  * Campus Thread push notifications.
@@ -145,11 +146,28 @@ const loadRoomUserIds = async (io) => {
   }
 };
 
+const loadOnlineUserIds = (userIds, onlineCheck = isOnline) => {
+  const online = new Set();
+  try {
+    for (const userId of userIds) {
+      if (onlineCheck(userId)) online.add(userId);
+    }
+  } catch (err) {
+    // Fail toward sending, matching the thread-room lookup fallback.
+    console.error(
+      `[ThreadPush] presence lookup failed error=${err?.name || "Error"}`
+    );
+    return new Set();
+  }
+  return online;
+};
+
 /**
  * One batched aggregation selects every recipient that may receive a thread
  * push: active subscription, not the sender, thread notifications not opted
  * out (missing field = ON), not thread-banned/muted, not app-banned. Live room
- * membership is filtered in memory from the socket registry after this query.
+ * membership and app-wide online presence are filtered in memory after this
+ * query.
  */
 const findEligibleRecipients = async (senderId, at) => {
   const senderObjectId = new mongoose.Types.ObjectId(senderId);
@@ -288,6 +306,7 @@ export const notifyThreadMessagePush = async (
     at = null,
     quietStart = THREAD_PUSH_QUIET_START,
     quietEnd = THREAD_PUSH_QUIET_END,
+    onlineCheck = isOnline,
   } = {}
 ) => {
   const rawId =
@@ -340,6 +359,23 @@ export const notifyThreadMessagePush = async (
     if (seen.has(userId) || roomUserIds.has(userId)) continue;
     seen.add(userId);
     recipients.push(row);
+  }
+
+  // Regular messages also skip users online anywhere in the app. Admin-only
+  // announcements keep the narrower in-room exception so online users who are
+  // elsewhere in the app still receive them.
+  if (!announcement && recipients.length > 0) {
+    const onlineUserIds = loadOnlineUserIds(
+      recipients.map((row) => row.userId.toString()),
+      onlineCheck
+    );
+    if (onlineUserIds.size > 0) {
+      const offlineRecipients = recipients.filter(
+        (row) => !onlineUserIds.has(row.userId.toString())
+      );
+      recipients.length = 0;
+      recipients.push(...offlineRecipients);
+    }
   }
 
   if (recipients.length === 0) {

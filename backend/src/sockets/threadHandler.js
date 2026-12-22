@@ -30,8 +30,15 @@ import {
   logServiceUnavailable,
 } from "../utils/serviceUnavailable.js";
 import { queueThreadMessagePush } from "../services/threadPushNotifier.js";
+import {
+  clearThreadUnreadNotified,
+  getThreadUnread,
+  markThreadRead,
+  queueThreadUnreadEvent,
+} from "../services/threadUnreadService.js";
 
 export const THREAD_ROOM = "thread";
+const threadRoomSockets = new WeakSet();
 
 // Token bucket: ~1 message/second sustained, with a burst of 5.
 export const THREAD_RATE_CAPACITY = 5;
@@ -158,12 +165,58 @@ const emitToThreadRoom = async (
 };
 
 const joinThreadRoom = async (socket) => {
-  if (socket?.rooms && typeof socket.rooms.has === "function" && socket.rooms.has(THREAD_ROOM)) {
-    return;
-  }
-  if (typeof socket?.join === "function") {
+  if (!socket) return;
+  const alreadyInRoom =
+    socket.rooms &&
+    typeof socket.rooms.has === "function" &&
+    socket.rooms.has(THREAD_ROOM);
+  if (!alreadyInRoom && typeof socket.join === "function") {
     await socket.join(THREAD_ROOM);
   }
+  threadRoomSockets.add(socket);
+};
+
+const leaveThreadRoom = (socket) => {
+  if (!socket) return false;
+  const wasInRoom =
+    threadRoomSockets.has(socket) ||
+    (socket.rooms &&
+      typeof socket.rooms.has === "function" &&
+      socket.rooms.has(THREAD_ROOM));
+  threadRoomSockets.delete(socket);
+  try {
+    socket.leave?.(THREAD_ROOM);
+  } catch (err) {
+    console.error(`[Thread] leave-thread error=${err?.name || "Error"}`);
+  }
+  return Boolean(wasInRoom);
+};
+
+const markThreadReadSafely = async (userId) => {
+  try {
+    await markThreadRead(userId);
+  } catch (err) {
+    console.error(
+      `[Thread] read marker update failed error=${err?.name || "Error"}`
+    );
+  }
+};
+
+/**
+ * Called from the central socket disconnect handler. Marks the thread read
+ * only when this socket was actually in the room, and always clears the
+ * volatile live unread marker for the disconnected account.
+ */
+export const handleThreadSocketDisconnect = async (socket) => {
+  const wasInRoom =
+    threadRoomSockets.has(socket) ||
+    (socket?.rooms &&
+      typeof socket.rooms.has === "function" &&
+      socket.rooms.has(THREAD_ROOM));
+  threadRoomSockets.delete(socket);
+  clearThreadUnreadNotified(socket?.userId);
+  if (!wasInRoom || !socket?.userId) return;
+  await markThreadReadSafely(socket.userId);
 };
 
 /**
@@ -411,6 +464,8 @@ const registerThreadHandlers = (socket, io) => {
       if (!state.canRead) return rejectBanned(socket, ack);
 
       await joinThreadRoom(socket);
+      clearThreadUnreadNotified(socket.userId);
+      await markThreadReadSafely(socket.userId);
 
       ack?.({
         ok: true,
@@ -437,11 +492,51 @@ const registerThreadHandlers = (socket, io) => {
     }
   });
 
-  socket.on("leave-thread", () => {
+  socket.on("leave-thread", (payload, ack) => {
+    const respond =
+      typeof payload === "function"
+        ? payload
+        : typeof ack === "function"
+          ? ack
+          : null;
+    const wasInRoom = leaveThreadRoom(socket);
+    if (!wasInRoom || !socket.userId) {
+      respond?.({ ok: true });
+      return;
+    }
+    clearThreadUnreadNotified(socket.userId);
+    // Register the pending write synchronously so an unread check triggered
+    // immediately by the next screen cannot observe the previous timestamp.
+    markThreadRead(socket.userId)
+      .then(() => respond?.({ ok: true }))
+      .catch((err) => {
+        console.error(
+          `[Thread] read marker update failed error=${err?.name || "Error"}`
+        );
+        respond?.({ ok: true });
+      });
+  });
+
+  socket.on("get-thread-unread", async (payload, ack) => {
+    const respond =
+      typeof payload === "function"
+        ? payload
+        : typeof ack === "function"
+          ? ack
+          : () => {};
     try {
-      socket.leave?.(THREAD_ROOM);
+      const unread = await getThreadUnread(socket.userId);
+      // Boolean only: never include user/message ids, counts or content.
+      respond({ ok: true, unread });
     } catch (err) {
-      console.error("[Thread] leave-thread error:", err?.message || err);
+      logServiceUnavailable("socket get-thread-unread", err, {
+        userId: socket.userId,
+      });
+      respond({
+        ok: false,
+        code: SERVICE_UNAVAILABLE_CODE,
+        message: SERVICE_UNAVAILABLE_MESSAGE,
+      });
     }
   });
 
@@ -668,6 +763,9 @@ const registerThreadHandlers = (socket, io) => {
         // broadcast. It is deliberately not awaited and never rejects into
         // this handler, so push failures cannot delay or roll back the message.
         queueThreadMessagePush(message._id, { io });
+        // Live dot hint for connected users outside the room; transition-only
+        // and detached from the send path just like pushes.
+        queueThreadUnreadEvent(message._id, { io });
 
         ack?.({ ok: true, messageId: message._id, createdAt: message.createdAt });
       } catch (err) {

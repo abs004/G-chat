@@ -9,6 +9,8 @@ import { usePeopleOnline } from "../hooks/usePeopleOnline.js";
 import useFriends from "../hooks/useFriends.js";
 import usePushNotifications from "../hooks/usePushNotifications.js";
 import useInstallPrompt from "../hooks/useInstallPrompt.js";
+import useThreadUnread from "../hooks/useThreadUnread.js";
+import ThreadUnreadDot from "../components/common/ThreadUnreadDot.jsx";
 import InstallBanner from "../components/install/InstallBanner.jsx";
 import InstallInstructionsSheet from "../components/install/InstallInstructionsSheet.jsx";
 import StandaloneNotifyNotice from "../components/install/StandaloneNotifyNotice.jsx";
@@ -455,6 +457,7 @@ export default function ChatLanding() {
     promptInstall,
   } = useInstallPrompt();
   const peopleOnline = usePeopleOnline();
+  const threadUnread = useThreadUnread();
   const { friends } = useFriends();
   const onlineFriends = friends.filter((friend) => friend.online).length;
   const {
@@ -671,10 +674,14 @@ export default function ChatLanding() {
 
               <button
                 onClick={() => { setDrawerOpen(false); navigate("/campus-thread"); }}
-                className="flex items-center gap-3 w-full min-h-[44px] text-left text-sm text-[#9CA3AF] hover:text-white px-3 py-2.5 rounded-lg hover:bg-white/[0.06] transition-colors border-none bg-transparent cursor-pointer"
+                className="relative flex items-center gap-3 w-full min-h-[44px] text-left text-sm text-[#9CA3AF] hover:text-white px-3 py-2.5 rounded-lg hover:bg-white/[0.06] transition-colors border-none bg-transparent cursor-pointer"
               >
                 <Globe size={18} />
                 Campus Thread
+                <ThreadUnreadDot
+                  show={threadUnread}
+                  className="absolute right-3 top-1/2 -translate-y-1/2"
+                />
               </button>
 
               {installMenuVisible && (
@@ -803,10 +810,14 @@ export default function ChatLanding() {
 
           <button
             onClick={() => navigate("/campus-thread")}
-            className="group flex items-center justify-center gap-2.5 bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.10] hover:border-emerald-500/30 text-[#D1D5DB] hover:text-white font-semibold text-sm px-6 py-4 rounded-xl transition-all duration-200 cursor-pointer"
+            className="group relative flex items-center justify-center gap-2.5 bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.10] hover:border-emerald-500/30 text-[#D1D5DB] hover:text-white font-semibold text-sm px-6 py-4 rounded-xl transition-all duration-200 cursor-pointer"
           >
             <Globe size={18} className="text-emerald-400" />
             Open Campus Thread
+            <ThreadUnreadDot
+              show={threadUnread}
+              className="absolute right-2.5 top-2.5"
+            />
           </button>
         </div>
 

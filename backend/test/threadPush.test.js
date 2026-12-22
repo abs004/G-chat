@@ -13,6 +13,7 @@ let PushSubscription;
 let ThreadMessage;
 let webpush;
 let pushPause;
+let presence;
 let notifier;
 let registerThreadHandlers;
 let resetThreadRateLimits;
@@ -36,6 +37,7 @@ before(async () => {
   ({ default: ThreadMessage } = await import("../src/models/ThreadMessage.js"));
   ({ default: webpush } = await import("web-push"));
   pushPause = await import("../src/services/pushPause.js");
+  presence = await import("../src/sockets/presence.js");
   notifier = await import("../src/services/threadPushNotifier.js");
   ({ default: registerThreadHandlers, resetThreadRateLimits } = await import(
     "../src/sockets/threadHandler.js"
@@ -332,6 +334,90 @@ test("recipient query excludes all ineligible users and keeps active legacy/expi
     "muted-past",
     "paused-expired",
   ]);
+});
+
+test("online users elsewhere skip regular pushes but receive announcements; offline users receive both", async () => {
+  const sender = await createUser("online-sender");
+  const online = await createUser("online-elsewhere");
+  const offline = await createUser("offline-recipient");
+  const inRoom = await createUser("online-in-room");
+  const socketId = "thread-push-online-elsewhere";
+  await Promise.all([
+    subscribe(online, "online-elsewhere"),
+    subscribe(offline, "offline-recipient"),
+    subscribe(inRoom, "online-in-room"),
+  ]);
+  presence.addUserSocket(online._id.toString(), socketId);
+
+  try {
+    const io = makeRoomIo([inRoom._id]);
+    const at = new Date(AT_NOON_IST);
+
+    const regular = await createMessage(sender, { content: "regular" });
+    const regularResult = await notifier.notifyThreadMessagePush(regular._id, {
+      at,
+      io,
+    });
+    assert.equal(regularResult.sent, 1);
+    assert.deepEqual(sentLabels(), ["offline-recipient"]);
+    sentPushes = [];
+
+    const announcement = await createMessage(sender, {
+      postedInAdminOnly: true,
+    });
+    const announcementResult = await notifier.notifyThreadMessagePush(
+      announcement._id,
+      { at, io }
+    );
+    assert.equal(announcementResult.sent, 2);
+    assert.deepEqual(sentLabels(), [
+      "offline-recipient",
+      "online-elsewhere",
+    ]);
+    assert.ok(
+      sentPushes.every(
+        (push) =>
+          payloadOf(push).body === "New announcement in Campus Thread"
+      )
+    );
+  } finally {
+    presence.removeUserSocket(online._id.toString(), socketId);
+  }
+});
+
+test("presence lookup failure falls back to sending regular pushes", async () => {
+  const sender = await createUser("presence-fail-sender");
+  const online = await createUser("presence-fail-online");
+  const offline = await createUser("presence-fail-offline");
+  const socketId = "thread-push-presence-failure";
+  await Promise.all([
+    subscribe(online, "presence-fail-online"),
+    subscribe(offline, "presence-fail-offline"),
+  ]);
+  presence.addUserSocket(online._id.toString(), socketId);
+
+  try {
+    const message = await createMessage(sender);
+    const result = await notifier.notifyThreadMessagePush(message._id, {
+      at: new Date(AT_NOON_IST),
+      io: makeRoomIo([]),
+      onlineCheck: () => {
+        throw new Error("PRESENCE_SECRET_FAILURE");
+      },
+    });
+
+    assert.equal(result.sent, 2);
+    assert.deepEqual(sentLabels(), [
+      "presence-fail-offline",
+      "presence-fail-online",
+    ]);
+    const joinedLogs = logs.join("\n");
+    assert.ok(joinedLogs.includes("[ThreadPush] presence lookup failed"));
+    assert.ok(joinedLogs.includes("error=Error"));
+    assert.equal(joinedLogs.includes("PRESENCE_SECRET_FAILURE"), false);
+  } finally {
+    presence.removeUserSocket(online._id.toString(), socketId);
+  }
 });
 
 test("normal cooldown is durable, atomic across concurrent sends and survives restart", async () => {

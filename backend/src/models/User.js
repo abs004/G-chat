@@ -99,6 +99,13 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Last time this user was caught up with Campus Thread. Missing/null means
+    // "caught up": the first unread check initializes it to now and reports no
+    // unread, so legacy messages do not create a permanent dot.
+    threadLastReadAt: {
+      type: Date,
+      default: null,
+    },
     // ── Password Reset ───────────────────────────────────────────────────────
     passwordResetToken: {
       type: String,

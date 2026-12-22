@@ -7,7 +7,9 @@ import registerMatchHandlers from "./matchHandler.js";
 import registerMessageHandlers from "./messageHandler.js";
 import registerFriendHandlers from "./friendHandler.js";
 import registerGameHandlers from "./gameHandler.js";
-import registerThreadHandlers from "./threadHandler.js";
+import registerThreadHandlers, {
+  handleThreadSocketDisconnect,
+} from "./threadHandler.js";
 import registerBotHandlers from "./bot.js";
 import botService from "../bot/botService.js";
 import {
@@ -293,6 +295,10 @@ const initSocket = (httpServer) => {
     registerBotHandlers(socket, io);
 
     socket.on("disconnect", () => {
+      // Campus Thread room lifecycle: an abrupt disconnect while viewing the
+      // thread advances the read marker and clears the live unread marker.
+      handleThreadSocketDisconnect(socket).catch(() => {});
+
       // ── Remove this socket from the presence tracker ────────────────────
       // The user disappears from presence only when their last socket drops.
       removeUserSocket(socket.userId, socket.id);
